@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Offline smoke check. Requires Node 22+, npm ci in workers/, Python 3 and Ruff 0.17.6.
+# Offline smoke check. Requires Python 3 and Ruff 0.17.6.
 # Ruff 0.17.6 was tested; Ruff 0.14.14 reports F821 in rehearse_decisions.py.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-npm --prefix workers run typecheck
 ruff check --select E9,F63,F7,F82 campaign_tool
 
 # unittest exits nonzero for a failed or missing named test. Also require

@@ -20,8 +20,7 @@ from campaign_tool import discovery, kit, law  # noqa: E402
 BART = "San Francisco Bay Area Rapid Transit District Police Department"
 EBRPD = "East Bay Regional Park District Police Department"
 SEED_FILES = (REPO_ROOT / "data" / "agencies" / "us-ca.json",
-              REPO_ROOT / "campaign_tool" / "_resources" / "data" / "agencies" / "us-ca.json",
-              REPO_ROOT / "workers" / "wizard" / "src" / "generated" / "agencies-us-ca.json")
+              REPO_ROOT / "campaign_tool" / "_resources" / "data" / "agencies" / "us-ca.json")
 # Departments that contract with a sheriff or a city, or belong to a city: never listed.
 NOT_LISTED = ("Sacramento Regional Transit District", "Santa Clara Valley Transportation Authority",
               "Los Angeles County Metropolitan Transportation Authority", "Oxnard Harbor District",

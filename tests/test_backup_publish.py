@@ -1,10 +1,8 @@
-"""RF0210-1: plain local and hosted backups reach their final name only after verification.
+"""RF0210-1: plain backups reach their final name only after verification.
 
-Synthetic campaign data and a fake hosted client only; no network.
+Synthetic campaign data only; no network.
 """
-import contextlib
 import errno
-import hashlib
 import os
 import stat
 import subprocess
@@ -24,8 +22,6 @@ PREFIX = ".deflock-archive-"
 EXIT = 73
 FIXED_NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 FIXED_NAME = "deflock-backup-20260102T030405Z.tar"
-HOSTED_DATA = b"hosted synthetic original\n"
-HOSTED_SHA = hashlib.sha256(HOSTED_DATA).hexdigest()
 
 
 def cli(*args):
@@ -42,11 +38,6 @@ def make_root(base):
     r = cli("ingest", "--directory", root, "--file", fixture, "--source-id", "demo-1")
     assert r.returncode == 0, r.stderr
     return root
-
-
-def fake_client():
-    from tests.test_backup import FakeWorkspace
-    return FakeWorkspace({HOSTED_SHA: HOSTED_DATA})
 
 
 def staging(parent):
@@ -85,8 +76,6 @@ def child_main(producer, point, work, record):
     os.link = link
     if producer == "local":
         b.export(work / "campaign", work / "out.tar")
-    elif producer == "hosted":
-        b.export_hosted(fake_client(), work / "out.tar")
     else:
         b.export_into(work / "campaign", work / "folder", now=FIXED_NOW)
     os._exit(0)  # reaching here means the hook never fired
@@ -108,13 +97,12 @@ class PublishTests(unittest.TestCase):
         self.out = self.out_dir / "backup.tar"
 
     def producers(self):
-        return {"local": lambda out: backup.export(self.root, out),
-                "hosted": lambda out: backup.export_hosted(fake_client(), out)}
+        return {"local": lambda out: backup.export(self.root, out)}
 
     def assertClean(self):
         self.assertEqual(staging(self.out_dir), [])
 
-    def test_final_absent_until_verified_local_and_hosted(self):
+    def test_final_absent_until_verified(self):
         real_verify = backup.verify
         for name, run in self.producers().items():
             with self.subTest(producer=name):
@@ -147,29 +135,12 @@ class PublishTests(unittest.TestCase):
         campaign = self.root / "campaign.json"
         before = campaign.read_bytes()
 
-        class FailingFetch:
-            def get(self, path):
-                if "originals" in path:
-                    raise RuntimeError("synthetic fetch failure")
-                return fake_client().get(path)
-
-        class WrongBytes:
-            def get(self, path):
-                return b"not the original" if "originals" in path else fake_client().get(path)
-
         cases = [
             ("local tar write", lambda: backup.export(self.root, self.out), mock.patch.object(backup, "_add_bytes", side_effect=OSError("disk full")), OSError, "disk full"),
-            ("hosted tar write", lambda: backup.export_hosted(fake_client(), self.out), mock.patch.object(backup, "_add_bytes", side_effect=OSError("disk full")), OSError, "disk full"),
-            ("hosted fetch", lambda: backup.export_hosted(FailingFetch(), self.out), contextlib.nullcontext(), RuntimeError, "synthetic fetch failure"),
-            ("hosted digest", lambda: backup.export_hosted(WrongBytes(), self.out), contextlib.nullcontext(), backup.BackupError, "did not match its hash"),
             ("local verify", lambda: backup.export(self.root, self.out), mock.patch.object(backup, "verify", side_effect=backup.BackupError("manifest_digest_mismatch")), backup.BackupError, "manifest_digest_mismatch"),
-            ("hosted verify", lambda: backup.export_hosted(fake_client(), self.out), mock.patch.object(backup, "verify", side_effect=backup.BackupError("closure_mismatch")), backup.BackupError, "closure_mismatch"),
             ("local fsync", lambda: backup.export(self.root, self.out), mock.patch.object(backup.os, "fsync", side_effect=OSError(errno.EIO, "fsync failed")), OSError, "fsync failed"),
-            ("hosted fsync", lambda: backup.export_hosted(fake_client(), self.out), mock.patch.object(backup.os, "fsync", side_effect=OSError(errno.EIO, "fsync failed")), OSError, "fsync failed"),
             ("local interrupt", lambda: backup.export(self.root, self.out), mock.patch.object(backup, "verify", side_effect=KeyboardInterrupt), KeyboardInterrupt, ""),
-            ("hosted interrupt", lambda: backup.export_hosted(fake_client(), self.out), mock.patch.object(backup, "verify", side_effect=KeyboardInterrupt), KeyboardInterrupt, ""),
             ("local exit", lambda: backup.export(self.root, self.out), mock.patch.object(backup, "verify", side_effect=SystemExit(3)), SystemExit, ""),
-            ("hosted exit", lambda: backup.export_hosted(fake_client(), self.out), mock.patch.object(backup, "verify", side_effect=SystemExit(3)), SystemExit, ""),
         ]
         for label, run, patch, exc, text in cases:
             with self.subTest(case=label):
@@ -296,7 +267,7 @@ class PublishTests(unittest.TestCase):
         return final_dir, final, record
 
     def test_abrupt_exit_before_commit_leaves_no_final(self):
-        for producer in ("local", "hosted", "into"):
+        for producer in ("local", "into"):
             for point in ("manifest", "pre-verify", "pre-link"):
                 with self.subTest(producer=producer, point=point):
                     final_dir, final, _ = self.run_child(producer, point)
@@ -316,7 +287,7 @@ class PublishTests(unittest.TestCase):
                         self.assertTrue((final_dir / ".deflock-backup.lock").exists())
 
     def test_abrupt_exit_after_commit_leaves_valid_final(self):
-        for producer in ("local", "hosted", "into"):
+        for producer in ("local", "into"):
             with self.subTest(producer=producer):
                 final_dir, final, record = self.run_child(producer, "post-commit")
                 digest = record.read_text()

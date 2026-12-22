@@ -10,9 +10,8 @@ Safeguards, all enforced in
 
 * nothing sends unless the row is ``approved`` AND its stored approval
   evidence still verifies for this exact draft (see :mod:`campaign_tool.approval`):
-  an owner's SSH signature checked against the root-owned trust file, or, inside
-  the hosted gateway only, the gateway's attested frame. A typed name, or a row
-  edited to 'approved' in SQLite, never sends;
+  an owner's SSH signature checked against the root-owned trust file. A typed
+  name, or a row edited to 'approved' in SQLite, never sends;
 * one send per agency per UTC day;
 * the request's fee cap must be within the campaign cap;
 * a send that ended in an ambiguous state (``sending`` with no provider
@@ -22,8 +21,8 @@ Safeguards, all enforced in
 Transports: ``send_email`` (smtplib with STARTTLS; Message-ID minted here)
 and ``file_muckrock`` (MuckRock API v2 ``POST /foia/``; HTTP 402 becomes
 ``blocked: no_credits``). Both take their credentials as arguments and
-never read them from the environment. Workspace executors in a later phase
-mirror this journal; the CLI below is for an organizer's own machine.
+never read them from the environment. The CLI below is for an organizer's
+own machine.
 
 Usage:
     python3 -m campaign_tool.outbox propose|payload|approve|send|reconcile|list ...
@@ -339,7 +338,7 @@ def preview(draft_json):
 
 
 class Outbox:
-    def __init__(self, path, campaign_fee_cap_cents=0, daily_agency_cap=DAILY_AGENCY_CAP, clock=None, attestor=None):
+    def __init__(self, path, campaign_fee_cap_cents=0, daily_agency_cap=DAILY_AGENCY_CAP, clock=None):
         # Validate before any directory, chmod or SQLite effect; explicit None is the only unlimited setting.
         if campaign_fee_cap_cents is not None:
             _validated_fee_cents(campaign_fee_cap_cents, "campaign_fee_cap_cents")
@@ -358,8 +357,6 @@ class Outbox:
         self.campaign_fee_cap_cents = campaign_fee_cap_cents
         self.daily_agency_cap = int(daily_agency_cap)
         self.clock = clock or now_iso
-        # Only the hosted gateway passes an attestor (its signed approval frames); the CLI never does.
-        self.attestor = attestor
 
     def close(self):
         self.db.close()
@@ -422,8 +419,6 @@ class Outbox:
             if evidence.get("kind") == "ssh" and set(evidence) == {"kind", "signature"}:
                 data = approval.payload("outbox", row["idempotency_key"], preview(row["draft_json"]), round_)
                 return approval.verify(data, evidence["signature"])
-            if evidence.get("kind") == "gateway" and self.attestor is not None:
-                return self.attestor(row, evidence)
         except approval.ApprovalError as exc:
             raise OutboxError(f"approval refused: {exc}") from exc
         raise OutboxError("approval evidence kind not accepted here")

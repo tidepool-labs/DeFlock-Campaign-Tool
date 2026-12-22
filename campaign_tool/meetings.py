@@ -7,8 +7,8 @@ license plate readers (``license plate``, ``ALPR``, ``Flock``, ``surveillance``)
 The opener is injectable so tests replay a recorded JSON fixture; nothing is
 fetched unless the caller passes ``--online``.
 
-``comment_kit_md(meeting, findings, campaign_name, base_url)`` mirrors the
-workspace generator: a two-minute public comment, three asks and a source list
+``comment_kit_md(meeting, findings, campaign_name, base_url)`` writes the
+comment kit: a two-minute public comment, three asks and a source list
 built from published findings only, in the ``markdown_lite`` subset.
 """
 import hashlib
@@ -49,7 +49,7 @@ class MeetingsError(ValueError):
 
 
 def load_keywords(path=KEYWORDS_FILE):
-    """Compile the one ALPR keyword list (also generated for the Workers); no built-in fallback."""
+    """Compile the one ALPR keyword list (data/meeting-keywords.json, shipped with the package); no built-in fallback."""
     problem = None
     try:
         spec = json.loads(Path(path).read_text(encoding="utf-8"))

@@ -68,7 +68,7 @@ class FlockOcrContainerRecipeTests(unittest.TestCase):
         runner = pins(ROOT / "requirements-runner.txt")
         self.assertEqual(locked, runner)
         # The optional intake parser must not retain the old PDF reader when the
-        # runner, test environment and OCR image move to a fixed release.
+        # test environment and the OCR image move to a fixed release.
         self.assertEqual(pins(ROOT / "requirements-records-parsers.txt")["pypdf"], locked["pypdf"])
         self.assertGreaterEqual(tuple(map(int, locked["pypdf"].split("."))), (6, 21, 4))
         records = pins(ROOT / "requirements-records-test.txt")

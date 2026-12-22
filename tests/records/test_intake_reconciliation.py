@@ -11,6 +11,13 @@ import zipfile
 from unittest.mock import patch
 
 from campaign_tool.records.intake import folder
+from tests.runner.helpers import tiny_pdf
+
+try:
+    import openpyxl
+    import pypdf
+except ImportError:
+    openpyxl = pypdf = None
 
 
 class ReconciliationTests(unittest.TestCase):
@@ -49,6 +56,28 @@ class ReconciliationTests(unittest.TestCase):
         snapshot = json.loads(command[command.index("--worker-config") + 1])
         self.assertEqual(snapshot, {"excluded_path_fragments": ["skip-me"]})
         self.assertEqual(json.loads((dest / "digest.json").read_text())["stage"], "complete")
+
+    @unittest.skipUnless(pypdf and openpyxl, "pypdf/openpyxl not installed")
+    def test_digest_names_the_library_and_version_the_worker_loaded(self):
+        (self.root / "policy.pdf").write_bytes(tiny_pdf())
+        book = openpyxl.Workbook()
+        book.active.append(["plate", "reason"])
+        book.save(self.root / "log.xlsx")
+        (self.root / "note.txt").write_bytes(b"synthetic note")
+        self.cli("inventory")
+        actual = {"pdf": {"name": "pypdf", "version": pypdf.__version__}, "xlsx": {"name": "openpyxl", "version": openpyxl.__version__}}
+        # The version is the worker's own observation: what the parent has loaded never reaches the digest.
+        with patch.object(pypdf, "__version__", "0.0.0"), patch.object(openpyxl, "__version__", "0.0.0"):
+            folder.extract(self.db(), self.out, folder.LIMITS, config=self.settings)
+        found = {form: json.loads(digest).get("parser") for form, digest in self.db().execute("SELECT format, digest FROM docs")}
+        self.assertEqual(found, {**actual, "txt": None})
+
+    def test_a_malformed_parser_version_is_left_out(self):
+        for form, version in (("pdf", None), ("pdf", 6214), ("pdf", "6"), ("pdf", "6.21.4\nprivate-marker"), ("pdf", "1." + "0" * 40),
+                              ("txt", "6.21.4")):
+            with self.subTest(form=form, version=version):
+                self.assertIsNone(folder.parser_receipt(form, version))
+        self.assertEqual(folder.parser_receipt("pdf", "6.21.4"), {"name": "pypdf", "version": "6.21.4"})
 
     def test_combined_output_stop_is_byte_exact_and_preserves_earlier_attempt(self):
         data = ("é" * 40 + "\nsecond line\n").encode()

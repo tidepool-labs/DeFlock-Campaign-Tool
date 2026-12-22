@@ -1,4 +1,4 @@
-"""BF-df-pii-everywhere: every registered publishing path runs the shared privacy lint, no emitting module, function or Worker send is
+"""BF-df-pii-everywhere: every registered publishing path runs the shared privacy lint, no emitting module or function is
 unregistered, and the email, phone and plate patterns have one copy. Synthetic values only; no assertion or message prints one."""
 import ast
 import copy
@@ -24,8 +24,7 @@ VALUES = {"email": "jane.doe@example.invalid", "phone": "805-555-0142", "plate":
 EXPECTED_EXCEPTIONS = [
     ("campaign_tool/content.py", "email"),
     ("campaign_tool/newsletter/draft.py", "phone"), ("campaign_tool/digest/redact.py", "email"), ("campaign_tool/digest/redact.py", "phone"),
-    ("campaign_tool/digest/redact.py", "plate"), ("tools/flock_email.py", "email"), ("campaign_tool/kit.py", "email"),
-    ("workers/workspace/src/executors/social_adapter.ts", "all")]
+    ("campaign_tool/digest/redact.py", "plate"), ("tools/flock_email.py", "email"), ("campaign_tool/kit.py", "email")]
 # Older wording BLOCKERS (review-status / state tools) that predate the alert-only guard; pinned, reviewed, not new copies.
 CLAIM_WORDING_BLOCKERS = {"campaign_tool/review.py", "tools/flock_dashboard.py", "tools/flock_state.py", "tools/run_report_review.py"}
 # Modules the walk below flags that were read and emit nothing a member of the public could read (reason each).
@@ -63,7 +62,6 @@ REVIEWED_NOT_PUBLISHING = {
     "tools/custody_report.py": "private custody report", "tools/agency_verify.py": "private verification report",
     "tools/flock_redaction_record.py": "private redaction record", "tools/flock_privacy_scan.py": "the scanner itself",
     "tools/store_inventory.py": "private inventory", "tools/flock_privacy.py": "re-exports the shared patterns",
-    "tools/workspace_seed.py": "local seed.sql for the workspace D1; templated text only, backstop-screened, owner approves by hash",
 }
 # (module, function) writers inside a REGISTERED module that were read and publish nothing (reason each).
 REVIEWED_FUNCTIONS = {
@@ -74,8 +72,6 @@ MODULE_WRITE = {"write_text", "write_bytes", "replace", "copyfile", "copy", "cop
                 "_write_text", "_write_json", "_write_private", "_write_atomic"}
 FILE_WRITE = {"write_text", "write_bytes", "_write", "_write_text", "_write_json", "_write_private", "_write_atomic"}
 PAIR_WRITE = {"copyfile", "copy", "copy2", "copytree", "move"}  # two arguments; a bare .copy() is dict.copy
-WORKER_EMIT = re.compile(r'PUBLIC_BUCKET\.put\(|CACHE\.put\("site_version"|\.send\(|\bfetcher\(|"POST"|\bobject\.body\b')
-WORKER_REVIEWED = ("workers/wizard/",)  # the setup wizard's Cloudflare provisioning calls carry no campaign text
 MARK = re.compile(r"^(public|feed\.xml|agency-cards\.js|social|briefs|cards)$|^(kit/social|public/)")
 USES = ("privacy_patterns", "flock_privacy")
 SKIP = re.compile(r"tools/(accept_|fc\d)|^campaign_tool/records/|^campaign_tool/(privacy_patterns|publish_paths)\.py$|^tools/(check_public_tree|ci_affected)")
@@ -90,7 +86,7 @@ TEXT_ONLY = {"flock-page", "flock-publish-brief", "flock-publish-stage"}  # thes
 
 
 def modules(root):
-    for base in ("campaign_tool", "tools", "runner"):
+    for base in ("campaign_tool", "tools"):
         for path in sorted((root / base).rglob("*.py")):
             rel = path.relative_to(root).as_posix()
             if not SKIP.search(rel):
@@ -156,7 +152,7 @@ def writers(tree):
 
 
 def function_problems(root):
-    """Assertion (b), Python half: every function that writes a file in a registered module is bound to a registry id."""
+    """Assertion (b), functions: every function that writes a file in a registered module is bound to a registry id."""
     ids = {entry["id"] for entry in publish_paths.PUBLISH_PATHS}
     bound = {}
     problems = ["%s: unknown registry id for %s:%s" % (i, m, f) for i, m, f in publish_paths.EMISSION_SITES if i not in ids]
@@ -169,32 +165,6 @@ def function_problems(root):
         reviewed = {f for m, f in REVIEWED_FUNCTIONS if m == module}
         problems += ["%s:%s writes a file and is not bound to a registry entry" % (module, f) for f in sorted(found - bound.get(module, set()) - reviewed)]
         problems += ["%s:%s is bound but writes nothing now" % (module, f) for f in sorted(bound.get(module, set()) - found)]
-    return problems
-
-
-def worker_counts(root):
-    found = {}
-    for path in sorted((root / "workers").glob("*/src/**/*.ts")):
-        rel = path.relative_to(root).as_posix()
-        if "/generated/" in rel or rel.startswith(WORKER_REVIEWED):
-            continue
-        if count := len(WORKER_EMIT.findall(path.read_text(encoding="utf-8"))):
-            found[rel] = count
-    return found
-
-
-def worker_problems(root):
-    """Assertion (b), Worker half: every TypeScript file that sends, uploads or serves is pinned to a registry id and a match count."""
-    ids = {entry["id"] for entry in publish_paths.PUBLISH_PATHS}
-    problems = ["%s: unknown registry id for %s" % (i, f) for f, (i, _) in publish_paths.WORKER_EMISSIONS.items() if i not in ids]
-    for rel, count in worker_counts(root).items():
-        if rel not in publish_paths.WORKER_EMISSIONS:
-            problems.append("%s sends, uploads or serves (%d sites) and is not registered" % (rel, count))
-        elif publish_paths.WORKER_EMISSIONS[rel][1] != count:
-            problems.append("%s now has %d emission sites, registered %d: review the new one" % (rel, count, publish_paths.WORKER_EMISSIONS[rel][1]))
-    for rel, (_, count) in publish_paths.WORKER_EMISSIONS.items():
-        if (root / rel).is_file() and rel not in worker_counts(root):
-            problems.append("%s is registered but has no emission site now" % rel)
     return problems
 
 
@@ -226,7 +196,6 @@ def claim_copies(root):
 
 def second_copies(root):
     allowed = {(m, c) for m, c, _ in privacy_patterns.PATTERN_EXCEPTIONS}
-    allowed |= {(m, c) for m, c, _ in privacy_patterns.PATTERN_EXCEPTIONS if c == "all" for c in ("email", "phone", "plate")}
     found = pattern_copies(root)
     # An exception permits one definition, not unlimited additional regexes in that module.
     for pair in allowed:
@@ -242,15 +211,6 @@ def tool(name):
     spec = importlib.util.spec_from_file_location("_t_" + name, ROOT / "tools" / (name + ".py"))
     spec.loader.exec_module(module := importlib.util.module_from_spec(spec))
     return module
-
-
-def worker_patterns(root):
-    """The three regular expressions the Worker's pre-post lint really ships, read from social_adapter.ts."""
-    text = (root / "workers/workspace/src/executors/social_adapter.ts").read_text(encoding="utf-8")
-    at, bdot = (re.search(r"const %s = String\.raw`([^`]*)`" % name, text).group(1) for name in ("AT", "BDOT"))
-    email = re.search(r'\["email", new RegExp\(String\.raw`([^`]*)`, "i"\)\]', text).group(1).replace("${AT}", at).replace("${BDOT}", bdot)
-    phone, plate = (re.search(r'\["%s", /(.*)/\]' % name, text).group(1) for name in ("phone", "plate"))
-    return (("email", re.compile(email, re.I)), ("phone", re.compile(phone)), ("plate", re.compile(plate)))
 
 
 class Drivers:
@@ -321,17 +281,6 @@ class Drivers:
             build_site(root)
         finally:
             self.case.assertFalse((root / "public").exists(), "a refused build must write nothing")
-
-    def drive_runner(self, entry, value, probe):
-        from runner.client import FakeWorkspace
-        from runner.handlers import build_site as handler
-        from tests.runner.helpers import context, job, tempdir
-        from tests.runner.test_build_site import manifest_from_example
-        manifest, tmp, workspace = manifest_from_example(), tempdir(), FakeWorkspace()
-        self.case.addCleanup(tmp.cleanup)
-        manifest["content"][next(k for k in manifest["content"] if k.startswith("findings/"))]["summary"] = "Summary %s end." % value
-        result = handler.run(context(tmp.name, job("build_site", manifest), workspace))
-        return result.error if result.status == "failed" and not workspace.site_files else None
 
     def drive_newsletter(self, entry, value, probe):
         manifest = copy.deepcopy(MANIFEST)
@@ -444,15 +393,6 @@ class Drivers:
         with mock.patch.object(cli, "doctor_report", return_value={"next_actions": ["Check " + value]}):
             cli.readiness(Path("unused"), campaign_id="synthetic")
 
-    def drive_worker(self, entry, value, probe):
-        """The Worker runtime cannot run here, so: the executor still calls privacyHits before the platform call, and the patterns it
-        ships (read from social_adapter.ts, which vitest drives for real) refuse the value."""
-        text = (self.root / entry["module"]).read_text(encoding="utf-8")
-        if "privacyHits(text)" not in text or text.find("privacyHits(text)") > text.find("adapter.post("):
-            return None
-        hits = [name for name, rx in worker_patterns(self.root) if rx.search(value)]
-        return "privacy lint: " + ", ".join(hits) if hits else None
-
 
 def source_problem(entry, root=ROOT):
     """The static half of assertion (a): the module still names its entry point and still carries every lint call."""
@@ -472,21 +412,12 @@ def source_problem(entry, root=ROOT):
     return None
 
 
-def lint_problems(drivers, entries, registry=None):
+def lint_problems(drivers, entries):
     """Assertion (a): problems naming the path, for every entry that does not refuse a synthetic email, phone and plate."""
-    by_id = {entry["id"]: entry for entry in (registry or publish_paths.PUBLISH_PATHS)}
     problems = []
     for entry in entries:
         if problem := source_problem(entry, drivers.root):
             problems.append(problem)
-        if entry["lint"] == "upstream":  # sends text another path linted: the chain must end at a path that refuses
-            seen, step = [], entry
-            while step["lint"] == "upstream" and step["id"] not in seen:
-                seen.append(step["id"])
-                step = by_id.get(step["inherits"], {"id": "missing", "lint": "upstream", "inherits": None})
-            if step["lint"] == "upstream":
-                problems.append("%s (%s): its text is not linted upstream" % (entry["id"], entry["module"]))
-            continue
         for probe in PROBES.get(entry["id"], (None,)):
             for category, value in VALUES.items():
                 refusal = drivers.feed(entry, value, probe)
@@ -501,34 +432,32 @@ class RegistryTests(unittest.TestCase):
     def test_a_every_registered_path_runs_the_lint(self):
         self.assertEqual(lint_problems(Drivers(self), publish_paths.PUBLISH_PATHS), [])
 
-    def test_b_no_emitting_module_function_or_worker_send_is_unregistered(self):
+    def test_b_no_emitting_module_or_function_is_unregistered(self):
         self.assertEqual(unregistered(ROOT), [])
         self.assertEqual(function_problems(ROOT), [])
-        self.assertEqual(worker_problems(ROOT), [])
 
     def test_c_one_copy_of_the_patterns(self):
         self.assertEqual(second_copies(ROOT), [])
         self.assertEqual(sorted(set(claim_copies(ROOT)) - CLAIM_WORDING_BLOCKERS), [])  # a NEW copy of the claim words fails
         self.assertEqual([(m, c) for m, c, _ in privacy_patterns.PATTERN_EXCEPTIONS], EXPECTED_EXCEPTIONS)
         self.assertTrue(all(reason.strip() for _, _, reason in privacy_patterns.PATTERN_EXCEPTIONS))
-        self.assertTrue((ROOT / "workers/workspace/src/executors/social_adapter.ts").is_file())
 
-    def test_worker_patterns_match_the_shared_ones(self):
-        samples = list(VALUES.values()) + ["Write records [at] example [dot] org now.", "meet at city hall", "record 4155550199",
-                                           "Call (805) 555-0142", "plain text", "Car 7abc123", ""]
-        for text in samples:
-            self.assertEqual([name for name, rx in worker_patterns(ROOT) if rx.search(text)], privacy_patterns.categories(text))
+    def test_shared_patterns_on_samples(self):
+        samples = [(value, [category]) for category, value in VALUES.items()] + [
+            ("Write records [at] example [dot] org now.", ["email"]), ("meet at city hall", []), ("record 4155550199", []),
+            ("Call (805) 555-0142", ["phone"]), ("plain text", []), ("Car 7abc123", []), ("", [])]
+        for text, expected in samples:
+            self.assertEqual(privacy_patterns.categories(text), expected)
 
     def test_registry_shape_and_audience(self):
-        keys = {"id", "module", "entry_point", "artefact_kind", "audience", "lint", "redaction_required", "marker", "driver", "inherits", "note"}
+        keys = {"id", "module", "entry_point", "artefact_kind", "audience", "lint", "redaction_required", "marker", "driver", "note"}
         ids = [entry["id"] for entry in publish_paths.PUBLISH_PATHS]
         self.assertEqual(len(ids), len(set(ids)))
         for entry in publish_paths.PUBLISH_PATHS:
             self.assertEqual(set(entry), keys)
             self.assertIn(entry["audience"], ("public", "pre-public"))
-            self.assertIn(entry["lint"], ("privacy", "privacy+legal", "upstream"))
-            self.assertEqual(entry["lint"] == "upstream", entry["inherits"] is not None)
-            self.assertTrue(hasattr(Drivers, "drive_" + entry["driver"]) or entry["lint"] == "upstream", entry["id"])
+            self.assertIn(entry["lint"], ("privacy", "privacy+legal"))
+            self.assertTrue(hasattr(Drivers, "drive_" + entry["driver"]), entry["id"])
         by_id = {entry["id"]: entry for entry in publish_paths.PUBLISH_PATHS}
         for named in ("atom-feed", "agency-cards", "open-graph-meta", "newsletter-draft", "social-drafts"):
             self.assertIn(named, by_id)
@@ -619,7 +548,7 @@ class SeededFailureControls(unittest.TestCase):
     def tree(self, *parts):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
-        for part in ("campaign_tool", "tools", "runner", "workers/workspace/src/executors"):
+        for part in ("campaign_tool", "tools"):
             (folder / part).mkdir(parents=True)
         for rel in parts:
             shutil.copyfile(ROOT / rel, folder / rel)
@@ -653,20 +582,6 @@ class SeededFailureControls(unittest.TestCase):
                          "publish.privacy.EMAIL.search(body)")
         self.assertIsNone(source_problem(entry))
 
-    def test_control_1c_a_worker_executor_that_skips_privacy_hits_fails_a_naming_it(self):
-        entry = next(e for e in publish_paths.PUBLISH_PATHS if e["id"] == "social-post")
-        folder = self.tree("workers/workspace/src/executors/social_adapter.ts")
-        text = (ROOT / entry["module"]).read_text(encoding="utf-8")
-        (folder / entry["module"]).write_text(text.replace("privacyHits(text)", "[]"), encoding="utf-8")
-        self.assertTrue(all(p.startswith("social-post") for p in lint_problems(Drivers(self, folder), [entry])))
-        self.assertEqual(len(lint_problems(Drivers(self, folder), [entry])), 4)  # the lost call, then each category unrefused
-        self.assertEqual(lint_problems(Drivers(self), [entry]), [])
-
-    def test_control_1d_an_upstream_path_whose_source_is_not_linted_fails(self):
-        entry = next(e for e in publish_paths.PUBLISH_PATHS if e["id"] == "worker-send-mail")
-        broken = {**entry, "inherits": "no-such-path"}
-        self.assertEqual(lint_problems(Drivers(self), [broken], [broken]), ["worker-send-mail (%s): its text is not linted upstream" % entry["module"]])
-
     def test_control_2_a_new_unregistered_emitter_fails_b_naming_the_file(self):
         folder = self.tree()
         (folder / "campaign_tool" / "new_page.py").write_text('def go(root):\n    (root / "public" / "x.html").write_text("hi")\n')
@@ -678,18 +593,6 @@ class SeededFailureControls(unittest.TestCase):
         text = (ROOT / "campaign_tool/social.py").read_text(encoding="utf-8")
         (folder / "campaign_tool/social.py").write_text(text + '\n\ndef leak(path, text):\n    path.write_text(text)\n', encoding="utf-8")
         self.assertEqual(function_problems(folder), ["campaign_tool/social.py:leak writes a file and is not bound to a registry entry"])
-
-    def test_control_2c_a_new_worker_emitter_fails_b_naming_the_file(self):
-        folder = self.tree()
-        (folder / "workers/workspace/src/executors/new_poster.ts").write_text(
-            'export async function go(f) { await f("https://x.example", { method: "POST", body: "hi" }); }\n')
-        self.assertEqual(worker_problems(folder), ["workers/workspace/src/executors/new_poster.ts sends, uploads or serves (1 sites) and is not registered"])
-
-    def test_control_2d_a_second_send_in_a_registered_worker_file_fails_b_naming_the_file(self):
-        rel = "workers/workspace/src/executors/send_mail.ts"
-        folder = self.tree(rel)
-        (folder / rel).write_text((ROOT / rel).read_text(encoding="utf-8") + '\nexport const extra = (s, m) => s.send(m);\n', encoding="utf-8")
-        self.assertRegex(worker_problems(folder)[0], r"^%s now has \d+ emission sites, registered \d+" % re.escape(rel))
 
     def test_control_3_a_second_email_regex_fails_c_naming_the_module(self):
         folder = self.tree()

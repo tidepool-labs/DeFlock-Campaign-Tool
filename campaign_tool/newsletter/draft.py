@@ -1,6 +1,6 @@
 """Build a newsletter draft (subject, HTML, text) from a manifest.
 
-The manifest shape matches ``newsletterManifest`` in the workspace Worker::
+The manifest shape::
 
     {"schema_version": 1,
      "campaign": {"name": "...", "base_url": "https://..." | null, "county_name": "..."},
@@ -18,7 +18,7 @@ The manifest shape matches ``newsletterManifest`` in the workspace Worker::
      "updates": [{"title", "path", "date": "YYYY-MM-DD", "note"}],  # optional, --from-content, only when nonempty
      "actions": [{"agency", "kind", "as_stated", "date": "YYYY-MM-DD", "source_url"}]}  # likewise (DF1109-06)
 
-``corrections`` is optional (``--from-content`` sets it; Worker manifests omit it).
+``corrections`` is optional (``--from-content`` sets it).
 ``participation`` likewise: an object adds a "How to take part" line, null the
 posted-agenda sentence, and a meeting without the key renders as before.
 
@@ -649,7 +649,7 @@ def build_draft(manifest, now=None, *, archive_public=False, provenance=False):
             if isinstance(url, str) and _HTTPS.fullmatch(url):
                 entry += f" [Agenda]({url})"
             lines.append(entry)
-            if "participation" in meeting:  # Worker manifests carry no such key and render as before
+            if "participation" in meeting:  # a manifest without the key renders as before
                 lines.append(_participation(meeting["participation"], starts, now, label + ".participation", excluded))
         lines.append("")
     if events:
@@ -698,7 +698,7 @@ def build_draft(manifest, now=None, *, archive_public=False, provenance=False):
             raise DraftError(f"{label}: privacy lint: plate")
         if UNSUBSCRIBE_PLACEHOLDER not in blob:
             raise DraftError(f"{label}: unsubscribe placeholder missing")
-    # DF-4 alert-only: wording that asserts a violation never blocks the draft; the notes travel with it to the approval card.
+    # DF-4 alert-only: wording that asserts a violation never blocks the draft; the notes travel with it to the reviewer.
     review_flags = legal_claim_notes([("subject", subject)] + [("text line %d" % n, line) for n, line in enumerate(text.splitlines(), 1)])
     result = {"subject": subject[:200], "html": html, "text": text,
               "counts": {"findings": len(findings), "meetings": len(meetings),
@@ -714,7 +714,7 @@ def build_draft(manifest, now=None, *, archive_public=False, provenance=False):
         result["review_flags"] = review_flags
     if corrections:  # absent otherwise, so drafts without listed corrections stay byte-identical
         result["corrections_listed"] = len(corrections)
-    if archive_public:  # absent otherwise, so default, manifest and Worker callers are unchanged
+    if archive_public:  # absent otherwise, so default and manifest callers are unchanged
         result["public_archive"] = {"schema_version": 1, "title": result["subject"], "body_md": public_markdown}
     if provenance:  # DF1622-13: private; absent unless the caller asks, never rendered or copied to public_archive
         result["provenance"] = _provenance(since_text=manifest.get("since") or None, built_at=now,
