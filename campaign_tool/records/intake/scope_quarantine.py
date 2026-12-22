@@ -7,46 +7,52 @@ import argparse, collections, contextlib, fcntl, json, os, pathlib, shutil, sqli
 if __package__:
     from . import folder as intake
 else:
-    import folder as intake
+    import folder as intake  # makes campaign_tool importable
+from campaign_tool.records.run import RunError, root_lock
+from campaign_tool.records.run_stages import LedgerBusy, snapshot_ro
+from campaign_tool.records.understanding.evidence import decode, read_pinned
 
 class Refused(ValueError):
     """Nothing was written; the message holds codes and positions, never a path."""
 
 
+@contextlib.contextmanager
 def refuse_saved_mail(out, paths):
     """Refuse named paths of mail that the ledger beside this intake already holds.
 
-    Receipts keep paths relative to the export root, so a named path is compared by
-    its trailing components: too wide a match can only refuse. A ledger or receipt
-    that cannot be read refuses too, because then the answer is unknown. Mail rows
-    of the old import name no receipt and so no path: they are counted, not compared.
-    Like ``run_stages.snapshot_ro`` this creates no file beside the ledger: it reads
-    a settled one as immutable and refuses while writes are unfinished.
+    The caller's block runs under the records-root lock. A run holds it from before
+    it makes the ledger to its last mail row, so no mail is saved between this look
+    and the last quarantine write. Receipts keep paths relative to the export root:
+    a named path is compared by its trailing components, too wide a match can only
+    refuse. What cannot be read or lacks a path refuses too: the answer is unknown.
+    Mail rows of the old import name no receipt: they are counted, not compared.
     """
-    ledger=out.parent/"ledger.sqlite"
-    if not ledger.exists(): return
-    def state():
-        files=[pathlib.Path(str(ledger)+end) for end in ("","-wal","-journal")]
-        return [(f.stat().st_ino,f.stat().st_size,f.stat().st_mtime_ns) if f.exists() else None for f in files]
-    held=set(); old=0; before=state(); busy=before[2] or before[1] and before[1][1]
-    def note(pairs):  # every object of a receipt: message, attachments, native items and streams
-        held.update(pathlib.PurePath(v).parts for k,v in pairs if k in ("path","manifest_path") and isinstance(v,str))
-    try:
-        with contextlib.closing(sqlite3.connect(ledger.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
-            for method,evidence in () if busy else db.execute("SELECT acquisition_method,evidence FROM occurrences WHERE kind='mail'"):
-                if method!="verified_mail_export": old+=1; continue
-                receipt=out/"verification-receipts"/json.loads(evidence)["receipt_sha256"]
-                json.loads(receipt.read_bytes(),object_pairs_hook=note)
-    except (OSError,ValueError,KeyError,TypeError,RecursionError,sqlite3.Error) as error:
-        raise Refused("ledger_mail_unreadable (%s); nothing changed"%type(error).__name__) from None
-    if busy or state()!=before:
-        raise Refused("ledger_busy: the ledger has unfinished writes, a records run is writing or stopped midway; nothing changed. Run again after the next run has ended")
-    named=[pathlib.PurePath(path).parts for path in paths]
-    found=[n for n,parts in enumerate(named,1) if any(parts[i:] in held for i in range(len(parts)))]
-    if found:
-        raise Refused("path_held_by_ledger: %d of %d named paths belong to saved mail (argument %s); nothing changed. Run again without them to quarantine the rest"
-                      %(len(found),len(paths),", ".join(map(str,found))))
-    if old: print("note: %d older mail rows name no receipt; their paths were not compared"%old,file=sys.stderr)
+    held=set(); old=0
+    with contextlib.ExitStack() as locked:
+        try:
+            locked.enter_context(root_lock(out.resolve(strict=True).parent))  # strict: no lock file beside a mistyped output
+            if "ledger.sqlite" in os.listdir(out.parent):
+                with snapshot_ro(out.parent/"ledger.sqlite") as db:
+                    for method,evidence in db.execute("SELECT acquisition_method,evidence FROM occurrences WHERE kind='mail'"):
+                        if method!="verified_mail_export": old+=1; continue
+                        sha=decode(evidence)["receipt_sha256"]
+                        receipt=decode(read_pinned(out/"verification-receipts"/sha,sha))
+                        files=[receipt["original_eml"],*receipt["attachments"]]
+                        for item in receipt["native_items"] if receipt.get("schema")=="mail-wire-receipt-v2" else ():
+                            files+=[{"path":item["manifest_path"]},*item["streams"]]
+                        held.update(pathlib.PurePath(file["path"]).parts for file in files)
+            if () in held: raise ValueError("empty path")
+        except (RunError,LedgerBusy):
+            raise Refused("ledger_busy: a records run is writing or stopped midway; nothing changed. Run again after a records run has ended") from None
+        except (OSError,ValueError,KeyError,TypeError,RecursionError,sqlite3.Error) as error:
+            raise Refused("ledger_mail_unreadable (%s); nothing changed"%type(error).__name__) from None
+        named=[pathlib.PurePath(path).parts for path in paths]
+        found=[n for n,parts in enumerate(named,1) if any(parts[i:] in held for i in range(len(parts)))]
+        if found:
+            raise Refused("path_held_by_ledger: %d of %d named paths belong to saved mail (argument %s); nothing changed. Run again without them to quarantine the rest"
+                          %(len(found),len(paths),", ".join(map(str,found))))
+        if old: print("note: %d older mail rows name no receipt; their paths were not compared"%old,file=sys.stderr)
+        yield
 
 
 def quarantine_hashes(named, edges, outside_uses=()):
@@ -87,9 +93,8 @@ def quarantine(out, paths, config=None):
     config={**config,"output":str(pathlib.Path(out).absolute())}
     intake.validate_config(config,"report")
     os.umask(0o077); out=pathlib.Path(out).absolute()
-    with (out/"writer.lock").open("a") as lock:
+    with refuse_saved_mail(out,paths), (out/"writer.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        refuse_saved_mail(out,paths)
         db=sqlite3.connect(out/"intake.sqlite"); db.row_factory=sqlite3.Row; db.executescript(intake.SCHEMA)
         named=set(); matches={}; stamp=intake.now()
         for path in paths:
