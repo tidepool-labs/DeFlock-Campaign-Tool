@@ -98,8 +98,7 @@ the binding statute cited alongside so a reader can see which is which.
    can later contact), never email addresses or account credentials.
 4. `tests/test_law.py` must still pass; add assertions for anything the reviewer
    relied on (for example an expected effective date).
-5. After merge, `doctor` reports `reviewed_law_package: true` for campaigns in
-   that jurisdiction. A later amendment to any cited section returns the package
+5. A later amendment to any cited section returns the package
    to `draft` until re-reviewed.
 
 ## Review worksheet (not a review)
@@ -134,7 +133,7 @@ today; any refused row stops the run and nothing is written. Edited `duty`,
 A worksheet is accepted only against the package revision it was made from. Every row
 must carry a `package_sha256` equal to the current package's digest; a missing,
 malformed or different value, or a worksheet from before this column existed,
-stops the run with `regenerate review-sheet or review-packet, nothing written`,
+stops the run with `regenerate the review-sheet, nothing written`,
 before any label is transcribed and before any output file is created. Any change
 to the package (another rule, a request scope, a source, an intervening review label,
 `status` or `reviewed_by`) makes every older worksheet stale, even a blank one. Recover
@@ -144,75 +143,6 @@ three text cells a reviewer may edit (`duty`, `exceptions`, `remedy`) do not cha
 the binding. There is no override and no automatic migration of old worksheets.
 The binding detects a stale or mismatched worksheet; it cannot prevent someone from
 editing the digest and is not a signature.
-
-## Reviewer packet (not a review)
-
-`python3 -m campaign_tool law review-packet --jurisdiction us-ca --out NEWDIR
-[--as-of YYYY-MM-DD]` writes the one folder to hand a reviewer. NEWDIR must be an
-absolute, normalised path outside the repository that does not exist yet, under an
-existing parent with no symlink in its path; it is created mode 0700 with four 0600
-files, and a refusal prints one line and creates nothing:
-
-- `PACKET.md`: what the package is used for, what independence means here, what
-  signing commits the reviewer to, and that a rule they cannot confirm stays
-  `needs_attorney_review`.
-- `RULES.md`: every rule, ordered by its own `review` field
-  (`needs_attorney_review`, then `likely`, then `verified`), with the reading, the
-  cited sources, the dates and one question; then the `records_law` row.
-- `WORKSHEET.csv`: byte-identical to `review-sheet` for the same `--as-of` (default
-  today) and package, including its `package_sha256` column, so `apply-sheet` reads
-  the returned file unchanged while the package is unchanged.
-- `RETURN.md`: the filled worksheet goes back to the maintainer, who opens the PR;
-  the packet names no address. If the package changes before the worksheet comes
-  back, `apply-sheet` refuses it: build a new packet and have the reviewer
-  reassess; do not copy a digest across.
-
-The packet states no conclusion and changes nothing in the package. While a
-package is `draft`, `doctor` lists the reviewer requirement and this command in
-`next_actions`.
-
-## After an amendment: law impact
-
-When a package is amended (a later amendment returns it to `draft`), list what the change touches before anyone
-decides whether a correction is needed:
-
-    python3 -m campaign_tool.law impact OLD.json NEW.json --directory D [--json]
-
-OLD and NEW are two versions of one jurisdiction's package. Each is read with the same loader and validator as
-`show`; a file that fails, or two different jurisdictions, stops with exit 2 and a message naming the file.
-Rules are matched by `rule_id`; a rule is **changed** when its `citation`, `duty`, `exceptions` (compared in
-order, so a reordered list counts), `effective_from` or `effective_to` differs. Every other rule field, including
-`remedy`, `sources` and `review`, is ignored. Added and removed rules are named.
-
-The *changed window* is the set of days whose answer may differ: the union of the old and new effective intervals
-when the citation, duty or exceptions changed, the symmetric difference of the two intervals when only the dates
-changed, the new interval for an added rule and the old one for a removed rule (`effective_to: null` is no end).
-
-Event dates run from 0001-01-01 to 9999-12-31, the last date the tool can represent, and an `effective_to` of
-`9999-12-31` includes that day. So changing `effective_to` between `null` and `9999-12-31` (with nothing else
-changed) alters no supported event date: the rule is still listed as changed, with the field named and the window
-`none (no representable event dates)` (an empty `window` list in `--json`), and it affects no dated finding. A draft
-citing it with no event date is still listed as before. The report stays read-only and states no legal conclusion;
-whether the amendment matters stays with the human reviewers.
-
-A published finding (including a corrected one) or an open draft is **affected** when it cites a changed, added or
-removed rule, through `rule_ids` or `sources[].rule_id`, and its `event_date` falls in that rule's window.
-Withdrawn findings are skipped. A draft whose `event_date` is still an `[EDIT ME` marker (or missing) is listed
-under "drafts with no event date" because it may be affected; it does not set the exit code. A file that cannot be
-read is listed as `unreadable <path>` and counted, never skipped. The next command depends on the finding's state:
-
-- For an unpublished draft: `campaign_tool finding review-status <draft path> --directory D`.
-  Edit the draft to reassess the cited rules, then obtain fresh reviews before publication.
-  `finding diff` requires a published counterpart, so it is not offered for an unpublished draft.
-- For a pending correction with a published counterpart:
-  `campaign_tool finding diff ID --directory D --from <draft path>`.
-  If a correction is needed, revise that draft and obtain fresh reviews before correcting the published finding.
-- For a published finding: `campaign_tool finding diff ID --directory D --from DRAFT`,
-  then `finding correct` if the diff shows the published text needs it.
-
-Exit 0: no finding affected. Exit 3: at least one affected. Exit 2: an input error. The command is read-only: it
-writes no file, never marks a package reviewed and never records a correction. It states no legal conclusion;
-whether a correction is needed, and whether the amended package may be reviewed, stay with the human reviewers.
 
 ## Local ordinances: the campaign overlay
 
@@ -243,12 +173,7 @@ Check it, read-only, before building (exit 0 valid or absent, exit 1 `Stopped:` 
 
     python3 -m campaign_tool.law check --directory DIR
 
-`build`, `content-check`, `finding preview` and `finding packet` validate the same file, even when no finding cites it,
-and refuse a finding that cites an unknown, out-of-scope or out-of-force `local-` id (in `rule_ids` or `sources[].rule_id`).
-`law.rules_in_force(package, day, local_rules=..., agency_id=...)` appends the matching versions after the state rules;
-without `agency_id` it is state-only. A finding page lists each cited local rule by citation with the label
-"local rule, organizer-transcribed, not legally reviewed"; the state package, its review status and its citations
-are unchanged. Validation proves shape only, never that the text is official, current, applicable or reviewed.
+Validation proves shape only, never that the text is official, current, applicable or reviewed.
 
 ## Support matrix
 
@@ -264,7 +189,6 @@ nothing itself; without `--md` it prints the same data as one JSON document, and
 jurisdictions directory. The matrix restates package data: a rule row's label and the package status stay
 separate, author review labels are not independent legal acceptance, and a listed jurisdiction is not all-state
 support.
-
 
 ## Current state
 

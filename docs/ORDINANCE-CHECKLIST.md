@@ -2,7 +2,7 @@
 
 This is a **draft reading aid**. It is **not legal advice** and it is **not a law package**: no tool reads it, nothing checks a draft against it, and it changes no review status in [LAW-PACKAGES.md](LAW-PACKAGES.md). It helps an organizer read a proposed local surveillance-technology or ALPR oversight ordinance by asking neutral questions, each tied to a provision some California city or county has enacted.
 
-The examples are jurisdiction-specific. They are not California-wide requirements, and the cities named are not models to copy. Scope, definitions, exceptions, later amendments and how a provision applies to a particular proposal need qualified review (see [REVIEW-GUIDE.md](REVIEW-GUIDE.md) for who reviews what).
+The examples are jurisdiction-specific. They are not California-wide requirements, and the cities named are not models to copy. Scope, definitions, exceptions, later amendments and how a provision applies to a particular proposal need qualified review.
 
 ## How to use this
 

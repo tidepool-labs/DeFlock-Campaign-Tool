@@ -1,7 +1,6 @@
 """Bounded, synthetic preflight for the Linux records intake runtime.
 
 No campaign data, credentials, network calls or campaign directories are opened.
-The portable starter is separate from this supported extraction runtime.
 """
 import argparse
 import importlib.metadata

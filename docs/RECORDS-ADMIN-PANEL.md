@@ -6,7 +6,7 @@ Review-copy approval is a draft-copy decision only, never permission to send or 
 not installed, enabled or started by this repository.
 
 ```sh
-records panel --project PROJECT --run-id RUN_ID [--run-report FILE] [--kit-root KIT] [--as-of YYYY-MM-DD] \
+records panel --project PROJECT --run-id RUN_ID [--run-report FILE] [--as-of YYYY-MM-DD] \
               [--port 8765] --actor LABEL [--timer-unit records-run.timer] [--no-system]
 records panel --project PROJECT --run-id RUN_ID ... --render out.html     # static snapshot, no socket
 ```
@@ -254,13 +254,13 @@ site-PR review gates remain separate and unchanged.
 | `documents` | ledger originals (corrected effective fields), per-document stage state, blocked stages by recorded cause, page state |
 | `stages` | validated run report (the eight orchestration stages, `needs_g` unchanged), canonical seven evidence stages, `schedule.health` (last run, status), timer state (`systemctl --user is-active`, read only) and disk |
 | `findings` | `run-outputs/RUN_ID/outcomes/received-items.json`: agency/request/item ids, page + quote, rule/policy refs, documentary rating |
-| `deadlines` | `kit_track.due` when `--kit-root` is given (overdue first, undated last); plus dates stated in received mail, passed first |
+| `deadlines` | dates stated in received mail, passed first |
 | `drafts` | approval queue projection with audit line (last actor and time, revision, creation time) |
 
 Each source fails on its own with a fixed code (`ledger_missing`, `report_invalid_json`, `received_oversize`,
 `queue_invalid`, ...). Missing, skipped, held or unknown is never shown as passed. `gap` is documentary, not a legal
-finding; a blank findings list means none reported in that source and run, not compliance. Dates stated in mail and
-kit dates are provisional and are not a legal deadline calculation. Mail text, quotes, reasons and drafts are escaped
+finding; a blank findings list means none reported in that source and run, not compliance. Dates stated in mail
+are provisional and are not a legal deadline calculation. Mail text, quotes, reasons and drafts are escaped
 plain text; no document-supplied link is clickable. The panel reads no raw `.eml`, document bytes or portal links.
 
 ## Drafts and decisions
@@ -698,7 +698,6 @@ with a token whose signature the console verifies itself**, so the write path do
 Omit `--decisions-dir`. Keep `--access-config` and `--access-keys` whenever `--public-origin` is present.
 For loopback-only use, omit all three public options. Keep the journal and its receipts on disk.
 Previously applied decisions remain in effect.
-
 
 ### Visible edits and approval (CONDRAFT-04)
 

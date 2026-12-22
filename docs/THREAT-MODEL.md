@@ -25,7 +25,7 @@ The state law package for California remains draft, with three rules needing att
 
 ## What a challenge actually looks like
 
-A challenge calls for an understandable custody answer, not just a hash: `df-custody-report` calls for the document, its receipt and review history in one place. The current reconciliation and review material can help trace the evidence (`docs/RECONCILIATION.md`, `docs/REVIEW-AUTHORITY-BOUNDARIES.md`); `docs/CORRECTIONS-PROCESS.md` describes how to handle a correction or takedown request.
+A challenge calls for an understandable custody answer, not just a hash: `df-custody-report` calls for the document, its receipt and review history in one place. The current reconciliation and review material can help trace the evidence (`docs/RECONCILIATION.md`, `docs/REVIEW-AUTHORITY-BOUNDARIES.md`).
 
 ## What this means for the trust items
 

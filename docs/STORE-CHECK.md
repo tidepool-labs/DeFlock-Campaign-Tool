@@ -1,9 +1,8 @@
 # Checking the saved evidence store
 
-`python3 -m campaign_tool status --check --directory CAMPAIGN` re-hashes every object in
+`campaign_tool.store_check.check_store` re-hashes every object in
 `private/objects/` against `private/ledger.sqlite`. It works offline and never changes a
-byte or a permission of the store (reading may update access times; `--fix-modes` is the separate, explicit
-permission repair). Code: `campaign_tool/store_check.py`.
+byte or a permission of the store (reading may update access times). Code: `campaign_tool/store_check.py`.
 
 ## Results
 
@@ -25,9 +24,6 @@ name, source id or file content:
   not be examined, opened or read (for example a permission error or an I/O error). Fix the
   permissions or the disk problem, then run the check again.
 
-`status --fix-modes` may already have tightened permissions before a later refusal; the
-refusal does not undo it.
-
 ## How an object is read
 
 Each object is looked at without following links. If it is still a regular file of the
@@ -45,26 +41,7 @@ It covers substitution of the object file itself (the last path component) and a
 that file that the check can observe while it runs. It is not an atomic snapshot of the
 store, a defence against replacing a parent directory (`private/` and `private/objects/`
 must be trusted and stay in place), proof against a deliberately malicious writer, a read
-timeout on a stalled disk, or full hardening of the ledger. Verification does not
-cover `status --fix-modes`; its narrower guarantee is described next.
-
-## Explicit mode repair
-
-`status --fix-modes` (never `--check`, which stays read-only) tightens loose private modes to
-0700 (directories) or 0600 (files). Each candidate is looked at without following links, then
-opened read-only with no-follow, non-blocking flags, and `fchmod` is applied to that open
-descriptor only if it is a regular file or directory of the same kind with the same device and
-inode as the look. A link, pipe, socket, vanished entry, other kind or other inode put in
-place after the look is skipped and listed under `skipped`; no pathname `chmod` is ever used,
-so a late link cannot change a file outside the store.
-
-Limits: only the last path component is covered; `private/` and `private/objects/` must be
-trusted and stay in place, and the candidate list is not an atomic snapshot. If the admitted
-file is renamed after it is opened, that original file (not the new name) is tightened. A
-candidate the owner cannot read is refused with an error rather than repaired by pathname,
-and a platform without `O_NOFOLLOW` or `fchmod` stops with `Private mode repair needs
-no-follow descriptor support` before any change. An unexpected permission or I/O error stops
-the repair; it does not roll back repairs already made.
+timeout on a stalled disk, or full hardening of the ledger.
 
 ## Byte counts in the ledger
 
@@ -74,4 +51,3 @@ boolean, an empty value) is reported as `invalid_ledger_row` with only its hash.
 value is never shown, converted or repaired, and that object file is not looked at. The
 other rows are still checked, and the object is not additionally reported as `no_ledger_row`.
 This validates one field only; it is not a check of the ledger schema, receipts or database.
-

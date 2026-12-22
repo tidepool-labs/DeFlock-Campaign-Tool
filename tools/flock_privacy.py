@@ -16,7 +16,7 @@ EMAIL, PHONE, PLATE, PATTERNS, categories = _patterns.EMAIL, _patterns.PHONE, _p
 
 # --- DF-4 legal-claim wording guard (ALERT-ONLY) ------------------------------------------------------------------------
 # The rules (and the boundary between asserting a violation and stating a requirement or a fact) live in
-# campaign_tool/legal_claims.py so the packaged newsletter and site build use the same single copy; they are exposed here, beside
+# campaign_tool/legal_claims.py so the packaged engine uses the same single copy; they are exposed here, beside
 # the email/phone/plate patterns, for the report, page and publish lints. Callers print review-required notes and carry on.
 import importlib.util
 from pathlib import Path

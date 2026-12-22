@@ -1,5 +1,5 @@
-"""DF-4 alert-only legal-claim wording check, shared by every generated surface (Flock report, page and publish lints through
-tools/flock_privacy.py, and the newsletter draft and site build in this package).
+"""DF-4 alert-only legal-claim wording check, shared by every generated surface (the Flock report, page and publish lints
+through tools/flock_privacy.py, and the console's drafts in this package).
 
 Nothing here raises or blocks: a flag is a ``review-required`` note for the person at the publish gate. It does not judge
 whether a violation happened, only whether OUR wording asserts one.

@@ -103,7 +103,7 @@ Every finding in every review state, never marked publishable. The top box count
 | `--run-report` | Run history, System health, Automation, What needs attention, Home System line |
 | `--analysis-root` | Findings, Review findings, Documents citing findings, Home line |
 | `--public-origin`, `--access-config`, `--access-keys` | hosted decisions behind Access |
-| `--meetings-dir`, `--kit-root` | Calendar meetings, Dashboard deadlines |
+| `--meetings-dir` | Calendar meetings |
 | `--manual-events` | the agency page's "Add a call or note" form and its "Save note" button (works without `--decisions-dir`) |
 | `--timer-unit`, `--no-system` | Jobs, Automation, Health disk |
 | `--backup-alerts-dir` | System health, Backups |

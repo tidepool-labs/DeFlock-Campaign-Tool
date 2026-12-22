@@ -36,14 +36,13 @@ labels and the review process are in [docs/LAW-PACKAGES.md](../docs/LAW-PACKAGES
 `status: draft` means the package was authored from primary sources but has not
 been independently reviewed. The engine will load it, `campaign_tool.law show`
 will summarize it, and request drafts will carry a "Law package status: draft"
-line, but `doctor` reports `reviewed_law_package: false` and
-`law_package_status: draft`. Nothing derived from a draft package is a legal
+line. Nothing derived from a draft package is a legal
 conclusion.
 
 `status: reviewed` requires at least one entry in `reviewed_by` and a
 `reviewed_at` date, and is set only by the review process in
 docs/LAW-PACKAGES.md, never by the author of the package in the same pull
-request. `doctor` then reports `reviewed_law_package: true`.
+request.
 
 Only the shipped California package exists today, and it is a draft. The engine
 does not model public holidays for `business` day types, and the statutory
