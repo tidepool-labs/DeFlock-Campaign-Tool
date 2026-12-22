@@ -347,6 +347,8 @@ class Sealed(panel.Panel):
         """A runtime directory with clean polls every ten minutes from `first` to `last` minutes ago."""
         runtime = self.tmp / ("poll%d" % len(list(self.tmp.glob("poll*[0-9]"))))
         runtime.mkdir(mode=0o700)
+        for folder in (runtime / "arrival", runtime / "arrival" / "done"):
+            folder.mkdir(mode=0o700)  # the live runtime has both; no stamp in them must not read as no mail
         self.quiet(runtime, first, last)
         return runtime
 
