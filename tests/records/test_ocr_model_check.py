@@ -130,6 +130,12 @@ class ModelCheck(ModelCheckBase):
         self.assertEqual((len(paso), len({sha for sha, _ in paso})), (73, 25))
         self.assertFalse(paso & ocr_review.MODEL_CHECK_SCOPES["AGE-2698"])
 
+    def test_the_scans_yes_pin_stays_within_the_347_pages_g_approved_and_is_check_only(self):
+        pin = ocr_review.MODEL_CHECK_SCOPES["AGE-893-SCANS"]
+        self.assertEqual((len(pin), len({sha for sha, _ in pin})), (347, 5))
+        self.assertEqual(ocr_review.correction_pages("AGE-893-SCANS"), frozenset())
+        self.assertEqual(ocr_review.correction_pages("AGE-2698"), ocr_review.MODEL_CHECK_SCOPES["AGE-2698"])
+
     def test_a_page_outside_the_pinned_scope_is_refused_by_the_writer_and_by_apply(self):
         self.prepared({self.id_a: ("MATCH", "ok"), self.id_b: ("MATCH", "ok")})
         ocr_review.MODEL_CHECK_SCOPES[SCOPE] = frozenset({(self.sha_a, 1)})

@@ -208,7 +208,7 @@ class Live(unittest.TestCase):
     def test_requests_read_as_the_agency_page_numbers_them(self):
         """RETURN #2281: the served page names each request by the number the Agency page of this same run gives it."""
         asked = []
-        def numbers(project, run):
+        def numbers(project, run, source):
             asked.append((project, run))
             return {"a1": {"R1": 3, "R2": 1}}
         with mock.patch.object(page.console_documents, "agency_page_numbers", numbers):

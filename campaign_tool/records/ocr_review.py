@@ -57,7 +57,23 @@ MODEL_CHECK_SCOPES = {
     # G 12-10 08:1x (AGE-2698): "Yes: the same model check for the 73 Paso Robles pages too" - the Paso Robles PD 26-310
     # production pages listed for G in reports/pilot/deflock/G-OCR-PASO-26-310.md.
     'AGE-2698-PASO': frozenset((sha, p) for sha, pages in _PASO_26_310.items() for p in pages),
+    # G 12-21 18:23 (AGE-893): "SCANS YES" - the same model check for the scanned pages of five released documents, up to
+    # 347 pages. Four are pinned whole; of the fifth (57 pages) only the first 9 fit under that number.
+    'AGE-893-SCANS': frozenset((sha, p) for sha, pages in {
+        '176c11d1f31da0ea94940b2e7b57ef521f58bba36f685d7a1c4da7a30a3f3f00': 36,  # pragma: allowlist secret
+        '38cf5c9b85125afdd59e4276aa7f1303f4917924d64df23084ae892631b379e6': 134,  # pragma: allowlist secret
+        '82d9819e3f128c7e732abb8007b36a6fa451e8d24b26fd045663e7c319ea8842': 102,  # pragma: allowlist secret
+        '8e7a1b9303e9a37e30c5c252872d1f58b37a6601610529692fb490c9ca7141c0': 66,  # pragma: allowlist secret
+        'c26d2d6c25fe36ea689d7ef922a0f3333469ebd4f02257ae94a31cba4aec2b29': 9,  # pragma: allowlist secret
+    }.items() for p in range(1, pages + 1)),
 }
+# G said yes to a check of these pages, not to a model correction of their text (AGE-2758 covers the 12-10 pages only).
+CHECK_ONLY_SCOPES = frozenset({'AGE-893-SCANS'})
+
+
+def correction_pages(scope):
+    """The pages of ``scope`` whose text a model may correct."""
+    return frozenset() if scope in CHECK_ONLY_SCOPES else MODEL_CHECK_SCOPES.get(scope, frozenset())
 
 
 # AGE-2758: G 12-10 09:5x card A: "Let the model correct the scanned text from the page image; a second model double-checks;
@@ -105,7 +121,7 @@ def decode_corrections(raw):
             if (set(row) != CORRECTION_FIELDS or canonical(row) != line or row['schema'] != 'ocr-correction-v1'
                     or row['prev_line_sha256'] != previous or not SHA.fullmatch(row['original_sha256'])
                     or type(row['page_no']) is not int or row['page_no'] < 1
-                    or (row['original_sha256'], row['page_no']) not in MODEL_CHECK_SCOPES.get(row['scope'], ())
+                    or (row['original_sha256'], row['page_no']) not in correction_pages(row['scope'])
                     or correction_refusal(row['corrected_text'], row['corrector_model'], row['verifier_model'])
                     or row['corrected_sha256'] != hashlib.sha256(row['corrected_text'].encode()).hexdigest()
                     or (row['confidence'] is not None and type(row['confidence']) not in (int, float))
@@ -294,7 +310,7 @@ def correct(db, reviews, sha, page, seen, text, corrector, verifier, scope):
     code = correction_refusal(text, corrector, verifier)
     if code:
         raise ValueError(code)
-    if not SHA.fullmatch(sha) or page < 1 or (sha, page) not in MODEL_CHECK_SCOPES.get(scope, ()):
+    if not SHA.fullmatch(sha) or page < 1 or (sha, page) not in correction_pages(scope):
         raise ValueError('ocr_model_unauthorized')
     candidates = [r for r in pending(db, reviews) if (r['original_sha256'], r['page_no']) == (sha, page)]
     if not candidates:

@@ -1,0 +1,777 @@
+ledger alerts {"count": 1, "first_seen": "<first_seen>", "id": "377e3bc5", "key": "extract:5ce734c0:extraction_error", "last_seen": "<last_seen>", "owner": "runtime", "state": "open"}
+ledger alerts {"count": 1, "first_seen": "<first_seen>", "id": "6bb513f2", "key": "extract:ebf246a3:ocr_needed_or_blank_page,ocr_runtime_unconfigured", "last_seen": "<last_seen>", "owner": "runtime", "state": "open"}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "portal-wp1-pending-1", "evidence": {"cas_path": "<base>/project/processing-v1/intake/blobs/9e605d36", "receipt": {"attempt": 1, "byte_count": 652, "id": "38f5a493", "item": "6fafcb7a", "previous_sha256": null, "provenance": {"fetched_at": "<fetched_at>", "generation": 1, "host": "portal.example.test", "http_evidence": [{"bytes": 652, "content_type": "application/pdf", "host": "portal.example.test", "http_status": 200, "path_sha256": "e3e1e213"}], "item_id": "42", "mail_message_sha256s": ["6283de2a"], "queue_item_id": "6fafcb7a", "request_id": "mail:6283de2a", "source_path_sha256": "e3e1e213", "source_sha256s": ["6283de2a"]}, "sha256": "9e605d36"}, "source_notice_binding": "hash_reference_only"}, "id": "portal:38f5a493", "kind": "portal", "original_sha256": "9e605d36", "parent_occurrence_id": null, "source_ref": "portal-item:6fafcb7a"}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 1804, "cas_sha256": "6283de2a", "export_receipt_path": "<base>/project/mail-history/receipts/5ac96ff0.json", "receipt_sha256": "<receipt_sha256>", "verification_receipt_path": "<base>/project/processing-v1/intake/verification-receipts/<varies>"}, "id": "309fabbc", "kind": "mail", "original_sha256": "6283de2a", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 1, "uidvalidity": 900}}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 2712, "cas_sha256": "d0c0a02c", "export_receipt_path": "<base>/project/mail-history/receipts/828b7208.json", "receipt_sha256": "<receipt_sha256>", "verification_receipt_path": "<base>/project/processing-v1/intake/verification-receipts/<varies>"}, "id": "225d3f34", "kind": "mail", "original_sha256": "d0c0a02c", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 2, "uidvalidity": 900}}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 42, "cas_sha256": "5ce734c0", "export_receipt_path": "<base>/project/mail-history/receipts/5ac96ff0.json", "receipt_sha256": "<receipt_sha256>", "verification_receipt_path": "<base>/project/processing-v1/intake/verification-receipts/<varies>"}, "id": "b2781d43", "kind": "attachment", "original_sha256": "5ce734c0", "parent_occurrence_id": "309fabbc", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.3", "uid": 1, "uidvalidity": 900}}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 498, "cas_sha256": "4370ceef", "export_receipt_path": "<base>/project/mail-history/receipts/b7731099.json", "receipt_sha256": "<receipt_sha256>", "verification_receipt_path": "<base>/project/processing-v1/intake/verification-receipts/<varies>"}, "id": "511dd082", "kind": "mail", "original_sha256": "4370ceef", "parent_occurrence_id": null, "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": null, "uid": 3, "uidvalidity": 900}}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 681, "cas_sha256": "a11abf24", "export_receipt_path": "<base>/project/mail-history/receipts/5ac96ff0.json", "receipt_sha256": "<receipt_sha256>", "verification_receipt_path": "<base>/project/processing-v1/intake/verification-receipts/<varies>"}, "id": "1dc19aa5", "kind": "attachment", "original_sha256": "a11abf24", "parent_occurrence_id": "309fabbc", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 1, "uidvalidity": 900}}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 681, "cas_sha256": "a11abf24", "export_receipt_path": "<base>/project/mail-history/receipts/828b7208.json", "receipt_sha256": "<receipt_sha256>", "verification_receipt_path": "<base>/project/processing-v1/intake/verification-receipts/<varies>"}, "id": "5776b75e", "kind": "attachment", "original_sha256": "a11abf24", "parent_occurrence_id": "225d3f34", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.3", "uid": 2, "uidvalidity": 900}}
+ledger occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 719, "cas_sha256": "ebf246a3", "export_receipt_path": "<base>/project/mail-history/receipts/828b7208.json", "receipt_sha256": "<receipt_sha256>", "verification_receipt_path": "<base>/project/processing-v1/intake/verification-receipts/<varies>"}, "id": "b119fea6", "kind": "attachment", "original_sha256": "ebf246a3", "parent_occurrence_id": "225d3f34", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 2, "uidvalidity": 900}}
+ledger originals {"bytes": 1804, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "6283de2a", "storage_path": "<base>/project/processing-v1/intake/blobs/6283de2a"}
+ledger originals {"bytes": 2712, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "d0c0a02c", "storage_path": "<base>/project/processing-v1/intake/blobs/d0c0a02c"}
+ledger originals {"bytes": 42, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "5ce734c0", "storage_path": "<base>/project/processing-v1/intake/blobs/5ce734c0"}
+ledger originals {"bytes": 498, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "4370ceef", "storage_path": "<base>/project/processing-v1/intake/blobs/4370ceef"}
+ledger originals {"bytes": 652, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "application/pdf", "preservation_status": "receipt_validation_pending", "provenance_json": {"adapter": "portal-wp1-pending-1", "cas_path": "<base>/project/processing-v1/intake/blobs/9e605d36", "receipt": {"attempt": 1, "byte_count": 652, "id": "38f5a493", "item": "6fafcb7a", "previous_sha256": null, "provenance": {"fetched_at": "<fetched_at>", "generation": 1, "host": "portal.example.test", "http_evidence": [{"bytes": 652, "content_type": "application/pdf", "host": "portal.example.test", "http_status": 200, "path_sha256": "e3e1e213"}], "item_id": "42", "mail_message_sha256s": ["6283de2a"], "queue_item_id": "6fafcb7a", "request_id": "mail:6283de2a", "source_path_sha256": "e3e1e213", "source_sha256s": ["6283de2a"]}, "sha256": "9e605d36"}, "stage_promotions": 0}, "role": "original", "scope": "unresolved", "sha256": "9e605d36", "storage_path": "<base>/project/processing-v1/intake/blobs/9e605d36"}
+ledger originals {"bytes": 681, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "a11abf24", "storage_path": "<base>/project/processing-v1/intake/blobs/a11abf24"}
+ledger originals {"bytes": 719, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "ebf246a3", "storage_path": "<base>/project/processing-v1/intake/blobs/ebf246a3"}
+ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "4370ceef"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "4370ceef", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "6283de2a"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "6283de2a", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "a11abf24"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "a11abf24", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "d0c0a02c"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "d0c0a02c", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "pages", "total": 1}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "9e605d36", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "9e605d36", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "pages", "total": 1}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "a11abf24", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "a11abf24", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 1804, "denominator": {"kind": "bytes", "total": 1804}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "6283de2a"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "6283de2a", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 2712, "denominator": {"kind": "bytes", "total": 2712}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d0c0a02c"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "d0c0a02c", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 42, "denominator": {"kind": "bytes", "total": 42}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "5ce734c0"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "5ce734c0", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 498, "denominator": {"kind": "bytes", "total": 498}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "4370ceef"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "4370ceef", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 5, "denominator": {"kind": "items", "total": 5}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "4370ceef", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "4370ceef", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 652, "denominator": {"kind": "bytes", "total": 652}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "9e605d36"}, "locators": "<locators>", "model_or_tool": "portal-cas-preserver-v1", "path": "<path>", "rationale": "CAS hash, length and portal occurrence verified", "reviewer_id": "portal-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "9e605d36", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 681, "denominator": {"kind": "bytes", "total": 681}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "a11abf24"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "a11abf24", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 7, "denominator": {"kind": "items", "total": 7}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "6283de2a", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "6283de2a", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 7, "denominator": {"kind": "items", "total": 7}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d0c0a02c", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "d0c0a02c", "supersedes": null, "verdict": "pass"}
+ledger receipts {"coverage": {"covered": 719, "denominator": {"kind": "bytes", "total": 719}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "ebf246a3"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "ebf246a3", "supersedes": null, "verdict": "pass"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260106T120000Z_00000002", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260105T120000Z_00000001", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "9e605d36", "owner": "portal-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "9e605d36", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapter", "reason": "portal bytes verified; trusted stage validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapter", "reason": "portal bytes verified; trusted stage validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapter", "reason": "portal bytes verified; trusted stage validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapter", "reason": "portal bytes verified; trusted stage validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapter", "reason": "portal bytes verified; trusted stage validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260105T120000Z_00000001", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260105T120000Z_00000001", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "ebf246a3", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "ebf246a3", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "ebf246a3", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "ebf246a3", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "extract", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "ebf246a3", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "ebf246a3", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "ebf246a3", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
+output run_20260105T120000Z_00000001.json mail_messages 2
+output run_20260105T120000Z_00000001.json originals 6
+output run_20260105T120000Z_00000001.json portal_items 1
+output run_20260105T120000Z_00000001.json portal_refusals 1
+output run_20260105T120000Z_00000001.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001.json snapshot_version 1
+output run_20260105T120000Z_00000001.json stage_state {"catalog": {"done": 3, "pending": 3}, "compare": {"pending": 6}, "detect": {"pending": 6}, "extract": {"done": 4, "pending": 2}, "preserve": {"done": 6}, "privacy": {"pending": 6}, "review": {"pending": 6}}
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json as_of "<as_of>"
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json binding_gaps []
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json gaps ["tracker_missing"]
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json limits 0 "Private; REVIEW REQUIRED. Recorded assertions are not semantic or legal acceptance."
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json limits 1 "Gov. Code 7922.535: provisional determination reminder, not a production deadline."
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json limits 2 "10 calendar days from recorded receipt (otherwise submission proxy); an explicitly recorded extension adds 14 days. Weekend last days roll forward to Monday (CCP 12a/12b). Receipt, holiday rules and lawful written extension require human verification."
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json limits 3 "Mail/attachments prove recorded delivery only, not what responsive records were fulfilled. Unknown scope, withholding and missing items remain unknown."
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json request_count 0
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json requests []
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json review_required true
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json schema "records-request-register-v1"
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json unassigned_occurrences 7
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json visibility "private"
+output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.md sha256 afbc5c86
+output run_20260105T120000Z_00000001/agency-factsheets.json agencies []
+output run_20260105T120000Z_00000001/agency-factsheets.json basis "Exact source excerpts; NOT FOUND means no supported page-cited statement, not absence of conduct."
+output run_20260105T120000Z_00000001/agency-factsheets.json gaps []
+output run_20260105T120000Z_00000001/agency-factsheets.json publication_ready false
+output run_20260105T120000Z_00000001/agency-factsheets.json review_required true
+output run_20260105T120000Z_00000001/agency-factsheets.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/agency-factsheets.json schema "records-agency-factsheets-v1"
+output run_20260105T120000Z_00000001/agency-factsheets.json semantic_acceptance false
+output run_20260105T120000Z_00000001/agency-factsheets.md sha256 15705d62
+output run_20260105T120000Z_00000001/comparison.json agency_count 0
+output run_20260105T120000Z_00000001/comparison.json as_of "<as_of>"
+output run_20260105T120000Z_00000001/comparison.json disclaimer "Private documentary screening; REVIEW REQUIRED, not a legal conclusion. meets means only the supplied cited documentary criteria match; gap means a cited documentary discrepancy, not a violation; unknown means unresolved. Missing production or redaction is not proof of absent controls. Every row needs attorney review. Each citation baseline names the us-ca law package status and revision as package metadata, not legal acceptance; current law, scope, exceptions, policy versions and practice need review."
+output run_20260105T120000Z_00000001/comparison.json input_sha256 null
+output run_20260105T120000Z_00000001/comparison.json input_status "fact_sheets_missing"
+output run_20260105T120000Z_00000001/comparison.json inventory_complete true
+output run_20260105T120000Z_00000001/comparison.json inventory_gaps []
+output run_20260105T120000Z_00000001/comparison.json legal_conclusion false
+output run_20260105T120000Z_00000001/comparison.json review_required true
+output run_20260105T120000Z_00000001/comparison.json rows []
+output run_20260105T120000Z_00000001/comparison.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/comparison.json schema "records-agency-comparison-v1"
+output run_20260105T120000Z_00000001/comparison.md sha256 445a30b4
+output run_20260105T120000Z_00000001/outcomes/analysis-ready.json agencies []
+output run_20260105T120000Z_00000001/outcomes/analysis-ready.json inputs {"gap-proposals.json": "<gap-proposals.json>", "received-items.json": "<received-items.json>", "text-state.json": "2963635c"}
+output run_20260105T120000Z_00000001/outcomes/analysis-ready.json review_required true
+output run_20260105T120000Z_00000001/outcomes/analysis-ready.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/outcomes/analysis-ready.json schema "records-analysis-ready-v1"
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json agencies []
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json counts {"by_confidence": {"high": 0, "low": 0, "medium": 0}, "misuse_lead": 0, "not_proposed": 0, "policy_gap": 0}
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json diagnostics []
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json disclaimer "Private documentary screening; REVIEW REQUIRED, not a legal conclusion. The us-ca law package is draft and unreviewed. A rating is the existing comparison row status and never a finding of compliance or violation. Not for publication."
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json law_package_status "draft"
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json limits ["Fixed rules decide every confidence; a model score only moves an item to the review list.", "A lead is a reason to ask, not evidence of misuse.", "A gap is a documentary comparison, not a legal finding.", "Nothing here is published or sent."]
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json model_log []
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json publishable false
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json received_items_sha256 "<received_items_sha256>"
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json review_list []
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json review_required true
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json schema "records-gap-proposals-v1"
+output run_20260105T120000Z_00000001/outcomes/gap-proposals.json unlinked_items 6
+output run_20260105T120000Z_00000001/outcomes/received-items.json comparison_sha256 "<comparison_sha256>"
+output run_20260105T120000Z_00000001/outcomes/received-items.json diagnostics ["mail_filing_unavailable"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json disclaimer "Private documentary screening; REVIEW REQUIRED, not a legal conclusion. The us-ca law package is draft and unreviewed. A rating is the existing comparison row status and never a finding of compliance or violation. Not for publication."
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 agency_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 candidates []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 comparison_status "unresolved"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 deadlines []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 decision_source "rules"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 diagnostics []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 extraction_status "current"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 findings []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 item_id "386e69b2"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 kind "other"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 kind_basis {"page": null, "quote": null}
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 kit_equivalent null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 model_decisions []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 needs_visual_review_unresolved true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 occurrence_ids ["225d3f34"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 ocr_review_status "not_reviewed"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 original_sha256 "d0c0a02c"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 received_at "<received_at>"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 received_at_source "mail_received_at"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 release_acquired false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 request_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 0 review_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 agency_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 candidates []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 comparison_status "unresolved"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 deadlines []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 decision_source "rules"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 diagnostics []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 extraction_status "current"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 findings []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 item_id "45f406b2"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 kind "other"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 kind_basis {"page": null, "quote": null}
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 kit_equivalent null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 model_decisions []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 needs_visual_review_unresolved true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 occurrence_ids ["309fabbc"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 ocr_review_status "not_reviewed"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 original_sha256 "6283de2a"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 received_at "<received_at>"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 received_at_source "mail_received_at"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 release_acquired false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 request_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 1 review_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 agency_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 candidates []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 comparison_status "unresolved"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 deadlines []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 decision_source "rules"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 diagnostics ["current_extraction_unavailable"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 extraction_status "unavailable"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 findings []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 item_id "787bc0a6"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 kind "other"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 kind_basis {"page": null, "quote": null}
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 kit_equivalent null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 model_decisions []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 needs_visual_review_unresolved false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 occurrence_ids ["b2781d43"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 ocr_review_status null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 original_sha256 "5ce734c0"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 received_at "<received_at>"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 received_at_source "parent_mail_received_at"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 release_acquired false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 request_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 2 review_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 agency_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 candidates []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 comparison_status "unresolved"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 deadlines []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 decision_source "rules"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 diagnostics []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 extraction_status "current"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 findings []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 item_id "88aea030"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 kind "other"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 kind_basis {"page": null, "quote": null}
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 kit_equivalent null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 model_decisions []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 needs_visual_review_unresolved true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 occurrence_ids ["1dc19aa5", "5776b75e"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 ocr_review_status "not_reviewed"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 original_sha256 "a11abf24"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 received_at "<received_at>"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 received_at_source "occurrence_acquired_at"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 release_acquired false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 request_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 3 review_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 agency_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 candidates []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 comparison_status "unresolved"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 deadlines []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 decision_source "rules"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 diagnostics []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 extraction_status "current"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 findings []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 item_id "981f4718"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 kind "other"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 kind_basis {"page": null, "quote": null}
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 kit_equivalent null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 model_decisions []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 needs_visual_review_unresolved true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 occurrence_ids ["portal:38f5a493"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 ocr_review_status "not_reviewed"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 original_sha256 "9e605d36"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 received_at "<received_at>"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 received_at_source "occurrence_acquired_at"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 release_acquired true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 request_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 4 review_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 agency_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 candidates []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 comparison_status "unresolved"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 deadlines []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 decision_source "rules"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 diagnostics ["current_extraction_unavailable"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 extraction_status "unavailable"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 findings []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 item_id "c1321380"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 kind "other"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 kind_basis {"page": null, "quote": null}
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 kit_equivalent null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 model_decisions []
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 needs_visual_review_unresolved false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 occurrence_ids ["b119fea6"]
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 ocr_review_status null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 original_sha256 "ebf246a3"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 received_at "<received_at>"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 received_at_source "parent_mail_received_at"
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 release_acquired false
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 request_id null
+output run_20260105T120000Z_00000001/outcomes/received-items.json items 5 review_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json law_package_status "draft"
+output run_20260105T120000Z_00000001/outcomes/received-items.json legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/received-items.json mail_coverage_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json mail_filing {"error": "filing_unavailable"}
+output run_20260105T120000Z_00000001/outcomes/received-items.json review_required true
+output run_20260105T120000Z_00000001/outcomes/received-items.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/outcomes/received-items.json schema "records-received-item-v1"
+output run_20260105T120000Z_00000001/outcomes/release-links.json diagnostics ["current_extraction_unavailable"]
+output run_20260105T120000Z_00000001/outcomes/release-links.json disclaimer "Private register of links found in agency mail; REVIEW REQUIRED. Links are listed, never fetched or tested by this tool. An expiry is the date the agency's message states, not a legal conclusion. Not for publication."
+output run_20260105T120000Z_00000001/outcomes/release-links.json legal_conclusion false
+output run_20260105T120000Z_00000001/outcomes/release-links.json links []
+output run_20260105T120000Z_00000001/outcomes/release-links.json never_fetched true
+output run_20260105T120000Z_00000001/outcomes/release-links.json review_required true
+output run_20260105T120000Z_00000001/outcomes/release-links.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/outcomes/release-links.json schema "records-release-links-v1"
+output run_20260105T120000Z_00000001/outcomes/response-items.json counts {"answered": 0, "exemption_cited": 0, "missing": 0, "no_records_stated": 0, "unclear": 0, "withheld": 0}
+output run_20260105T120000Z_00000001/outcomes/response-items.json limits 0 "Machine rating by fixed rules over the extracted page text; review required before any follow-up. Use docs/RESPONSE-REVIEW-CHECKLIST.md."
+output run_20260105T120000Z_00000001/outcomes/response-items.json limits 1 "A citation is quoted exactly as the agency wrote it and is never judged valid or sufficient here."
+output run_20260105T120000Z_00000001/outcomes/response-items.json limits 2 "missing means the asked item was not mentioned in the response text read; it is not proof that records exist or that the agency failed a duty."
+output run_20260105T120000Z_00000001/outcomes/response-items.json limits 3 "Not a legal finding; the us-ca law package is draft. Private; not for publication."
+output run_20260105T120000Z_00000001/outcomes/response-items.json requests []
+output run_20260105T120000Z_00000001/outcomes/response-items.json review_required true
+output run_20260105T120000Z_00000001/outcomes/response-items.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/outcomes/response-items.json schema "records-response-items-v1"
+output run_20260105T120000Z_00000001/outcomes/response-items.json semantic_assessment "machine_rated_review_required"
+output run_20260105T120000Z_00000001/outcomes/response-items.json unlinked_items 0
+output run_20260105T120000Z_00000001/outcomes/timeline.json agency_mail {"error": "filing_unavailable"}
+output run_20260105T120000Z_00000001/outcomes/timeline.json as_of "<as_of>"
+output run_20260105T120000Z_00000001/outcomes/timeline.json limits 0 "Private; REVIEW REQUIRED. Arithmetic on our records, not a legal finding."
+output run_20260105T120000Z_00000001/outcomes/timeline.json limits 1 "Overdue marks use the register clock (basis recorded_receipt or submission_proxy); receipt may be unverified and portal-only replies may be unseen."
+output run_20260105T120000Z_00000001/outcomes/timeline.json limits 2 "Stage is the furthest step the recorded events reach; it does not assess whether a response was complete."
+output run_20260105T120000Z_00000001/outcomes/timeline.json limits 3 "Nothing here sends, posts or approves anything; sending stays manual."
+output run_20260105T120000Z_00000001/outcomes/timeline.json register_sha256 "<register_sha256>"
+output run_20260105T120000Z_00000001/outcomes/timeline.json request_count 0
+output run_20260105T120000Z_00000001/outcomes/timeline.json requests []
+output run_20260105T120000Z_00000001/outcomes/timeline.json review_required true
+output run_20260105T120000Z_00000001/outcomes/timeline.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/outcomes/timeline.json schema "records-timeline-v1"
+output run_20260105T120000Z_00000001/outcomes/timeline.json unmatched {"draft": 6, "item": 6, "manual": 0, "outbox": 0}
+output run_20260105T120000Z_00000001/outcomes/timeline.json visibility "private"
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json messages 0 {"attachment_count": 0, "candidates": [], "message_sha256": "5ce734c0", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json messages 1 {"attachment_count": 2, "candidates": [], "message_sha256": "6283de2a", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json messages 2 {"attachment_count": 0, "candidates": [], "message_sha256": "9e605d36", "received_date": "<received_date>", "sender_domain": null}
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json messages 3 {"attachment_count": 0, "candidates": [], "message_sha256": "a11abf24", "received_date": "<received_date>", "sender_domain": null}
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json messages 4 {"attachment_count": 2, "candidates": [], "message_sha256": "d0c0a02c", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json messages 5 {"attachment_count": 0, "candidates": [], "message_sha256": "ebf246a3", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json review_required true
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json schema "records-unmatched-v1"
+output run_20260105T120000Z_00000001/text-state.json counts {"awaiting_ocr": 1, "could_not_be_read": 1, "ocr_flagged": 0, "ocr_unreviewed": 2, "text_reviewed": 2, "unknown_state": 0, "waiting": 0}
+output run_20260105T120000Z_00000001/text-state.json records 0 {"sha256": "5ce734c0", "state": "could_not_be_read", "words": "Could not be read: the file looks damaged."}
+output run_20260105T120000Z_00000001/text-state.json records 1 {"sha256": "6283de2a", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
+output run_20260105T120000Z_00000001/text-state.json records 2 {"sha256": "9e605d36", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
+output run_20260105T120000Z_00000001/text-state.json records 3 {"sha256": "a11abf24", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
+output run_20260105T120000Z_00000001/text-state.json records 4 {"sha256": "d0c0a02c", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
+output run_20260105T120000Z_00000001/text-state.json records 5 {"sha256": "ebf246a3", "state": "awaiting_ocr", "words": "A scan with no text yet; waiting for OCR."}
+output run_20260105T120000Z_00000001/text-state.json run_id "run_20260105T120000Z_00000001"
+output run_20260105T120000Z_00000001/text-state.json schema "records-text-state-v1"
+output run_20260105T120000Z_00000001/text-state.md sha256 65d7f553
+output run_20260106T120000Z_00000002.json mail_messages 3
+output run_20260106T120000Z_00000002.json originals 7
+output run_20260106T120000Z_00000002.json portal_items 1
+output run_20260106T120000Z_00000002.json portal_refusals 1
+output run_20260106T120000Z_00000002.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002.json snapshot_version 1
+output run_20260106T120000Z_00000002.json stage_state {"catalog": {"done": 4, "pending": 3}, "compare": {"pending": 7}, "detect": {"pending": 7}, "extract": {"done": 5, "pending": 2}, "preserve": {"done": 7}, "privacy": {"pending": 7}, "review": {"pending": 7}}
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json as_of "<as_of>"
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json binding_gaps []
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json gaps ["tracker_missing"]
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json limits 0 "Private; REVIEW REQUIRED. Recorded assertions are not semantic or legal acceptance."
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json limits 1 "Gov. Code 7922.535: provisional determination reminder, not a production deadline."
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json limits 2 "10 calendar days from recorded receipt (otherwise submission proxy); an explicitly recorded extension adds 14 days. Weekend last days roll forward to Monday (CCP 12a/12b). Receipt, holiday rules and lawful written extension require human verification."
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json limits 3 "Mail/attachments prove recorded delivery only, not what responsive records were fulfilled. Unknown scope, withholding and missing items remain unknown."
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json request_count 0
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json requests []
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json review_required true
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json schema "records-request-register-v1"
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json unassigned_occurrences 8
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json visibility "private"
+output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.md sha256 8571574b
+output run_20260106T120000Z_00000002/agency-factsheets.json agencies []
+output run_20260106T120000Z_00000002/agency-factsheets.json basis "Exact source excerpts; NOT FOUND means no supported page-cited statement, not absence of conduct."
+output run_20260106T120000Z_00000002/agency-factsheets.json gaps []
+output run_20260106T120000Z_00000002/agency-factsheets.json publication_ready false
+output run_20260106T120000Z_00000002/agency-factsheets.json review_required true
+output run_20260106T120000Z_00000002/agency-factsheets.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/agency-factsheets.json schema "records-agency-factsheets-v1"
+output run_20260106T120000Z_00000002/agency-factsheets.json semantic_acceptance false
+output run_20260106T120000Z_00000002/agency-factsheets.md sha256 b75b0ebb
+output run_20260106T120000Z_00000002/comparison.json agency_count 0
+output run_20260106T120000Z_00000002/comparison.json as_of "<as_of>"
+output run_20260106T120000Z_00000002/comparison.json disclaimer "Private documentary screening; REVIEW REQUIRED, not a legal conclusion. meets means only the supplied cited documentary criteria match; gap means a cited documentary discrepancy, not a violation; unknown means unresolved. Missing production or redaction is not proof of absent controls. Every row needs attorney review. Each citation baseline names the us-ca law package status and revision as package metadata, not legal acceptance; current law, scope, exceptions, policy versions and practice need review."
+output run_20260106T120000Z_00000002/comparison.json input_sha256 null
+output run_20260106T120000Z_00000002/comparison.json input_status "fact_sheets_missing"
+output run_20260106T120000Z_00000002/comparison.json inventory_complete true
+output run_20260106T120000Z_00000002/comparison.json inventory_gaps []
+output run_20260106T120000Z_00000002/comparison.json legal_conclusion false
+output run_20260106T120000Z_00000002/comparison.json review_required true
+output run_20260106T120000Z_00000002/comparison.json rows []
+output run_20260106T120000Z_00000002/comparison.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/comparison.json schema "records-agency-comparison-v1"
+output run_20260106T120000Z_00000002/comparison.md sha256 a10116c0
+output run_20260106T120000Z_00000002/outcomes/analysis-ready.json agencies []
+output run_20260106T120000Z_00000002/outcomes/analysis-ready.json inputs {"gap-proposals.json": "<gap-proposals.json>", "received-items.json": "<received-items.json>", "text-state.json": "6a17dab6"}
+output run_20260106T120000Z_00000002/outcomes/analysis-ready.json review_required true
+output run_20260106T120000Z_00000002/outcomes/analysis-ready.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/outcomes/analysis-ready.json schema "records-analysis-ready-v1"
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json agencies []
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json counts {"by_confidence": {"high": 0, "low": 0, "medium": 0}, "misuse_lead": 0, "not_proposed": 0, "policy_gap": 0}
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json diagnostics []
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json disclaimer "Private documentary screening; REVIEW REQUIRED, not a legal conclusion. The us-ca law package is draft and unreviewed. A rating is the existing comparison row status and never a finding of compliance or violation. Not for publication."
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json law_package_status "draft"
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json limits ["Fixed rules decide every confidence; a model score only moves an item to the review list.", "A lead is a reason to ask, not evidence of misuse.", "A gap is a documentary comparison, not a legal finding.", "Nothing here is published or sent."]
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json model_log []
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json publishable false
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json received_items_sha256 "<received_items_sha256>"
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json review_list []
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json review_required true
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json schema "records-gap-proposals-v1"
+output run_20260106T120000Z_00000002/outcomes/gap-proposals.json unlinked_items 7
+output run_20260106T120000Z_00000002/outcomes/received-items.json comparison_sha256 "<comparison_sha256>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json diagnostics ["mail_filing_unavailable"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json disclaimer "Private documentary screening; REVIEW REQUIRED, not a legal conclusion. The us-ca law package is draft and unreviewed. A rating is the existing comparison row status and never a finding of compliance or violation. Not for publication."
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 agency_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 candidates []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 comparison_status "unresolved"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 deadlines []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 decision_source "rules"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 diagnostics []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 extraction_status "current"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 findings []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 item_id "386e69b2"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 kind "other"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 kind_basis {"page": null, "quote": null}
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 kit_equivalent null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 model_decisions []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 needs_visual_review_unresolved true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 occurrence_ids ["225d3f34"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 ocr_review_status "not_reviewed"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 original_sha256 "d0c0a02c"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 received_at "<received_at>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 received_at_source "mail_received_at"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 release_acquired false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 request_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 0 review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 agency_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 candidates []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 comparison_status "unresolved"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 deadlines []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 decision_source "rules"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 diagnostics []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 extraction_status "current"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 findings []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 item_id "45f406b2"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 kind "other"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 kind_basis {"page": null, "quote": null}
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 kit_equivalent null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 model_decisions []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 needs_visual_review_unresolved true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 occurrence_ids ["309fabbc"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 ocr_review_status "not_reviewed"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 original_sha256 "6283de2a"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 received_at "<received_at>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 received_at_source "mail_received_at"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 release_acquired false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 request_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 1 review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 agency_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 candidates []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 comparison_status "unresolved"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 deadlines []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 decision_source "rules"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 diagnostics ["current_extraction_unavailable"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 extraction_status "unavailable"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 findings []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 item_id "787bc0a6"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 kind "other"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 kind_basis {"page": null, "quote": null}
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 kit_equivalent null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 model_decisions []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 needs_visual_review_unresolved false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 occurrence_ids ["b2781d43"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 ocr_review_status null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 original_sha256 "5ce734c0"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 received_at "<received_at>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 received_at_source "parent_mail_received_at"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 release_acquired false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 request_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 2 review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 agency_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 candidates []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 comparison_status "unresolved"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 deadlines []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 decision_source "rules"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 diagnostics []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 extraction_status "current"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 findings []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 item_id "88aea030"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 kind "other"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 kind_basis {"page": null, "quote": null}
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 kit_equivalent null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 model_decisions []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 needs_visual_review_unresolved true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 occurrence_ids ["1dc19aa5", "5776b75e"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 ocr_review_status "not_reviewed"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 original_sha256 "a11abf24"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 received_at "<received_at>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 received_at_source "occurrence_acquired_at"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 release_acquired false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 request_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 3 review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 agency_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 candidates []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 comparison_status "unresolved"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 deadlines []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 decision_source "rules"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 diagnostics []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 extraction_status "current"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 findings []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 item_id "981f4718"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 kind "other"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 kind_basis {"page": null, "quote": null}
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 kit_equivalent null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 model_decisions []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 needs_visual_review_unresolved true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 occurrence_ids ["portal:38f5a493"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 ocr_review_status "not_reviewed"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 original_sha256 "9e605d36"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 received_at "<received_at>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 received_at_source "occurrence_acquired_at"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 release_acquired true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 request_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 4 review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 agency_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 candidates []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 comparison_status "unresolved"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 deadlines []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 decision_source "rules"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 diagnostics ["current_extraction_unavailable"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 extraction_status "unavailable"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 findings []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 item_id "c1321380"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 kind "other"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 kind_basis {"page": null, "quote": null}
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 kit_equivalent null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 model_decisions []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 needs_visual_review_unresolved false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 occurrence_ids ["b119fea6"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 ocr_review_status null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 original_sha256 "ebf246a3"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 received_at "<received_at>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 received_at_source "parent_mail_received_at"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 release_acquired false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 request_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 5 review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 agency_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 candidates []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 comparison_status "unresolved"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 deadlines []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 decision_source "rules"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 diagnostics []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 extraction_status "current"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 findings []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 item_id "d6b47141"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 kind "other"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 kind_basis {"page": null, "quote": null}
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 kit_equivalent null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 model_decisions []
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 needs_visual_review_unresolved true
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 occurrence_ids ["511dd082"]
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 ocr_review_status "not_reviewed"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 original_sha256 "4370ceef"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 received_at "<received_at>"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 received_at_source "mail_received_at"
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 release_acquired false
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 request_id null
+output run_20260106T120000Z_00000002/outcomes/received-items.json items 6 review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json law_package_status "draft"
+output run_20260106T120000Z_00000002/outcomes/received-items.json legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/received-items.json mail_coverage_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json mail_filing {"error": "filing_unavailable"}
+output run_20260106T120000Z_00000002/outcomes/received-items.json review_required true
+output run_20260106T120000Z_00000002/outcomes/received-items.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/outcomes/received-items.json schema "records-received-item-v1"
+output run_20260106T120000Z_00000002/outcomes/release-links.json diagnostics ["current_extraction_unavailable"]
+output run_20260106T120000Z_00000002/outcomes/release-links.json disclaimer "Private register of links found in agency mail; REVIEW REQUIRED. Links are listed, never fetched or tested by this tool. An expiry is the date the agency's message states, not a legal conclusion. Not for publication."
+output run_20260106T120000Z_00000002/outcomes/release-links.json legal_conclusion false
+output run_20260106T120000Z_00000002/outcomes/release-links.json links []
+output run_20260106T120000Z_00000002/outcomes/release-links.json never_fetched true
+output run_20260106T120000Z_00000002/outcomes/release-links.json review_required true
+output run_20260106T120000Z_00000002/outcomes/release-links.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/outcomes/release-links.json schema "records-release-links-v1"
+output run_20260106T120000Z_00000002/outcomes/response-items.json counts {"answered": 0, "exemption_cited": 0, "missing": 0, "no_records_stated": 0, "unclear": 0, "withheld": 0}
+output run_20260106T120000Z_00000002/outcomes/response-items.json limits 0 "Machine rating by fixed rules over the extracted page text; review required before any follow-up. Use docs/RESPONSE-REVIEW-CHECKLIST.md."
+output run_20260106T120000Z_00000002/outcomes/response-items.json limits 1 "A citation is quoted exactly as the agency wrote it and is never judged valid or sufficient here."
+output run_20260106T120000Z_00000002/outcomes/response-items.json limits 2 "missing means the asked item was not mentioned in the response text read; it is not proof that records exist or that the agency failed a duty."
+output run_20260106T120000Z_00000002/outcomes/response-items.json limits 3 "Not a legal finding; the us-ca law package is draft. Private; not for publication."
+output run_20260106T120000Z_00000002/outcomes/response-items.json requests []
+output run_20260106T120000Z_00000002/outcomes/response-items.json review_required true
+output run_20260106T120000Z_00000002/outcomes/response-items.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/outcomes/response-items.json schema "records-response-items-v1"
+output run_20260106T120000Z_00000002/outcomes/response-items.json semantic_assessment "machine_rated_review_required"
+output run_20260106T120000Z_00000002/outcomes/response-items.json unlinked_items 0
+output run_20260106T120000Z_00000002/outcomes/timeline.json agency_mail {"error": "filing_unavailable"}
+output run_20260106T120000Z_00000002/outcomes/timeline.json as_of "<as_of>"
+output run_20260106T120000Z_00000002/outcomes/timeline.json limits 0 "Private; REVIEW REQUIRED. Arithmetic on our records, not a legal finding."
+output run_20260106T120000Z_00000002/outcomes/timeline.json limits 1 "Overdue marks use the register clock (basis recorded_receipt or submission_proxy); receipt may be unverified and portal-only replies may be unseen."
+output run_20260106T120000Z_00000002/outcomes/timeline.json limits 2 "Stage is the furthest step the recorded events reach; it does not assess whether a response was complete."
+output run_20260106T120000Z_00000002/outcomes/timeline.json limits 3 "Nothing here sends, posts or approves anything; sending stays manual."
+output run_20260106T120000Z_00000002/outcomes/timeline.json register_sha256 "<register_sha256>"
+output run_20260106T120000Z_00000002/outcomes/timeline.json request_count 0
+output run_20260106T120000Z_00000002/outcomes/timeline.json requests []
+output run_20260106T120000Z_00000002/outcomes/timeline.json review_required true
+output run_20260106T120000Z_00000002/outcomes/timeline.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/outcomes/timeline.json schema "records-timeline-v1"
+output run_20260106T120000Z_00000002/outcomes/timeline.json unmatched {"draft": 7, "item": 7, "manual": 0, "outbox": 0}
+output run_20260106T120000Z_00000002/outcomes/timeline.json visibility "private"
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json messages 0 {"attachment_count": 0, "candidates": [], "message_sha256": "4370ceef", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json messages 1 {"attachment_count": 0, "candidates": [], "message_sha256": "5ce734c0", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json messages 2 {"attachment_count": 2, "candidates": [], "message_sha256": "6283de2a", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json messages 3 {"attachment_count": 0, "candidates": [], "message_sha256": "9e605d36", "received_date": "<received_date>", "sender_domain": null}
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json messages 4 {"attachment_count": 0, "candidates": [], "message_sha256": "a11abf24", "received_date": "<received_date>", "sender_domain": null}
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json messages 5 {"attachment_count": 2, "candidates": [], "message_sha256": "d0c0a02c", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json messages 6 {"attachment_count": 0, "candidates": [], "message_sha256": "ebf246a3", "received_date": "<received_date>", "sender_domain": "agency.example.invalid"}
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json review_required true
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/outcomes/unmatched-messages.json schema "records-unmatched-v1"
+output run_20260106T120000Z_00000002/text-state.json counts {"awaiting_ocr": 1, "could_not_be_read": 1, "ocr_flagged": 0, "ocr_unreviewed": 2, "text_reviewed": 3, "unknown_state": 0, "waiting": 0}
+output run_20260106T120000Z_00000002/text-state.json records 0 {"sha256": "4370ceef", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
+output run_20260106T120000Z_00000002/text-state.json records 1 {"sha256": "5ce734c0", "state": "could_not_be_read", "words": "Could not be read: the file looks damaged."}
+output run_20260106T120000Z_00000002/text-state.json records 2 {"sha256": "6283de2a", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
+output run_20260106T120000Z_00000002/text-state.json records 3 {"sha256": "9e605d36", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
+output run_20260106T120000Z_00000002/text-state.json records 4 {"sha256": "a11abf24", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
+output run_20260106T120000Z_00000002/text-state.json records 5 {"sha256": "d0c0a02c", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
+output run_20260106T120000Z_00000002/text-state.json records 6 {"sha256": "ebf246a3", "state": "awaiting_ocr", "words": "A scan with no text yet; waiting for OCR."}
+output run_20260106T120000Z_00000002/text-state.json run_id "run_20260106T120000Z_00000002"
+output run_20260106T120000Z_00000002/text-state.json schema "records-text-state-v1"
+output run_20260106T120000Z_00000002/text-state.md sha256 6c02584a
+run 1 exit code 0
+run 1 report draft_queue_counts {"followup_clock": 0, "followup_engine": 0, "message_links": 6, "next_steps": null, "received_items": 0}
+run 1 report duration_seconds "<duration_seconds>"
+run 1 report finished_at "<finished_at>"
+run 1 report mode "test"
+run 1 report needs_g 0 {"code": "SYNC_OFFLINE_SNAPSHOT", "count": 1, "severity": "info", "stage": "sync"}
+run 1 report needs_g 1 {"code": "PORTAL_HOST_NOT_ALLOWLISTED", "count": 1, "severity": "action", "stage": "portal"}
+run 1 report needs_g 2 {"code": "AWAITING_OCR", "count": 1, "severity": "info", "stage": "extract"}
+run 1 report needs_g 3 {"code": "EXTRACT_CORRUPT_DOCUMENT", "count": 1, "severity": "action", "stage": "extract"}
+run 1 report new_data {"documents": 2, "extracted_units": 16, "pages": 2, "portal_releases": 0, "request_status_changes": 0}
+run 1 report notify_failed false
+run 1 report ocr {"awaiting_ocr_images": 0, "pages_conf_ge80": 0, "pages_conf_lt80": 0, "pages_conf_unknown": 2, "pages_ocr": 2, "pages_reviewed": 0}
+run 1 report overall_status "warn"
+run 1 report refusals {"not_accepted_coded": 0, "unlisted": 0}
+run 1 report report_kind "flock-records-run-report"
+run 1 report review_required_count 2
+run 1 report run_id "run_20260105T120000Z_00000001"
+run 1 report schema_version 1
+run 1 report stages 0 {"counts": {"failed": 0, "input": 2, "output": 2, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "sync", "status": "ok"}
+run 1 report stages 1 {"counts": {"failed": 0, "input": 2, "output": 2, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "delta", "outcomes": [{"code": "GAP_NONE", "count": 2}], "status": "ok"}
+run 1 report stages 2 {"counts": {"failed": 0, "input": 2, "output": 2, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "adoption", "outcomes": [{"code": "GAP_NONE", "count": 2}], "status": "ok"}
+run 1 report stages 3 {"counts": {"failed": 0, "input": 2, "output": 1, "skipped": 1}, "duration_seconds": "<duration_seconds>", "error_code": "PORTAL_HOST_REFUSED", "name": "portal", "status": "warn"}
+run 1 report stages 4 counts {"failed": 1, "input": 6, "output": 4, "skipped": 1}
+run 1 report stages 4 duration_seconds "<duration_seconds>"
+run 1 report stages 4 error_code "EXTRACT_DOCUMENT_FAILURES"
+run 1 report stages 4 name "extract"
+run 1 report stages 4 outcomes [{"code": "EXTRACTED", "count": 4}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
+run 1 report stages 4 status "warn"
+run 1 report stages 5 {"counts": {"failed": 0, "input": 30, "output": 3, "skipped": 27}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "outcomes": [{"code": "GATE_COMPLETED_THIS_RUN", "count": 3}, {"code": "GATE_OTHER", "count": 27}], "status": "ok"}
+run 1 report stages 6 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
+run 1 report stages 7 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
+run 1 report started_at "2026-01-05T12:00:00Z"
+run 1 rows agencies 0
+run 1 rows alerts 2
+run 1 rows comparisons 0
+run 1 rows detector_hits 0
+run 1 rows detector_runs 0
+run 1 rows digests 0
+run 1 rows extraction_adapter_current 4
+run 1 rows extraction_adapter_imports 4
+run 1 rows extraction_adapter_pages 2
+run 1 rows extraction_adapter_schema 1
+run 1 rows import_gaps 0
+run 1 rows joins 0
+run 1 rows ledger_meta 6
+run 1 rows legacy_checkpoints 0
+run 1 rows legacy_imports 0
+run 1 rows legacy_rows 0
+run 1 rows mail_messages 2
+run 1 rows occurrences 7
+run 1 rows originals 6
+run 1 rows page_state 2
+run 1 rows portal_items 1
+run 1 rows proposals 0
+run 1 rows publications 0
+run 1 rows receipts 13
+run 1 rows requests 0
+run 1 rows rules 0
+run 1 rows runs 9
+run 1 rows schema_migrations 1
+run 1 rows sqlite_sequence 1
+run 1 rows stage_artifacts 29
+run 1 rows stage_attempts 13
+run 1 rows stage_claims 13
+run 1 rows stage_content 13
+run 1 rows stage_events 75
+run 1 rows stage_runner_bindings 4
+run 1 rows stage_state 42
+run 1 rows stage_transitions 13
+run 1 rows stage_validation_authority 13
+run 1 rows units 16
+run 1 rows work_leases 0
+run 2 exit code 0
+run 2 report draft_queue_counts {"followup_clock": 0, "followup_engine": 0, "message_links": 1, "next_steps": null, "received_items": 0}
+run 2 report duration_seconds "<duration_seconds>"
+run 2 report finished_at "<finished_at>"
+run 2 report mode "test"
+run 2 report needs_g 0 {"code": "SYNC_OFFLINE_SNAPSHOT", "count": 1, "severity": "info", "stage": "sync"}
+run 2 report needs_g 1 {"code": "PORTAL_HOST_NOT_ALLOWLISTED", "count": 1, "severity": "action", "stage": "portal"}
+run 2 report needs_g 2 {"code": "AWAITING_OCR", "count": 1, "severity": "info", "stage": "extract"}
+run 2 report needs_g 3 {"code": "EXTRACT_CORRUPT_DOCUMENT", "count": 1, "severity": "action", "stage": "extract"}
+run 2 report new_data {"documents": 1, "extracted_units": 5, "pages": 0, "portal_releases": 0, "request_status_changes": 0}
+run 2 report notify_failed false
+run 2 report ocr {"awaiting_ocr_images": 0, "pages_conf_ge80": 0, "pages_conf_lt80": 0, "pages_conf_unknown": 2, "pages_ocr": 2, "pages_reviewed": 0}
+run 2 report overall_status "warn"
+run 2 report refusals {"not_accepted_coded": 0, "unlisted": 0}
+run 2 report report_kind "flock-records-run-report"
+run 2 report review_required_count 2
+run 2 report run_id "run_20260106T120000Z_00000002"
+run 2 report schema_version 1
+run 2 report stages 0 {"counts": {"failed": 0, "input": 3, "output": 3, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "sync", "status": "ok"}
+run 2 report stages 1 {"counts": {"failed": 0, "input": 3, "output": 1, "skipped": 2}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "delta", "outcomes": [{"code": "GAP_NONE", "count": 3}], "status": "ok"}
+run 2 report stages 2 {"counts": {"failed": 0, "input": 3, "output": 1, "skipped": 2}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "adoption", "outcomes": [{"code": "GAP_NONE", "count": 3}], "status": "ok"}
+run 2 report stages 3 {"counts": {"failed": 0, "input": 2, "output": 0, "skipped": 1}, "duration_seconds": "<duration_seconds>", "error_code": "PORTAL_HOST_REFUSED", "name": "portal", "status": "warn"}
+run 2 report stages 4 counts {"failed": 1, "input": 3, "output": 1, "skipped": 1}
+run 2 report stages 4 duration_seconds "<duration_seconds>"
+run 2 report stages 4 error_code "EXTRACT_DOCUMENT_FAILURES"
+run 2 report stages 4 name "extract"
+run 2 report stages 4 outcomes [{"code": "EXTRACTED", "count": 1}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
+run 2 report stages 4 status "warn"
+run 2 report stages 5 {"counts": {"failed": 0, "input": 35, "output": 4, "skipped": 31}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "outcomes": [{"code": "GATE_COMPLETED_THIS_RUN", "count": 1}, {"code": "GATE_OTHER", "count": 34}], "status": "ok"}
+run 2 report stages 6 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
+run 2 report stages 7 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
+run 2 report started_at "2026-01-05T12:00:00Z"
+run 2 rows agencies 0
+run 2 rows alerts 2
+run 2 rows comparisons 0
+run 2 rows detector_hits 0
+run 2 rows detector_runs 0
+run 2 rows digests 0
+run 2 rows extraction_adapter_current 5
+run 2 rows extraction_adapter_imports 5
+run 2 rows extraction_adapter_pages 2
+run 2 rows extraction_adapter_schema 1
+run 2 rows import_gaps 0
+run 2 rows joins 0
+run 2 rows ledger_meta 7
+run 2 rows legacy_checkpoints 0
+run 2 rows legacy_imports 0
+run 2 rows legacy_rows 0
+run 2 rows mail_messages 3
+run 2 rows occurrences 8
+run 2 rows originals 7
+run 2 rows page_state 2
+run 2 rows portal_items 1
+run 2 rows proposals 0
+run 2 rows publications 0
+run 2 rows receipts 16
+run 2 rows requests 0
+run 2 rows rules 0
+run 2 rows runs 13
+run 2 rows schema_migrations 1
+run 2 rows sqlite_sequence 1
+run 2 rows stage_artifacts 36
+run 2 rows stage_attempts 16
+run 2 rows stage_claims 16
+run 2 rows stage_content 16
+run 2 rows stage_events 90
+run 2 rows stage_runner_bindings 7
+run 2 rows stage_state 49
+run 2 rows stage_transitions 16
+run 2 rows stage_validation_authority 16
+run 2 rows units 21
+run 2 rows work_leases 0

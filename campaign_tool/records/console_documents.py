@@ -34,6 +34,7 @@ AGENCY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 MAX_BYTES = 64 * 1024 * 1024
 LABEL = "Review required, not publishable until G approves a public version."
 NO_AGENCY = "(not linked to an agency)"
+NOT_KNOWN = "not known here"  # a page count in a console copy
 STATE_WORDS = {"text_reviewed": "text, checked", "ocr_flagged": "text from OCR, flagged, not visually confirmed",
                "ocr_unreviewed": "text from OCR, not visually checked",
                "awaiting_ocr": "waiting for OCR", "could_not_be_read": "could not be read",
@@ -181,8 +182,9 @@ def _check_run(project, run_id):
     return Path(os.path.abspath(project)) / "run-outputs" / run_id
 
 
-def _pages(project, items):
-    """Page count per original hash from the ledger's current extraction; fails soft to {}."""
+def _pages(project, items, copy=False):
+    """Page count per original hash from the ledger's current extraction; fails soft to {}. A console copy does not
+    hold the text the pages are counted from: the count is NOT_KNOWN there, never 0."""
     try:
         from .run_stages import snapshot_ro
         processing = Path(os.path.abspath(project)) / "processing-v1"
@@ -193,14 +195,15 @@ def _pages(project, items):
             for item in items:
                 digest = item.get("original_sha256")
                 if item.get("extraction_status") == "current" and _ri.is_hash(digest):
-                    units = _ri._current_units(db, processing, digest)[0]
-                    out[digest] = len({u["page"] for u in units if isinstance(u.get("page"), int)})
+                    units, found, _ = _ri._current_units(db, processing, digest)
+                    out[digest] = (NOT_KNOWN if copy and "payload_outside_project_evidence" in found else
+                                   len({u["page"] for u in units if isinstance(u.get("page"), int)}))
         return out
     except Exception:  # any ledger problem means "pages not recorded", never a failed screen
         return {}
 
 
-def load(project, run_id, *, playbook_path=None, pages=True):
+def load(project, run_id, *, playbook_path=None, pages=True, source=None):
     run_dir = _check_run(project, run_id)
     outcomes = run_dir / "outcomes"
     model = {"run_id": run_id, "aliases": _aliases(Path(project) / "agency-aliases.tsv"),
@@ -228,7 +231,7 @@ def load(project, run_id, *, playbook_path=None, pages=True):
         except (TypeError, ValueError, KeyError, AttributeError):
             model["tiers"] = {"state": "unavailable", "code": "shape_invalid"}
     if pages and model["received"]["state"] == "ok":
-        model["pages"] = _pages(project, model["received"]["doc"].get("items") or [])
+        model["pages"] = _pages(project, model["received"]["doc"].get("items") or [], getattr(source, "snapshot", False))
     return model
 
 
@@ -432,12 +435,12 @@ def _requests(v):
     return numbers
 
 
-def agency_page_numbers(project, run_id):
+def agency_page_numbers(project, run_id, source=None):
     """{office: {request reference: its number on that office's agency page}}, or None when the request list
     cannot be read (RETURN #2289: Documents must call a request what the Agency page calls it, never its own count)."""
     from . import console_board
     try:
-        model = console_board.load(project, run_id)
+        model = console_board.load(project, run_id, source)
         if model["timeline"].get("state") != "ok":
             return None
         return {agency: console_board.request_numbers(console_board.agency_view(model, agency))
@@ -468,7 +471,7 @@ def _document_words(i, numbers=None):
         bits.append("for request %d" % number)
     if i.get("public_release") is True:
         bits.append("released to another requester")
-    if i["pages"]:
+    if i["pages"] and i["pages"] != NOT_KNOWN:
         bits.append(_count(i["pages"], "page"))
     if i["text_state"] in TEXT_WORDS:
         bits.append(TEXT_WORDS[i["text_state"]])
@@ -706,7 +709,7 @@ def serve(handler):
         return True
     options = handler.options
     try:
-        model = load(options["project"], options["run_id"])
+        model = load(options["project"], options["run_id"], source=options.get("source"))
     except ValueError:
         handler._fail(503)
         return True
@@ -715,7 +718,7 @@ def serve(handler):
         return True
     from .console_page_facts import agency_names
     handler._send(200, render(model, datetime.now(timezone.utc), agency, detail_links=True,
-                              request_numbers=agency_page_numbers(options["project"], options["run_id"]),
+                              request_numbers=agency_page_numbers(options["project"], options["run_id"], options.get("source")),
                               names=agency_names(options["project"], options["run_id"])))
     return True
 

@@ -264,7 +264,10 @@ RECHECKABLE = frozenset({"ocr_receipt_unverified", "source_acceptance_limit", "i
 # A workbook held for want of a qualifying native workbook policy also holds whatever its count. Once the operator
 # stage plan loads the policy (--workbook-policy), resolving its alert lets the next run parse it under the policy.
 RESOLVABLE = (ne.NOT_ACCEPTED, ne.WORKBOOK_HELD)
-WORKBOOK_RECHECKABLE = frozenset({"workbook_package_bound", "workbook_row_bound", "workbook_output_bound"})
+# A hold named by one exact issue code, released by resolving its alert after an engine change to a workbook limit
+# or to the native reader (a large audit workbook the old reader failed on). A repeat failure holds it again.
+CODE_RECHECKABLE = {"workbook_package_bound": ne.WORKBOOK_HELD, "workbook_row_bound": ne.WORKBOOK_HELD,
+                    "workbook_output_bound": ne.WORKBOOK_HELD, "decoder_unavailable_or_failed": ne.CORRUPT}
 MAX_PER_CALL = 25
 REPORT_MAX_AGE, REPORT_SKEW = 24 * 3600, 600  # a release with no run after it retries nothing
 
@@ -291,7 +294,7 @@ def candidates(snapshot, code, *, ocr_enabled=False):
             if outcome not in ne.RETRYABLE or row["count"] >= ne.MAX_ATTEMPTS:  # OCR off: an OCR-only alert holds
                 holding.append((outcome, row["key"], int(row["count"])))
         mine = [(key, count) for outcome, key, count in holding if (
-            outcome == ne.WORKBOOK_HELD and ne.alert_codes(key) == [code] if code in WORKBOOK_RECHECKABLE else
+            outcome == CODE_RECHECKABLE[code] and ne.alert_codes(key) == [code] if code in CODE_RECHECKABLE else
             outcome == code and (code != ne.NOT_ACCEPTED or ne.held_refusal_detail(key)["refusal_code"] in RECHECKABLE)
         )]
         other += bool(mine) and len(mine) < len(holding)
@@ -387,7 +390,7 @@ def _commit(processing, selected, code, directory, report_sha, now, *, runtime_s
     A retryable hold gets its attempt counter reset; a recheckable refusal (``RECHECKABLE``) gets its alert
     resolved, since ``EXTRACT_NOT_ACCEPTED`` holds whatever its count; so does a ``WORKBOOK_POLICY_REQUIRED`` hold."""
     from .ledger import store
-    resolve = code in RESOLVABLE or code in WORKBOOK_RECHECKABLE
+    resolve = code in RESOLVABLE or code in CODE_RECHECKABLE
     lines = "".join(json.dumps({"schema": RELEASE_SCHEMA, "sha256_prefix": subject[:12], "code": code,
                                 "attempts_before": max(n for _, n in alerts), "released_at": now.isoformat(),
                                 "run_report_sha256": report_sha,
@@ -441,7 +444,7 @@ def release(project, code, *, apply=False, limit=None, receipt=None, report=None
         raise Refused(2, RUNTIME_SOCKET_UNSAFE)
     if code in (ne.PRESERVE_PENDING, "EXTRACT_PRESERVE_PENDING"):
         raise Refused(2, "CODE_CUSTODIAN")
-    if code not in RELEASABLE and code not in RESOLVABLE and code not in WORKBOOK_RECHECKABLE:
+    if code not in RELEASABLE and code not in RESOLVABLE and code not in CODE_RECHECKABLE:
         raise Refused(2, "CODE_NOT_RETRYABLE")
     if limit is not None and not 1 <= limit <= MAX_PER_CALL:
         raise Refused(2, "MAX_OUT_OF_RANGE")
@@ -497,7 +500,8 @@ def release_main(argv):
                              "installed_pdf_reparse_timeout, installed_workbook_reparse_timeout, "
                              "unsupported_complete_parser, "
                              "aggregate_evidence_bound or unlisted only); workbook_package_bound, "
-                             "workbook_row_bound or workbook_output_bound after a workbook limit changes")
+                             "workbook_row_bound or workbook_output_bound after a workbook limit changes; "
+                             "decoder_unavailable_or_failed after the native reader changes")
     parser.add_argument("--apply", action="store_true",
                         help="write; needs --max, --receipt, --report and one runtime source")
     parser.add_argument("--max", type=int, help=f"release at most N documents (1..{MAX_PER_CALL})")

@@ -1128,7 +1128,7 @@ class Waiting(unittest.TestCase):
             self.assertTrue(line.endswith(ending), (line, ending))
             self.assertNotRegex(line, r'\b0 |unknown')
         model = self.page([self.request('a')])[0]
-        model['calendar'] = dict(model['calendar'], rows=[], no_clock=0)
+        model['calendar'] = dict(model['calendar'], rows=[], no_clock=0, missing=[])
         line = first_line(home.render_home(model, ''))
         self.assertIn(' · nothing due in the next 7 days · ', line)
         self.assertNotRegex(line, r'\b0 ')
