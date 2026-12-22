@@ -16,17 +16,46 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 import urllib.parse
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from ..meetings_manual import _read_bytes, ManualMeetingError
-
 from . import console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
 from .outcomes.reading import esc
 from . import console_layout, console_snapshot
+
+MAX_BYTES = 4 * 1024 * 1024
+
+
+class ManualMeetingError(ValueError):
+    pass
+
+
+def _read_bytes(path, label):
+    """Bytes of a regular, non-symlink file of at most 4 MiB; None when it does not exist."""
+    if os.path.islink(path):
+        raise ManualMeetingError(f"{label} must not be a symlink")
+    if not os.path.lexists(path):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise ManualMeetingError(f"{label} must be a regular file") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ManualMeetingError(f"{label} must be a regular file")
+        data = b""
+        while chunk := os.read(fd, 65536):
+            data += chunk
+            if len(data) > MAX_BYTES:
+                raise ManualMeetingError(f"{label}: larger than 4 MiB")
+    finally:
+        os.close(fd)
+    return data
+
 
 KINDS = {"statutory_due": "Statutory due", "extension_limit": "Extension limit", "expected_window": "Agency-stated date",
          "followup_draft_due": "Follow-up draft due", "publication_pending": "Publication step",
