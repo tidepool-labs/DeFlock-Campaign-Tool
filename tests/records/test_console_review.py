@@ -182,6 +182,8 @@ class ReviewTests(ServerCase):
             self.assertEqual(self.get(path)[0], expected)
         with mock.patch.object(console_journal.JournalSource, "queue_rows", side_effect=aq.ApprovalQueueError("queue_io")):
             self.assertEqual(self.get()[0], 503)
+            status, _, page = self.post("reject", reason="Typed words")
+            self.assertEqual((status, "Typed words" in page), (503, False))
         self.assertEqual(self.server.kept(), before)
 
     def test_save_history_hashes_diff_and_stale_signature(self):

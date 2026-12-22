@@ -38,7 +38,6 @@
     "S4b": {
       "purpose": "Historical coverage L-B: receipt provenance and analytical runtime attestations",
       "tools": [
-        {"name":"M-26 historical coverage verdict","status":"EXECUTABLE","path":"tools/historical_coverage_check.py","argv":["python3","-B","tools/historical_coverage_check.py","--diff","</private/historical-diff.json>","--attestation","</private/historical-attestation.json>","--output","</private/new-coverage.json>"],"owner":"operator","prerequisite":"M-26 reviewed repo head"},
         {"name":"receipt_inventory.py packet member","status":"NON_EXECUTABLE","owner":"custodian","prerequisite":"M-26 pinned packet and provenance"}
       ],
       "gate_evidence": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"M-26 and M-29","what":"Per-root producer provenance and bound analytical baseline runtime attestations"},

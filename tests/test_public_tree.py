@@ -19,6 +19,12 @@ class PublicTreeTests(unittest.TestCase):
         self.assertEqual(violations("tests/records/fixtures/tracker_proposal/proposed-tracker.csv", b"request_id\n"), [])
         self.assertEqual(violations("docs/RECORDS-TRACKER-PROPOSAL.md", b"MASTER-REQUEST-TRACKER.proposed.csv\n"), [])
 
+    def test_private_report_names_are_rejected_anywhere(self):
+        for name in ("CUSTODY.md", "custody.json", "historical-coverage.json", "historical-coverage-report.md"):
+            for folder in ("", "docs/"):
+                with self.subTest(path=folder + name):
+                    self.assertEqual(violations(folder + name, b"{}\n"), [(folder + name, 0, "private_path")])
+
     def test_token_is_detected_without_echoing_value(self):
         token = b"ghp_" + b"a" * 36
         hits = violations("example.txt", b"line one\n" + token)

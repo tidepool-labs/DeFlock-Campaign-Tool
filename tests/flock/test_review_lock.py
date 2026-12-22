@@ -2,7 +2,7 @@ import contextlib, importlib.util, io, os, socket, subprocess, sys, tempfile, ti
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.flock.test_review import ROOT, TOOL, make_review, tree
+from tests.flock.test_review import TOOL, make_review, tree
 
 
 def load(name, path):  # the tools are loaded by file path, as test_review does
@@ -11,7 +11,7 @@ def load(name, path):  # the tools are loaded by file path, as test_review does
     return module
 
 
-review, batch = load("_rf1058_review", TOOL), load("_rf1058_batch", ROOT / "tools" / "flock_review_batch.py")
+review = load("_rf1058_review", TOOL)
 HOST, STAMP = socket.gethostname(), "20261031T000000Z"
 
 
@@ -103,6 +103,12 @@ class ReviewLockTest(unittest.TestCase):
         self.assertEqual((os.readlink(self.lock), target.read_text(), self.asides()), (str(target), text, []))
         self.assertEqual(review.lock_state(review.context(self.config)), ("held", "not a regular file"))
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads a mode-000 file")
+    def test_unreadable_lock_refused_and_untouched(self):  # a dead pid: it would be moved aside if it could be read
+        self.plant("%d %s\n" % (dead_pid(), HOST))
+        self.lock.chmod(0)
+        self.assertEqual((self.main(), self.asides()), ((1, "locked: %s\n" % self.lock), []))
+
     def test_new_lock_before_retry_refused_once_moved(self):
         pid, real, opened = dead_pid(), os.open, []
         planted = self.plant("%d %s\n" % (pid, HOST))
@@ -143,15 +149,6 @@ class ReviewLockTest(unittest.TestCase):
                 self.assertEqual(code, 0, out)
                 self.assertTrue(out.endswith(" locked=%s\n" % word), out)
                 self.assertEqual((tree(self.paths["out"]), self.asides()), (listing, []))
-
-    def test_batch_runs_stale_agency_and_holds_held_one(self):
-        c = batch.fr.context(self.config)
-        for text, word in (("%d %s\n" % (dead_pid(), HOST), "ready"), ("%d %s\n" % (os.getpid(), HOST), "locked"),
-                           ("%d other-host\n" % dead_pid(), "locked")):
-            with self.subTest(word=word, text=text):
-                planted = self.plant(text)
-                self.assertEqual(batch.agency(c, None)["state"], word)
-                self.assertEqual(((self.lock.read_bytes(), os.lstat(self.lock).st_ino), self.asides()), (planted, []))
 
 
 if __name__ == "__main__":

@@ -35,9 +35,9 @@ class FlockReviewVerifyTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def reach_verify(self, stubs=None):
+    def reach_verify(self, stubs=None, ids=("99999999",)):
         stubs = {"compare_build": compare_build(), "rules_build": RULES, **(stubs or {})}
-        config, p = make_review(self.tmp, stubs=stubs, review__verify_sample=3, not_posted_analysis_only_ids=["99999999"])
+        config, p = make_review(self.tmp, stubs=stubs, review__verify_sample=3, not_posted_analysis_only_ids=ids)
         for stage, _, key, rel in WAITS:
             self.assertEqual(tool("run", config, full=True)[0], 3)
             if key:
@@ -113,6 +113,8 @@ class FlockReviewVerifyTest(unittest.TestCase):
         code, out = tool("run", config, full=True)
         self.assertEqual((code, out.count("rc="), out.count("WAITING")), (0, 0, 0), out)
         self.assertTrue(tool("status", config)[1].endswith("stages=28 done=26 stale=0 waiting=0 pending=0 failed=0 skip=2 next=- locked=no\n"))
+        (p["RUN"] / "VERIFY.csv").write_text("edited\n")  # the file that the f4 mark covers
+        self.assertIn("\n26 f4 wait waiting openai/gpt-5.5 (changed since mark)\n", tool("status", config)[1])
 
     def test_cached_report_invalidates_when_inventory_becomes_analysis_only(self):
         config, p, code, out = self.reach_verify()
@@ -151,7 +153,7 @@ class FlockReviewVerifyTest(unittest.TestCase):
         self.assertIn("28 report run failed", tool("status", config)[1])
 
     def test_report_fail_closed_and_recovers(self):
-        config, p, _, out = self.reach_verify({"inventory": 'ONLY = "yes"'})  # the cited record is analysis-only
+        config, p, _, out = self.reach_verify({"inventory": 'ONLY = "yes"'}, ids=None)  # the cited record is analysis-only; the config lists none
         self.write_verify(p)
         self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
         self.assertEqual(tool("run", config, full=True)[0], 3)
@@ -188,7 +190,7 @@ class FlockReviewVerifyTest(unittest.TestCase):
         state = (p["out"] / "REVIEW-STATE.json").read_bytes()
         self.assertEqual(tool("mark", config, "f4", "--provider", "xai", "--model", "m")[0], 3)
         self.assertEqual((p["out"] / "REVIEW-STATE.json").read_bytes(), state)
-        spec, ids = self.plan(p), self.plan(p)["priority_ids"] + self.plan(p)["sample_ids"]
+        ids = self.plan(p)["priority_ids"] + self.plan(p)["sample_ids"]
         args = (plan, p["CO"] / "FINDINGS.csv", p["CO"] / "VERIFY.csv", "--not-posted", "99999999", "--md", md)
         for ids_in, result, expected in ((ids[:-1], "agree", "missing=1"), (ids + ["R999"], "agree", "extra=1"), (ids, "maybe", "row 2: result")):
             self.write_verify(p, ids_in, result)

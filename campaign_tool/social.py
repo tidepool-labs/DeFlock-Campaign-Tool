@@ -21,7 +21,6 @@ thread and event draft folder (``social_check``), still read-only. Meeting, outc
 import hashlib
 import json
 import os
-import re
 import stat
 from datetime import date, datetime, timedelta, timezone
 from itertools import chain
@@ -32,22 +31,9 @@ from .kit import _kit_folder, _write_json, _write_text
 from .legal_claims import legal_notes
 from .privacy_patterns import refusal
 from .site import CLASSIFICATION_LABELS, MONTHS, WEEKDAYS
+from .records.next_steps import PLATFORMS, post_length
 
 SOCIAL_MAX_CHARS = 280
-# platform: (limit, character rule, link length or None = the link's own length)
-PLATFORMS = {"x": (280, "weighted", 23), "bluesky": (300, "codepoints", None), "mastodon": (500, "codepoints", 23)}
-_LINK = re.compile(r"https?://\S+")
-_LIGHT = ((0, 4351), (8192, 8205), (8208, 8223), (8242, 8247))  # X weighs these code points 1, all others 2
-
-
-def post_length(text, platform):
-    """Length of ``text`` by ``platform``'s own count (links fixed or full; X weighted)."""
-    _, rule, link_length = PLATFORMS[platform]
-    links = _LINK.findall(text)
-    rest = "".join(_LINK.split(text))
-    weight = len(rest) if rule == "codepoints" else sum(
-        1 if any(low <= ord(c) <= high for low, high in _LIGHT) else 2 for c in rest)
-    return weight + sum(link_length or len(link) for link in links)
 
 
 def post_text(finding, base_url, platform=None):

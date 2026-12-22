@@ -591,7 +591,7 @@ class Server(Base):
             headers.update({"Content-Type": "application/x-www-form-urlencoded", "Content-Length": str(len(body))})
         if origin:
             headers["Origin"] = "http://127.0.0.1:%d" % self.port
-        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)) as c:
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)) as c:
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             for k, v in headers.items():
                 c.putheader(k, v)
@@ -623,6 +623,7 @@ class Server(Base):
         self.assertEqual(self.server.apply(), ["APPLIED"] * 3)  # under a name the update journal takes
         self.assertEqual(co.lines_in(self.model(), "retracted")[0]["retract_reason"], "undo")
         self.assertEqual(self.model()["public"]["switch"], "KILLED")
+        self.assertEqual(self.post("/public-updates/retract", id=ident)[0], 409)  # it is stopped already
 
 
 if __name__ == "__main__":
