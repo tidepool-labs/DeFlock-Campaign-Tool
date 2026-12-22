@@ -14,7 +14,7 @@ against, so patterns are deliberately broad. Overlapping matches are removed
 as their complete union and counted once, under the category of the match
 that starts first (longest, then category order, on a tie).
 
-Limits (also stated in docs/RUNNER.md): names are matched only after a rank
+Limits (also stated in docs/CONTRACTS.md): names are matched only after a rank
 title or a name-like label (Name:, Requester:, Sincerely, ...) and from the
 caller's denylist. A bare personal name in running text is not recognised by
 any regex, so the denylist should carry every name the organizers know of

@@ -16,7 +16,6 @@ from unittest.mock import patch
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from campaign_tool import backup, backup_crypt  # noqa: E402
-from tests.test_backup import FakeWorkspace  # noqa: E402
 
 UNSUPPORTED = "invalid_manifest: unsupported_member_path"
 SHA_A = hashlib.sha256(b"synthetic original A\n").hexdigest()
@@ -84,7 +83,7 @@ class MemberPathTests(unittest.TestCase):
 
     def test_unknown_and_prefix_lookalike_paths_refuse(self):
         cases = ["untracked.txt", "private/unknown.bin", "content-other/x", "kit-old/x", "contentx",
-                 "private/ledger.sqlite/extra", "private/d1-export.json/extra", "private/objects-old/x",
+                 "private/ledger.sqlite/extra", "private/d1-export.json", "private/objects-old/x",
                  "campaign.json/extra", "private/ledger.sqlite.bak", "private/objects/" + SHA_A.upper()[:64]]
         for name in cases:
             with self.subTest(member=name):
@@ -169,7 +168,7 @@ class MemberPathTests(unittest.TestCase):
         with tarfile.open(path) as tar:
             return {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
 
-    def test_allowed_local_and_hosted_paths_round_trip(self):
+    def test_allowed_local_paths_round_trip(self):
         data = b"synthetic original A\n"
         root = self.base / "local"
         (root / "content" / "deep").mkdir(parents=True)
@@ -205,18 +204,6 @@ class MemberPathTests(unittest.TestCase):
         self.assertEqual(set(one), set(two))
         self.assertIn("content/deep/empty.md", one)
         self.assertTrue(all(one[name] == two[name] for name in one if name != "private/ledger.sqlite"))
-
-        hosted = self.base / "hosted.tar"
-        manifest = backup.export_hosted(FakeWorkspace({sha(data): data}), hosted)
-        self.assertTrue(backup.verify(hosted, manifest["manifest_sha256"])["ok"])
-        hosted_root = self.base / "hosted-restored"
-        backup.restore(hosted, hosted_root)
-        again = self.base / "hosted-again.tar"
-        result = backup.export(hosted_root, again)
-        self.assertEqual(set(result["files"]), set(manifest["files"]) | set(result["files"]))
-        self.assertIn("private/d1-export.json", result["files"])
-        self.assertIn("private/objects/" + sha(data), result["files"])
-        self.assertTrue(backup.verify(again)["ok"])
 
 
 if __name__ == "__main__":

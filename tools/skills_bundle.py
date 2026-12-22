@@ -33,7 +33,7 @@ independent-review. The flock-* skills are campaign-operations skills tied to on
 deployment and are excluded.
 
 MANIFEST.json lists every file with its sha256 and source path. A skill that refers to
-code in the repository (tools/, campaign_tool/, runner/) keeps that reference as plain
+code in the repository (tools/, campaign_tool/) keeps that reference as plain
 text and lists it under needs_checkout in the manifest; that part needs the checkout.
 
 Licence: see LICENSE and NOTICE in this folder.

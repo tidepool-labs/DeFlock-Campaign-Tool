@@ -18,7 +18,6 @@ from xml.etree import ElementTree as ET
 from campaign_tool.cli import read_config
 from campaign_tool.content import ContentError, load_content
 from campaign_tool.site import Site, build_site
-from runner.client import safe_site_path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO_ROOT / "examples" / "fictional-campaign"
@@ -351,9 +350,7 @@ class MeetingsFeedTests(unittest.TestCase):
         self.assertEqual(sorted(without), sorted(with_feed))
         self.assertTrue(all(without[k] == with_feed[k] for k in with_feed))
 
-    def test_existing_upload_extension_contract(self):
-        self.assertEqual(safe_site_path("meetings.xml"), "meetings.xml")
-        self.assertEqual(safe_site_path("meetings.ics"), "meetings.ics")
+    def test_build_lists_the_feed_among_its_files(self):
         self.assertIn("meetings.xml", self.build())
 
 

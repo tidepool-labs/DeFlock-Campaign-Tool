@@ -134,8 +134,7 @@ another `--include` does not insert rows. For an existing kit, add the reviewed 
 `kit-agency import`, select its exact agency ID with `kit-agency select --directory D --id ID`, and run `kit` again
 with `--scope sharing`; `kit-agency deselect` stops its drafting. Nothing is selected without the organizer's action.
 The data-sharing scope in `jurisdictions/us-ca/package.json` applies unchanged, with its draft-status and legal
-caveats; no request wording changes. The hosted wizard snapshot under `workers/` is frozen and is not updated here,
-so `workers/scripts/sync-data.mjs --check` will report it stale after this seed change until a hosted update lands.
+caveats; no request wording changes.
 
 Coverage: all 58 counties, and all 482 incorporated cities, each with a
 `city_council` entry and a policing value (own police department, county

@@ -14,13 +14,12 @@ does not consume findings until an authenticated publication service exists.
 
 ## Target architecture
 
-Cloudflare Workers Static Assets for public pages; separate Access-protected
-workspace; Worker API; D1 for campaign state; private R2 for originals; a separate
-allowlisted sanitized-public artifact store. Durable jobs use Workflows/Queues
-with idempotency, retry budgets, and explicit external-action receipts.
+Static hosting for public pages; originals and campaign state stay in the private
+campaign directory; a separate allowlisted sanitized-public artifact store. Durable
+jobs need idempotency, retry budgets, and explicit external-action receipts.
 
 Keep parsing untrusted PDFs, spreadsheets, mail, and archives in an isolated
-resource-limited runner. Website availability must not depend on that runner.
+resource-limited process. Website availability must not depend on it.
 Disable document macros, remote resources, arbitrary fetches, and instruction execution.
 Use explicit network allowlists and never bypass a denied access path.
 
