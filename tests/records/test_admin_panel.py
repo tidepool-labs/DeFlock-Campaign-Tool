@@ -20,7 +20,6 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import mail_drafts as md
-from campaign_tool.records import mail_send as ms
 from campaign_tool.records.ledger import store
 from tests.approval_signing import Signer
 from tests.records.test_console_copy import visible_text
@@ -507,6 +506,8 @@ class LiveFormTests(ServerCase):
         self.assertEqual(self.http.send("GET", "/approvals/approve", headers={"Content-Length": None})[0], 404)
         self.assertEqual(self.http.send("GET", "/%2e%2e/etc/passwd", headers={"Content-Length": None})[0], 404)
         self.assertEqual(self.http.send("GET", "/", host="evil.invalid", headers={"Content-Length": None})[0], 403)
+        self.assertEqual(self.http.send("GET", "/send?id=" + self.draft_row["id"], headers={"Content-Length": None})[0], 404)
+        self.assertEqual(self.http.post("/send", {"csrf_token": self.tok, "id": self.draft_row["id"]})[0], 404)
         self.assertEqual(self.http.post("/approvals/other", {"csrf_token": self.tok})[0], 404)
         self.assertEqual(self.http.post("/", {"csrf_token": self.tok})[0], 404)
         self.assertEqual(len(journal(self.project)), size)
@@ -964,81 +965,3 @@ class StaticAndCliTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class SendPanelTests(ServerCase):
-    """The Approve and send control and POST /send refusals. Nothing here reaches a mailbox or SMTP."""
-
-    def setUp(self):
-        super().setUp()
-        ident = self.draft_row["id"]
-        self.sig = self.signer.sign(aq.approval_payload(self.project, ident))
-        aq.approve(self.project, ident, {"kind": "ssh", "signature": self.sig})
-        rev = self.row()["revision"]
-        path = self.project / "approvals" / "mail-drafts.jsonl"
-        path.write_text(json.dumps({"schema": md.SCHEMA, "queue_id": ident, "revision": rev, "state": "placed",
-                                    "message_id": "<rec-x@c.example>", "folder": "Drafts", "fingerprint": "f" * 64,
-                                    "threaded": True, "thread_reason": None, "at": "2026-11-05T00:00:00Z"}) + "\n")
-        path.chmod(0o600)
-        private = Path(self.tmp.name) / "private"
-        private.mkdir(mode=0o700)
-        self.send = private / "send.json"
-        self.send.write_text(json.dumps({
-            "enabled": True, "smtp_host": "smtp.example.invalid", "smtp_user": "u", "smtp_password_file": "/nope",
-            "imap_config": "/nope", "outbox_path": str(Path(self.tmp.name) / "outbox" / "outbox.sqlite")}))
-        self.send.chmod(0o600)
-        self.stop = self.project / "approvals" / "SEND-STOP"
-        self.stop.write_text("")
-        self.stop.chmod(0o600)
-
-    def page(self, server):
-        return Http(server.server_address[1]).send("GET", "/dashboard", headers={"Content-Length": None,
-                                                                        "Content-Type": None})[2]
-
-    def fields(self, server, **over):
-        base = {"csrf_token": server.csrf_token, "id": self.draft_row["id"], "fingerprint": "f" * 64,
-                "signature": "sig", "to": "", "confirm": ""}
-        base.update(over)
-        return base
-
-    def test_button_is_disabled_with_the_reason_while_the_kill_file_exists(self):
-        server = self.start(send_config=str(self.send))
-        page = self.page(server)
-        self.assertIn("<button type=\"button\" disabled>Approve and send</button>", page)
-        self.assertIn(ms.REASONS["kill_switch"], page)
-        self.assertNotIn('action="/send"', page)
-        status, _, body = Http(server.server_address[1]).post("/send", self.fields(server))
-        self.assertEqual(status, 409)
-        self.assertIn("kill_switch", body)
-        status, _, body = Http(server.server_address[1]).send("GET", "/send?id=" + self.draft_row["id"], headers={
-            "Content-Length": None, "Content-Type": None})
-        # AGE-3184: the send check says why in words; the code is only under Technical details.
-        self.assertIn("Not sent. Sending is stopped by the emergency stop. Nothing has changed.", body)
-        self.assertNotIn("kill_switch", visible_text(body))
-
-    def test_button_appears_only_when_on_and_never_in_a_static_snapshot(self):
-        self.stop.unlink()
-        server = self.start(send_config=str(self.send))
-        page = self.page(server)
-        self.assertIn('<form method="get" action="/send">', page)
-        self.assertEqual(page.count('action="/send"'), 1)  # one draft, one button; no send-all
-        self.assertNotIn("Approve and send", ap.render_dashboard(self.load(send_config=str(self.send))))
-        plain = self.start()
-        self.assertNotIn("Approve and send", self.page(plain))
-
-    def test_post_send_is_strict_and_needs_a_configured_console(self):
-        server = self.start(send_config=str(self.send))
-        http = Http(server.server_address[1])
-        self.assertEqual(http.post("/send", self.fields(server, csrf_token="wrong"))[0], 403)
-        short = self.fields(server)
-        del short["confirm"]
-        self.assertEqual(http.post("/send", short)[0], 400)
-        self.assertEqual(http.post("/send", dict(self.fields(server), extra="1"))[0], 400)
-        self.assertEqual(http.post("/send", self.fields(server, id="zz"))[0], 400)
-        self.assertEqual(http.post("/send", self.fields(server), headers={"Origin": "http://evil.example"})[0], 403)
-        plain = self.start()
-        self.assertEqual(Http(plain.server_address[1]).post("/send", self.fields(plain))[0], 404)
-        self.assertEqual(Http(plain.server_address[1]).send("GET", "/send?id=" + self.draft_row["id"], headers={
-            "Content-Length": None, "Content-Type": None})[0], 404)
-        # none of the strict refusals reached the send path, so nothing was logged
-        self.assertFalse((self.project / "approvals" / "mail-send.jsonl").exists())

@@ -186,35 +186,9 @@ not-delivered reconciliation needs a subsequent fresh approval. Do not alter the
 canonical key or request scope to escape an unresolved effect. The CLI's ordinary
 `approve` remains proposed-only; no approval, first or retry, accepts a typed name.
 
-## Records console send path (`records mail-send`, ships switched off)
+## Records console
 
-The records console can send **one** already-placed follow-up draft per click, through this outbox and `send_email`
-(`campaign_tool/records/mail_send.py`). Merging it sends nothing: `records mail-send init --project DIR ...` writes
-`approvals/send.json` with `"enabled": false` **and** creates the kill file `approvals/SEND-STOP`. Nothing in code ever
-removes a kill file; turning sending on is a manual act by G (set `enabled` true and delete the kill file). Any of
-`approvals/SEND-STOP`, `<project>/modes/RECORDS-SEND-STOP` or the `kill_file` named in `send.json` stops every send;
-the console then shows a disabled button with the reason.
-
-Per click, in order: console POST (csrf, loopback) with the fingerprint the page showed; switches; the draft re-read
-from the Drafts mailbox read-only (SELECT readonly, SEARCH, FETCH BODY.PEEK) and compared byte for byte with the
-placement fingerprint; recipient (the thread's reply address, otherwise typed on the page; an address not on the
-thread and not in `agency_addresses` needs a typed confirmation); the daily cap (`daily_cap`, default 5, 1 to 20, per
-campaign per campaign-local day (see below), on top of the outbox's one-per-agency-per-UTC-day cap); then
-`Outbox.propose`, `Outbox.approve` with G's *outbox* SSH signature over the exact payload shown (a queue signature, a
-typed name or an untrusted key is refused) and `Outbox.send`. The kill switch is checked before approval and again
-immediately before the send. An edited draft has a new revision and fingerprint, so it needs a new click.
-Every attempt, success or refusal, is one row of `approvals/mail-send.jsonl` (actor, UTC time, text fingerprint,
-approver, outbox key, message id, stable refusal code); it is the decision and audit record. After a send the draft
-stays in Drafts (this unit never writes to the mailbox); the console shows `Sent <time>` instead of the button.
-`AmbiguousFailure` leaves the outbox row in `sending`: the console says "delivery unknown", a second click refuses, and
-the operator runs `python3 -m campaign_tool.outbox --journal ... reconcile KEY delivered|not_delivered --by NAME`.
-There is no CLI send and no bulk send. Social posts and website updates are never sent here.
-
-The console's daily budget counts the campaign's own day: the optional `timezone` key (an IANA zone name) in
-`<project>/campaign.json`, read by `campaign_tool/records/campaign_config.py`. A missing file or key keeps
-`America/Los_Angeles`. A present but invalid file or zone fails closed with `campaign_timezone_invalid`: Settings shows
-sending unavailable and the count unknown, and a click is refused and logged before any mailbox, approval or SMTP step.
-Each click re-reads the file under the send lock, so the preview's count is never trusted. Changing the zone re-buckets
-existing receipts into the new local days; it does not delete receipts or reset a stored counter. This is the console
-budget only: the outbox's own agency/day cap stays on UTC days, and no approval, test-recipient, kill-switch or
-signature gate changes. There is no `send.json` override and no all-state legal-compliance claim.
+The records console sends nothing. An approved letter goes to the Drafts folder and G sends it from there himself.
+An earlier send path of the console used this outbox; it is gone. Its attempts stay in `approvals/mail-send.jsonl`, and
+the console still says so when a letter went out or may have gone out. A row that path left in `sending` is settled with
+`reconcile`, as above.

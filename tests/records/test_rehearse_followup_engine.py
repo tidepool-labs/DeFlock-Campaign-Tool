@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from campaign_tool.records import approval_queue, followup_route, mail_drafts, mail_send
+from campaign_tool.records import approval_queue, followup_route, mail_drafts
 from campaign_tool.records import rehearse_followup_engine as driver
 from campaign_tool.records.run_stages import SANDBOX_MARKER
 
@@ -33,10 +33,9 @@ class RehearsalTests(unittest.TestCase):
         root = self.enterContext(tempfile.TemporaryDirectory(dir=Path(tempfile.gettempdir()).resolve()))
         self.root = Path(root)
         self.sandbox = self.root / "sandbox"
-        for target in ("socket.socket", "subprocess.Popen"):
+        for target in ("socket.socket", "subprocess.Popen", "smtplib.SMTP"):
             self.enterContext(mock.patch(target, side_effect=AssertionError(f"unexpected {target}")))
-        for module, name in ((mail_drafts, "place"), (mail_send, "send_one")):
-            self.enterContext(mock.patch.object(module, name, side_effect=AssertionError(f"unexpected {name}")))
+        self.enterContext(mock.patch.object(mail_drafts, "place", side_effect=AssertionError("unexpected place")))
 
     def expected(self, failure_at=None, code=None):
         steps = []

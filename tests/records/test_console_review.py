@@ -1,8 +1,6 @@
 """Synthetic HTTP acceptance for the single-draft editor and existing decisions."""
 import hashlib
 import json
-import sqlite3
-from contextlib import closing
 from datetime import datetime, timezone
 import re
 from html import unescape
@@ -406,18 +404,6 @@ class ReviewTests(ServerCase):
         self.assertNotIn("<h2>Warnings</h2>", page)
 
 
-    def configure_send(self, **changes):
-        path = self.project / "synthetic-send.json"
-        data = {"enabled": True, "live": True, "daily_cap": 1, "smtp_host": "smtp.example.test",
-                "smtp_user": "synthetic", "smtp_password_file": str(self.project / "unused-secret"),
-                "imap_config": str(self.project / "unused-imap.json"),
-                "outbox_path": str(self.project / "synthetic-outbox.sqlite")}
-        data.update(changes)
-        path.write_text(json.dumps(data))
-        path.chmod(0o600)
-        self.server.options["send_config"] = path
-        return data
-
     def write_mail_rows(self, filename, schema, rows):
         base = {"schema": schema, "queue_id": self.draft_row["id"], "revision": self.row()["revision"],
                 "at": "2026-11-06T20:00:00Z"}
@@ -451,30 +437,11 @@ class ReviewTests(ServerCase):
         (self.project / "approvals" / md.JOURNAL).unlink()
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": "sent", "message_id": "<m@example.test>"}])
         self.assertIsNone(block(self.get()[2]))  # delivered: nothing to send
-        (self.project / "approvals" / ms.RESULTS).unlink()
-        self.configure_send(enabled=False)
-        self.assertIsNone(block(self.get()[2]))  # a console send path exists: never two ways to send one draft
 
-    def test_button_tracks_real_switches_and_cap_without_writes(self):
+    def test_button_says_the_letter_is_not_sent(self):
         self.assertIn(">Approve. It is not sent. Sending is not set up on this console.</button>", self.get()[2])
-        self.configure_send(enabled=False)
-        self.assertIn(ms.REASONS["send_disabled"], self.get()[2])
-        config = self.configure_send()
-        stop = self.project / "approvals" / ms.KILL
-        stop.touch()
-        self.assertIn(ms.REASONS["kill_switch"], self.get()[2])
-        stop.unlink()
-        self.assertIn(">Approve and send</button>", self.get()[2])
-        with closing(sqlite3.connect(config["outbox_path"])) as con, con:
-            con.execute("CREATE TABLE outbox(kind, state, draft_json, sent_at, sending_at)")
-            con.execute("INSERT INTO outbox VALUES(?,?,?,?,?)", ("send_followup", "sent",
-                        '{"intent_id":"recq-synthetic"}', datetime.now(timezone.utc).isoformat(), None))
-        before = tree_state(self.project)
-        self.assertIn(ms.REASONS["daily_cap_reached"], self.get()[2])
-        self.assertEqual(tree_state(self.project), before)
 
-    def test_next_step_records_only_even_when_sending_enabled(self):
-        self.configure_send()
+    def test_next_step_records_only(self):
         for n, kind in enumerate(sorted(draft_templates.NEXT_STEP_KINDS), 50):
             self.draft_row = aq.add_draft(self.project, item_id=f"{n:064x}", kind=kind, agency_id="alpha-pd",
                                           request_id="req-1", body="Synthetic next step", evidence={}, source_run_id=RUN)
@@ -485,7 +452,6 @@ class ReviewTests(ServerCase):
 
     def test_approved_placement_and_send_results_are_revision_specific(self):
         self.approve_review()
-        self.configure_send()
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "failed", "code": "mailbox_unavailable"}])
         page = self.get()[2]
         self.assertIn("Approved, not sent. It is not in your Drafts folder yet (mailbox unavailable).", page)
@@ -497,15 +463,10 @@ class ReviewTests(ServerCase):
         self.assertIn("We have not seen a copy in your Drafts folder yet.", self.get()[2])
         for state in ("placed", "found_existing"):
             self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": state}])
-            self.assertIn('href="/send?id=' + self.draft_row["id"] + '">open the send check</a>. It checks the copy in your mailbox again', self.get()[2])
-        self.configure_send(enabled=False)
-        # AGE-3184 census 12-16: the copy's place is said, and the reason once, never "Sending is off: Sending ...".
-        page = self.get()[2]
-        self.assertIn("Approved, not sent. A copy went to your Drafts folder. " + ms.REASONS["send_disabled"], page)
-        self.assertNotIn("Sending is off", visible_text(page))
-        with mock.patch.object(ms, "switch_state", return_value={"can_send": False, "reason": "daily_cap_reached"}):
-            self.assertIn("Approved, not sent. A copy went to your Drafts folder. The limit of emails for today is "
-                          "reached.", self.get()[2])
+            # AGE-3184 census 12-16: the copy's place is said, and the reason once, never "Sending is off: Sending ...".
+            page = self.get()[2]
+            self.assertIn("Approved, not sent. A copy went to your Drafts folder. Sending is not set up on this console.", page)
+            self.assertNotIn("Sending is off", visible_text(page))
         for state in ("attempt", "unknown"):
             self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": state}])
             page = self.get()[2]
@@ -530,22 +491,12 @@ class ReviewTests(ServerCase):
         for n, code in enumerate(("send_disabled", "kill_switch", "not_approved"), 90):
             with self.subTest(code=code):
                 self.draft_row = self.draft(n, body="Synthetic clean reply")
-                self.configure_send(enabled=code != "send_disabled")
-                stop = self.project / "approvals" / ms.KILL
-                if code == "kill_switch":
-                    stop.touch()
-                imap = mock.Mock(side_effect=AssertionError("IMAP contacted"))
-                smtp = mock.Mock(side_effect=AssertionError("SMTP contacted"))
-                result = ms.send_one(self.project, self.server.options["send_config"], self.draft_row["id"],
-                                     actor="operator-1", page_fingerprint="", signature="synthetic-unused",
-                                     imap_factory=imap, smtp_factory=smtp)
-                self.assertEqual(result, {"state": "refused", "code": code})
-                logged = [r for r in ms.results(self.project, strict=True) if r["queue_id"] == self.draft_row["id"]]
-                self.assertEqual(len(logged), 1)
-                self.assertNotIn("revision", logged[0])
-                self.assertEqual((logged[0]["state"], logged[0]["code"]), ("refused", code))
-                if stop.exists():
-                    stop.unlink()
+                # The row as the console's old way of sending logged it: a refusal before it had read the letter.
+                refused = {"schema": ms.SCHEMA, "at": "2026-11-06T20:00:00Z", "queue_id": self.draft_row["id"],
+                           "actor": "operator-1", "state": "refused", "code": code}
+                sends = self.project / "approvals" / ms.RESULTS
+                sends.write_text(json.dumps(refused) + "\n")
+                self.assertEqual(ms.results(self.project, strict=True), [refused])
                 self.approve_review()
                 self.get()  # Open the fixture's read-only ledger before its tree snapshot.
                 before = tree_state(self.project)
@@ -561,42 +512,21 @@ class ReviewTests(ServerCase):
                 self.assertNotIn('action="/approvals/reject"', page)
                 self.assertEqual(tree_state(self.project), before)
                 # A later pre-delivery refusal must not clear a known attempt.
-                self.assertTrue(ms._log(self.project, queue_id=self.draft_row["id"],
-                                        revision=self.row()["revision"], state="attempt", code=None))
-                self.configure_send(enabled=False)
-                result = ms.send_one(self.project, self.server.options["send_config"], self.draft_row["id"],
-                                     actor="operator-1", page_fingerprint="", signature="synthetic-unused",
-                                     imap_factory=imap, smtp_factory=smtp)
-                self.assertEqual(result, {"state": "refused", "code": "send_disabled"})
+                attempt = {**refused, "revision": self.row()["revision"], "state": "attempt", "code": None}
+                sends.write_text("".join(json.dumps(r) + "\n" for r in (refused, attempt, refused)))
                 status, _, page = self.get()
                 self.assertEqual(status, 200)
                 self.assertIn("We cannot tell if it went out", page)
                 self.assertNotIn('action="/approvals/edit"', page)
                 self.assertNotIn('href="/send?', page)
-                imap.assert_not_called()
-                smtp.assert_not_called()
 
-    def test_reason_text_escaped_and_test_mode_reason_when_available(self):
-        codes = ["<unknown>&"] + (["test_mode_recipient"] if "test_mode_recipient" in ms.REASONS else [])
-        self.approve_review()
-        self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed"}])
-        for code in codes:
-            with mock.patch.object(ms, "switch_state", return_value={"can_send": False, "reason": code}):
-                page = self.get()[2]
-                self.assertIn(ms.REASONS.get(code, "&lt;unknown&gt;&amp;"), page)
-                self.assertNotIn("<unknown>", page)
-
-    def test_review_get_and_approval_never_use_send_hooks(self):
-        self.configure_send()
-        self.server.send_hooks = {k: mock.Mock(side_effect=AssertionError(k))
-                                  for k in ("imap_factory", "smtp_factory")}
-        with mock.patch.object(ms, "send_one", side_effect=AssertionError("send")), \
-                mock.patch.object(md, "place", side_effect=AssertionError("place")):
+    def test_review_get_and_approval_never_send_or_place(self):
+        with mock.patch("smtplib.SMTP") as send, mock.patch.object(md, "place") as place:
             self.assertEqual(self.get()[0], 200)
             self.approve_review()
             self.assertEqual(self.get()[0], 200)
-        for hook in self.server.send_hooks.values():
-            hook.assert_not_called()
+        send.assert_not_called()
+        place.assert_not_called()
 
     def test_approved_unsent_revise_clears_evidence_retains_original_and_other_rows(self):
         other = self.draft(2, body="Unrelated original")
@@ -608,7 +538,7 @@ class ReviewTests(ServerCase):
         revision = self.form_revision(path="/review?id=" + self.draft_row["id"])
         self.assertEqual(revision, "1")
         body = "\nRevised Unicode café <unsafe>&\n" + "Full text. " * 1000 + "NEW-TAIL"
-        with mock.patch.object(ms, "send_one") as send, mock.patch.object(md, "place") as place:
+        with mock.patch("smtplib.SMTP") as send, mock.patch.object(md, "place") as place:
             self.assertEqual(self.post("edit", body=body, expected_revision=revision)[0], 303)
         send.assert_not_called()
         place.assert_not_called()
@@ -690,7 +620,6 @@ class ReviewTests(ServerCase):
 
     def test_sent_or_unresolved_any_revision_withholds_revise_and_resend(self):
         self.approve_review()
-        self.configure_send()
         oldrev = self.row()["revision"] - 1
         for state, warning in (("sent", "Already sent. A change now cannot call it back"), ("attempt", "We cannot tell if it went out"),
                                ("unknown", "We cannot tell if it went out"), ("unexpected", "We cannot tell if it went out")):

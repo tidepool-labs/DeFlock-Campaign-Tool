@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import smtplib
 import sqlite3
 import threading
 import unittest
@@ -160,7 +161,7 @@ class ServedExport(Panel):
         before = tree_state(self.root)
         token = self.server.csrf_token
         calls = [(aq, "approve"), (aq, "reject"), (aq, "edit"), (pp, "approve"), (pp, "decide"), (pu, "retract"),
-                 (pu, "turn_off"), (pu, "kill"), (mail_send, "send_one"), (console_manual_events, "append_events"),
+                 (pu, "turn_off"), (pu, "kill"), (smtplib, "SMTP"), (console_manual_events, "append_events"),
                  (console_manual_events, "append")]
         boom = AssertionError("a writer ran")
         with mock.patch.multiple(aq, approve=mock.DEFAULT, reject=mock.DEFAULT, edit=mock.DEFAULT) as writers:
@@ -625,8 +626,8 @@ class SendResults(Panel):
         self.assertNotRegex(home, r"\d+ need your decision")
         self.assertIn(console_layout.unavailable_note("follow-up planned sends", "sends_unreadable"), calendar)
 
-    def test_home_and_calendar_show_a_missing_sends_document_unavailable_without_send_config(self):
-        """Export mode refuses send_config; the snapshot's own sends state still reaches Home and the calendar."""
+    def test_home_and_calendar_show_a_missing_sends_document_unavailable(self):
+        """The snapshot's own sends state reaches Home and the calendar."""
         home, calendar = self.home_and_calendar(self.drop_sends)
         self.check_unavailable(home, calendar, console_layout.reason("console_model_missing"))
 
@@ -657,7 +658,6 @@ class StartRefusals(Panel):
     def test_export_mode_is_exclusive_and_needs_a_real_private_root(self):
         self.refused(project=str(self.live), run_id="auto", export_root=str(self.root))
         self.refused(run_id=RUN, export_root=str(self.root))
-        self.refused(run_id="auto", export_root=str(self.root), send_config="/x/send.json")
         self.refused(run_id="auto", export_root=str(self.root), mail_drafts_config="/x/drafts.json")
         self.refused(project=str(self.live), run_id="auto")
         link = self.tmp / "link"
@@ -677,7 +677,6 @@ class StartRefusals(Panel):
         base = ["--run-id", "auto", "--actor", "operator", "--port", "1"]
         for args in (["--project", str(self.live), "--export-root", str(self.root)] + base,
                      ["--export-root", str(self.root), "--run-id", RUN],
-                     ["--export-root", str(self.root), "--send-config", "/x"] + base,
                      ["--export-root", str(self.root), "--render", str(self.tmp / "out.html")] + base,
                      ["--export-root", str(self.root), "--mail-drafts-config", "/x"] + base,
                      ["--run-id", "auto"]):

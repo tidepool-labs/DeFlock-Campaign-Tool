@@ -263,11 +263,3 @@ there is no SMTP call in `campaign_tool/records/mail_drafts.py`. Sending is a se
   `mail-history/receipts`, never written: a Sent-folder copy filed after the placement matches when it keeps our
   Message-ID, or has exactly the To, Cc, Bcc and subject of our own Drafts copy (found there by our Message-ID).
   A Sent copy that fits two drafts marks neither; no history leaves the draft shown as unsent.
-
-## Records console: Approve and send
-
-A records draft goes queue-approved (REC-AUTO-4 signature), is placed in the Drafts mailbox (REC-SEND-1), and is sent
-only by a separate click on the console with a **second**, outbox-specific signature (`ssh-keygen -Y sign -n
-deflock-approval` over the payload the send page shows). The two signatures are not interchangeable. See the
-"Records console send path" section of `docs/OUTBOX.md` for the switches (shipped off, kill file present), the daily
-cap, the fingerprint check and the log. Start the console with `--send-config FILE` to show the button at all.

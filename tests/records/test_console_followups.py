@@ -299,7 +299,7 @@ class Reading(Panel):
         for tag in ("<form", "<input", "<button", "<textarea", "hidden", "POST", "signature"):
             self.assertNotIn(tag, page)
         source = Path(cf.__file__).read_text()
-        for word in ("do_POST", "approve(", "send_one", "open(", "write"):
+        for word in ("do_POST", "approve(", "smtplib", "open(", "write"):
             self.assertNotIn(word, source)
         self.make_dest()
         self.make_export()
