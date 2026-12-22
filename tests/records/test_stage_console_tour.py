@@ -4,6 +4,8 @@ import http.client
 import importlib.util
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -493,6 +495,26 @@ class RealConsoleTests(unittest.TestCase):
         unknown = {"label": proposal, "tokens": [prefix + "f" * 52], "expect": ("/documents",)}
         self.assertEqual(tour_mod.classify(unknown, pages)["status"], tour_mod.MISSING)
         self.assertEqual(run, tcd.RUN)
+
+
+class DumpTests(unittest.TestCase):
+    def test_a_dump_holds_every_page_and_button_on_a_healthy_an_empty_and_a_damaged_copy(self):
+        # Contract: two dumps can only show that nothing changed if each holds everything. Bug caught: a page or button
+        # that is no longer asked, or a good post that is refused, so that both dumps agree on nothing.
+        from tests.records.test_console_routes import GET_PATHS, POST_PATHS
+        wanted = {"GET" + path for path in GET_PATHS} | {"POST%s.%s" % (p, kind) for p in POST_PATHS for kind in ("good", "token")}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "dump"
+            done = subprocess.run([sys.executable, "-B", str(SCRIPT), "--dump", str(out)], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for state in ("healthy", "waiting", "absent", "invalid"):
+                answers = {path.name: path.read_text() for path in (out / "answers" / state).iterdir()}
+                self.assertLessEqual({name.replace("/", "_") for name in wanted if state != "waiting" or name[:3] == "GET"}, set(answers))
+                self.assertNotIn("--- looked for, in no copy", "".join(answers.values()))
+                for name, text in answers.items() if state == "healthy" else ():
+                    saved = text.partition("--- saved\n")[2].partition("--- then")[0]
+                    self.assertEqual(saved.count("\n"), name.endswith(".good"), name)
+            self.assertIn(" opens  /\n", (out / "measured.txt").read_text())
 
 
 if __name__ == "__main__":
