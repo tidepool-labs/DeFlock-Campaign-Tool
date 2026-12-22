@@ -83,17 +83,16 @@ def _live_ocr_rows(project, digest, pages):
 def _ocr(options, digest, pages, state):
     """(flagged rows, note): rows None when the review data is not known; note TRUNCATED or UNREADABLE (technical)."""
     source = options["source"]
+    # RETURN #2297: a scanned document whose page list is unreadable or missing may still have pages to check.
+    missing = pages is None or not pages and state in ("ocr_unreviewed", "ocr_flagged")
     try:
         if source.snapshot:
             # Use the frozen review projection, including its truncation; do not fill gaps from live data.
             doc = source.ocr_pages()
         elif pages:
             doc = _live_ocr_rows(options["project"], digest, pages)
-        elif pages is None or state in ("ocr_unreviewed", "ocr_flagged"):
-            # RETURN #2297: a scanned document whose page list is unreadable or missing may still have pages to check.
-            return None, UNREADABLE
         else:
-            return None, ""
+            return None, UNREADABLE if missing else ""
     except (console_ocr.OcrPagesError, OSError, ValueError, TypeError, KeyError):
         return None, UNREADABLE  # RETURN #2297: an unreadable review source is not an empty one
     methods = {row[0]: row[1:4] for row in pages or ()}
@@ -112,6 +111,8 @@ def _ocr(options, digest, pages, state):
             continue  # without a known method or confidence, the model alone is not OCR evidence
         band = "Not recorded" if confidence is None else ("Below 80" if ocr_review.bucket(confidence) == "hold" else "80 or above")
         flagged[n] = (n, band, OCR_REVIEW[review])
+    if missing and not flagged:
+        return None, UNREADABLE
     note = TRUNCATED if doc["truncated"] else ""
     return [flagged[n] for n in sorted(flagged)], note
 
