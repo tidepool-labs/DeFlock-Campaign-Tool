@@ -23,10 +23,19 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import finding_updates, law, map_controller
-from .agency_cards import text as plain_text, visible
 from .camera_direction import valid_direction
 from .privacy_patterns import categories as _privacy_categories
 from .review import CLASSIFICATIONS, review_blockers
+
+
+def visible(char):  # refuse controls (except newline/tab), invisible format/bidi chars and line/paragraph separators
+    return char in "\n\t" or (unicodedata.category(char) not in ("Cc", "Cf") and char not in "\u2028\u2029")
+
+
+def plain_text(value):
+    return (isinstance(value, str) and len(value) <= 20000 and "<" not in value and ">" not in value
+            and all(map(visible, value)))
+
 
 CONFIDENCE = ("verified", "likely", "needs_attorney_review")
 SIGNUP_MODES = ("none", "brevo_hosted")

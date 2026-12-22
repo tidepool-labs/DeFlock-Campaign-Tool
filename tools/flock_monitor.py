@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 REPO = Path(__file__).resolve().parents[1]
+KEYWORDS_FILE = REPO / "data" / "meeting-keywords.json"
 WATCH_HEADER = ["agency", "kind", "url", "query", "official_domain", "last_seen_hash"]
 MONITOR_HEADER = ["item_id", "agency", "watch_kind", "url", "title", "page_sha256", "seen_at", "kind", "status"]
 LEADS_HEADER = ["item_id", "agency", "first_seen", "state", "state_at", "state_by"]  # v1
@@ -246,10 +247,16 @@ def scan_locked(watchlist, rows, store, date, fetch):  # call only while holding
         write_atomic(store / "SCAN-LOG.csv", header=LOG_HEADER, rows=kept)
     return out + [" ".join("%s=%d" % (k, counts[k]) for k in COUNTS) + (" log_trimmed=%d" % trimmed if trimmed else "")]
 
-def keywords():  # the shared meetings ALPR pattern, never a copy; a failed import fails the digest (no unranked digest)
-    if str(REPO) not in sys.path: sys.path.insert(0, str(REPO))
-    from campaign_tool.meetings import KEYWORDS
-    return KEYWORDS
+def keywords():  # the one ALPR word list for agenda items; a missing or bad list fails the digest (no unranked digest)
+    try:
+        spec = json.loads(KEYWORDS_FILE.read_text(encoding="utf-8"))
+        words = spec["alternatives"]
+        if type(spec["schema_version"]) is not int or spec["schema_version"] != 1 or spec["flags"] != "i":
+            raise ValueError("expected schema_version 1 and flags i")
+        if not isinstance(words, list) or not words or not all(isinstance(w, str) and w for w in words):
+            raise ValueError("alternatives must be a non-empty list of non-empty strings")
+        return re.compile("|".join(words), re.IGNORECASE)
+    except (OSError, ValueError, TypeError, KeyError, re.error) as err: raise Fail("keyword list %s: %s" % (KEYWORDS_FILE, err)) from None
 
 def alpr_terms(row, pattern):  # title plus percent-decoded URL path with -, _ and / read as spaces; lowercased, deduped
     path = re.sub(r"[-_/]", " ", unquote(urlsplit(absolute(row["url"])).path))

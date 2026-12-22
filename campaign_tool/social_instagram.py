@@ -1,9 +1,13 @@
 """Render a private Instagram review batch from organizer-reviewed, public inputs."""
+import json
+import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
+import unicodedata
 from datetime import date, datetime, timezone
 from html import escape
 from pathlib import Path
@@ -11,11 +15,79 @@ from textwrap import wrap
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
-from .content import SLUG, _https
-from .content_events import _line, _read_bounded_json, parse_moment
-from .kit import _kit_folder, _write_text
+from .content import MAX_JSON_BYTES, SLUG, _https
 from .legal_claims import legal_claims
 from .privacy_patterns import refusal
+
+
+def _kit_folder(path, mode=0o777):
+    if os.path.islink(path):
+        raise ValueError(f"{path.name}/ must not be a symlink")
+    if path.exists() and not path.is_dir():
+        raise ValueError(f"{path.name}/ is not a folder")
+    path.mkdir(mode=mode, exist_ok=True)
+
+
+def _write_text(path, text):
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        os.unlink(temp)
+        raise
+
+
+MAX_OFFSET_HOURS = 14
+TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})", re.ASCII)
+
+
+def parse_moment(value):
+    """The aware ``datetime`` of a strict ``YYYY-MM-DDTHH:MM:SS(Z|±HH:MM)`` string, or None when it is anything else."""
+    match = TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        return None
+    zone = match.group(2)
+    if zone != "Z":
+        hours, minutes = int(zone[1:3]), int(zone[4:6])
+        if minutes > 59 or hours > MAX_OFFSET_HOURS or (hours == MAX_OFFSET_HOURS and minutes):
+            return None
+    try:
+        moment = datetime.fromisoformat(match.group(1) + ("+00:00" if zone == "Z" else zone))
+        moment.astimezone(timezone.utc)  # refuse instants outside the UTC range: partition converts every start
+    except (ValueError, OverflowError):
+        return None
+    return moment
+
+
+def _line(value, limit):
+    """Trimmed single-line plain text of 1..limit characters: no angle brackets, no Unicode control or format characters."""
+    return (isinstance(value, str) and 1 <= len(value) <= limit and value == value.strip()
+            and "<" not in value and ">" not in value
+            and all(unicodedata.category(char) not in ("Cc", "Cf") and char not in "\u2028\u2029" for char in value))
+
+
+def _no_repeated_keys(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("repeated key")
+    return found
+
+
+def _read_bounded_json(path):
+    """The JSON of one regular file of at most ``MAX_JSON_BYTES``; build_instagram words every refusal the same way."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        with open(fd, "rb", closefd=False) as stream:
+            data = stream.read(MAX_JSON_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_JSON_BYTES:
+        raise ValueError("file too large")
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_no_repeated_keys)
 
 
 SOURCE = ("source", "source_date", "url")
