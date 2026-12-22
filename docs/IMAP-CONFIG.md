@@ -16,13 +16,11 @@ An organizer-owned engine config at a generic private path such as
   "host": "imap.example.invalid",
   "username": "synthetic-user",
   "account_id": "synthetic-account",
-  "folders": ["INBOX", "Agencies"],
   "password_source": {
     "type": "json",
     "path": "/private/organizer/exporter-env.json",
     "key": "IMAP_PASSWORD"
-  },
-  "max_messages_per_run": 200
+  }
 }
 ```
 
@@ -30,7 +28,8 @@ The existing source is a flat object whose field names may be environment
 variable names. `key` is a literal top-level field name, not JSONPath, a dotted
 traversal or an environment lookup. Only a nonempty string is accepted, and
 password whitespace is preserved. Other fields are not imported as engine
-settings. No credential values are included in this example.
+settings. No credential values are included in this example. `folders` and
+`max_messages_per_run` of an older file are still checked, but no command uses them.
 
 Relative source paths resolve beside the engine config, not the working
 directory. The source mapping must contain exactly `type`, `path` and `key`,
@@ -70,10 +69,6 @@ having these new JSON-source protections.
 Errors use stable codes, never source paths, source values or parser/OS error
 text. Fetch/preserve and connection errors do not echo underlying exception
 messages.
-
-## Message limit
-
-`max_messages_per_run` is an integer from 1 through 200 and defaults to 200; every other value is refused.
 
 ## Synthetic checks only
 

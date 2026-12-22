@@ -87,7 +87,7 @@ This is private organizer metadata, not publication or substantive/legal accepta
 | Kit demo for three CA counties | Passed offline (SLO, Monterey, Santa Barbara resolve and draft) | — |
 | Fresh account live in under one hour | Not run | Publish a generated site by hand with a throwaway hosting account and domain ([checklist](docs/CLOUDFLARE.md)), record timing and cost in this file |
 | SLO cut over to the engine | Not started | Export the pilot's originals and ledger and import them into the engine; point the records mailbox at it; retire the old exporter after one clean week |
-| Second organizer live, owner's in-chat review passed | Not started | Recruit from the DeFlock victories list or Rural Privacy Coalition; product review is the owner's in-chat review, not an independent security review (ROADMAP item 15 still open). Records items get the automated challenge pass described in docs/CONTRACTS.md |
+| Second organizer live, owner's in-chat review passed | Not started | Recruit from the DeFlock victories list or Rural Privacy Coalition; product review is the owner's in-chat review, not an independent security review (ROADMAP item 15 still open). The daily run makes no independent review of records items (docs/CONTRACTS.md) |
 | Law package `reviewed` | `draft` | A second reader checks each rule against the cited primary text and signs `reviewed_by` |
 
 ## Known gaps (also listed in README "Planned")

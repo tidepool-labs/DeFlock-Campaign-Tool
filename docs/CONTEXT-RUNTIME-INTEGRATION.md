@@ -1,14 +1,15 @@
 # Bounded contextual runtime integration
 
 This integrates PR84's unchanged pure context/applicability helper and synthetic
-tests into the canonical records pipeline. Unattended runs now reconcile under the
-shared root lock and advancement budget before analytical reuse or review-hold
-acknowledgement, and after newly accepted extraction. It remains source-only
-and does not close ARCH04/05 for deployed operation.
+tests into the canonical records pipeline. The catalog step reconciles under the
+shared root lock before it reuses a card. It is the only step left that does: detect,
+review, compare and privacy ended with the older engine (2026-12-22), and what this
+page says about them is the record of the integration. It remains source-only and
+does not close ARCH04/05 for deployed operation.
 
 ## Implemented behavior
 
-Before manual catalog/detect/review/compare/privacy reuse, the runner reconstructs
+Before catalog reuse, the runner reconstructs
 a context snapshot from current accepted extraction, its authoritative unit
 inventory, canonical original/occurrence ancestry, request/agency joins and
 recorded receipt declarations. Full ordered rule/package content, actual prompt
@@ -39,16 +40,9 @@ than inapplicability. Unresolved comparison content cannot pass its validator.
 
 ## Remaining holds
 
-- Unattended selection sweeps all in-scope originals, including completed work.
-  Each context inspection consumes the same advancement attempt as its stage
-  work. Review retirement has first use of this shared budget. The finite
-  cursor/frontier defers behind-cursor changes until the next sweep; it is not
-  proof of publication freshness. Partial reconciliation and elapsed deadlines
-  retain the retry key. A persistent safety hold still requires owner repair.
 - Context snapshot reads remain cooperative, without strict per-snapshot memory
-  or wall-time bounds. The 10000-original selection ceiling is retained; the
-  database query now reads at most 10001 rows to detect overflow. Strict inner
-  snapshot bounds and publication freshness remain deployment acceptance holds.
+  or wall-time bounds. Strict inner snapshot bounds and publication freshness
+  remain deployment acceptance holds.
 - No trusted source-date/applicability provider or authenticated acceptance seam
   is introduced. Historical/multiple-duty dates remain blocked, even when the
   pure helper can structurally describe them.
