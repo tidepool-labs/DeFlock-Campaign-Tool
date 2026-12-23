@@ -84,9 +84,7 @@ def with_settings(project):
     def load(*args, **kw):
         model = real(*args, **kw)
         if model["followup"].get("code") == "settings_not_known":
-            settings = fc.load_settings(project)
-            model["followup"] = ({"state": "unavailable", "code": "settings_invalid"} if settings["invalid"] else
-                                 {"state": "ok", "register": model["followup"]["register"], "settings": settings})
+            model["followup"] = {"state": "ok", "register": model["followup"]["register"], "settings": fc.load_settings(project)}
         return model
     return mock.patch.object(cc, "load", load)
 
@@ -500,8 +498,9 @@ class Calendar(unittest.TestCase):
         self.assertIn("follow-up projection: unavailable (register_unreadable)", notes)
         self.assertIn("link_expiry", [x["kind"] for x in items])
         model = self.model(rows)
+        self.assertEqual(cc.load(str(self.project), RUN, NOW)["followup"], model["followup"])  # as `records calendar` reads a project
         put(self.project / fc.SETTINGS_FILE, None, raw="{broken")
-        self.assertIn("follow-up projection: unavailable (settings_invalid)", cc.build(cc.load(**exported(self, self.project, RUN, NOW)), TODAY)[1])
+        self.assertIn("follow-up projection: unavailable (settings_invalid)", cc.build(cc.load(str(self.project), RUN, NOW), TODAY)[1])
         # packets: an absent journal is empty, a corrupt one is unavailable
         self.assertEqual(model["packets"], {"state": "ok", "rows": []})
         self.assertFalse([n for n in cc.build(model, TODAY)[1] if n.startswith("public packets")])

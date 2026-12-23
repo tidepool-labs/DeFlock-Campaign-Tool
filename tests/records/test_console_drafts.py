@@ -6,7 +6,7 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from campaign_tool.records import approval_queue as aq, console_page_drafts as drafts
-from campaign_tool.records import ask_gate, ask_ledger, console_oversight, console_page_approve
+from campaign_tool.records import ask_gate, ask_ledger, console_oversight, console_page_approve, console_snapshot
 from campaign_tool.records.console_home import PLAIN_KINDS
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_model import RUN
@@ -572,7 +572,7 @@ class DraftHistoryServed(Panel):
             self.assertEqual({(r[0], r[6]) for r in table(self.get("/drafts" + query))},
                              {(r["status"], "/review?id=" + r["id"]) for r in aq.load_queue(self.live) if want.items() <= r.items()}, query)
         rows = table(self.get("/drafts"))
-        self.assertEqual(sorted(r[0] for r in rows), sorted(r["status"] for r in aq.load_queue(self.live)))
+        self.assertEqual(console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin()).queue_rows(), aq.load_queue(self.live))
         self.assertEqual({r[0] for r in rows}, {"pending", "approved", "rejected"})
         self.make_export(RUN3, self.drop_queue)
         page = self.get("/drafts")
