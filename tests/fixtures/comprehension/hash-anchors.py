@@ -47,7 +47,8 @@
     '0000000000000000000000000000000000000000000000000000000000000022': 'ea8e64f212558438e42791dd5a6bac53aa844c14feabd75621e5ce4456d853f6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000023': 'f0acd003ccfa2c9ba3ce30b249f4f38267edded9eff27eed1d5d0b603a36cc0c',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     # Re-pin after AGE-6488: the adoption stage may list the message numbers it marked read (mail_seen).
-    '0000000000000000000000000000000000000000000000000000000000000024': 'e9fac86255a55b1c4a281044dd65d35b080ecb52b7db9be6651bd100795fe471',  # pragma: allowlist secret -- ARRIVAL-MAIL-1 adds mail to the run-report source enum
+    # Re-pin after AGE-8220: the report schema takes eight stages or the six without delta and digest_gates.
+    '0000000000000000000000000000000000000000000000000000000000000024': '3342affa59603c79186996ebc66102d85014d1d2ac5510c8ebcdb251a9a658f6',  # pragma: allowlist secret -- ARRIVAL-MAIL-1 adds mail to the run-report source enum
     '0000000000000000000000000000000000000000000000000000000000000025': '1d4e8a86fd9da3f57ba1a5403aef4825b33205a6a030c6c8f02b099668c528e0',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000026': '2287e6efd955bf0970bad260399a23bfb0053d8ac879826a9fb80714743c4ee1',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000027': '2c59c77c5492f0caa631715beaa5a44511730048129bb02d2b754be3f2201524',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash

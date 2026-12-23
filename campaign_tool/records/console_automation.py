@@ -421,7 +421,7 @@ def _technical(model):
                'recorded. Next run is the next pipeline opportunity, not a promise that a held or skipped stage will run.</p>')
     stages = {s["name"]: s for s in data["stages"]} if data else {}
     rows = []
-    for name in run_report.STAGE_ORDER:
+    for name in stages or run_report.STAGE_ORDER:  # the report's own list: eight stages or six
         stage = stages.get(name)
         rows.append((name, stage["status"] + (" (historical)" if rep["state"] == "stale" else "") if stage else "UNKNOWN",
                      data["finished_at"] if stage and stage["status"] != "skipped" else "unknown / not run",

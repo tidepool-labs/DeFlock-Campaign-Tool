@@ -592,6 +592,10 @@ def notify_reason_code(reason):
     return code[:64] if CODE_RE.match(code[:64]) else "NOTIFY_FAILED"
 
 
+def _set_notify(report, entry):
+    report["stages"] = [entry if s["name"] == "notify" else s for s in report["stages"]]
+
+
 def record_notify_outcome(report, sent, reason=None, seconds=None):
     """Fill the notify stage, notify_failed and timing; return the report."""
     if sent:
@@ -600,7 +604,7 @@ def record_notify_outcome(report, sent, reason=None, seconds=None):
     else:
         entry = stage_entry("notify", "fail", {"input": 1, "output": 0, "failed": 1, "skipped": 0},
                             seconds or 0, notify_reason_code(reason))
-    report["stages"][-1] = entry
+    _set_notify(report, entry)
     report["notify_failed"] = not sent
     report["overall_status"] = roll_up(report["stages"])
     report["finished_at"] = max(report["finished_at"], utc_now())
@@ -610,7 +614,7 @@ def record_notify_outcome(report, sent, reason=None, seconds=None):
 
 
 def notify_pending(report):
-    stage = report["stages"][-1]
+    stage = next(s for s in report["stages"] if s["name"] == "notify")
     return stage["status"] == "skipped" and stage["error_code"] == "NOTIFY_PENDING"
 
 
@@ -726,7 +730,7 @@ def cmd_notify_suppressed(args):
     run_report.validate_run_report(report)
     if not notify_pending(report):
         return EXIT_NOT_NEEDED
-    report["stages"][-1] = stage_entry("notify", "skipped", code=NOTIFY_SUPPRESSED_CODE)
+    _set_notify(report, stage_entry("notify", "skipped", code=NOTIFY_SUPPRESSED_CODE))
     report["overall_status"] = roll_up(report["stages"])
     run_report.validate_run_report(report)
     atomic_write_json(args.report, report)
