@@ -182,11 +182,16 @@ class SavedMailTests(unittest.TestCase):
                 self.assertEqual(report["already_adopted"], 3 if code else 4)
                 self.assertEqual(mail_adoption.blocking(report), bool(code))
 
-    def test_a_plain_attachment_whose_id_and_position_agree_is_not_noticed(self):
+    def test_plain_attachments_whose_rows_agree_with_themselves_are_not_noticed(self):
         """Listed difference 6: the second database, which no code compares any more, would have disagreed."""
-        row = occurrences(self.project, 1)["1.2"]
-        report = after_edit(self.project, [change(row, id=new_id(row, "9"), source_ref=source(row, mime_path="9"))])
-        self.assertEqual((report["already_adopted"], report["identity_conflicts"]), (4, {}))
+        rows = occurrences(self.project, 1)
+        one, twin = ({name: rows[place][name] for name in ("id", "source_ref", "original_sha256", "evidence")} for place in ("1.2", "1.3"))
+        files = [{name: row[name] for name in ("original_sha256", "evidence")} for row in (one, twin)]
+        for name, statements in (("id and position", [change(one, id=new_id(one, "9"), source_ref=source(one, mime_path="9"))]),
+                                 ("files exchanged with their evidence", [change(one, **files[1]), change(twin, **files[0])])):
+            with self.subTest(name):
+                report = after_edit(self.project, statements)
+                self.assertEqual((report["already_adopted"], report["identity_conflicts"]), (4, {}))
 
     def test_an_edited_row_and_a_damaged_message_still_block(self):
         """The message cannot be parsed to name the edit, so the code says that the rows do not fit."""

@@ -667,11 +667,11 @@ def _classify(root, mail_root):
               "attachments": sum(r["attachments"] for r in receipts),
               # Enrolled, bindings verified and every declared original preserved.
               "already_adopted": len(complete),
-              # Not enrolled yet: eligible_new + coded_gap_messages.
+              # eligible_new + coded_gap_messages: not enrolled, or unfinished and refused.
               "new_messages": len(new),
               "new_attachments": sum(r["attachments"] for r in new),
               "eligible_new_messages": len(eligible),
-              # New receipts the canonical backend would refuse under its current
+              # Receipts the canonical backend would refuse under its current
               # contract, by stable code. Never passed to the backend, never dropped.
               "coded_gap_messages": len(coded),
               "coded_gap_attachments": sum(r["attachments"] for r in coded),

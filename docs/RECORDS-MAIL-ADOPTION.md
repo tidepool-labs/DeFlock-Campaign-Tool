@@ -76,8 +76,8 @@ Nothing is repaired or rewritten. The first difference gives the code:
 Only `export_receipt_path` may differ: the same receipt bytes may lie at another path.
 
 The positions of a plain receipt's attachments are read from the ledger's own rows, whose ids are made of them. The
-stored message is parsed only when something differs. So a row whose id and position were both rewritten to agree is
-not noticed here. The intake catalog is not asked about saved mail; it holds the quarantine list, and without it the
+stored message is parsed only when something differs. So a row whose id and position were both rewritten to agree, or
+two attachments of one message whose files and evidence were exchanged, is not noticed here. The intake catalog is not asked about saved mail; it holds the quarantine list, and without it the
 run is refused (`intake_missing`).
 
 A run that a dead process left `running` is reported as `unfinalized_runs`; apply marks it `interrupted`

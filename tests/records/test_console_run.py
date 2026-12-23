@@ -339,11 +339,11 @@ class RunDetail(unittest.TestCase):
         row = lambda text, code, count, disposition: "%s (%s) | %d | %s" % (text, code, count, disposition)
         delta = (row("An email attached inside another email could not be added. This does not stop the update.", "UNSUPPORTED_RFC822_PART", 5, "accepted"),
                  row("We already hold this original, but at a different size.", "ORIGINAL_BYTES_CONFLICT", 2, "blocking"),
-                 row("The saved email file does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 2, "blocking"))
+                 row("A saved file of the email does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 2, "blocking"))
         adoption = (row("We have not decided yet whether this original belongs to the project. This does not stop the update.", "ORIGINAL_SCOPE_UNRESOLVED", 2, "accepted"),
                     row("Other emails that could not be added are counted here.", "OTHER", 1, "accepted"),
                     row("Other emails that could not be added are counted here.", "OTHER", 1, "blocking"),
-                    row("The saved email file does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 1, "blocking"))
+                    row("A saved file of the email does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 1, "blocking"))
         self.assertEqual(got[2], self.stage(2, "ok", "No problem reported.", 13, "Needs attention:", *needs(9, 4), TABLE + " ; ".join(delta)))
         self.assertEqual(got[3], self.stage(3, "warn", CODED + " (ADOPTION_CODED_GAPS)", 7, "Needs attention:", *needs(5, 2),
                                             TABLE + " ; ".join(adoption)))  # delta stays ok: the status never sets a disposition
@@ -493,6 +493,8 @@ class CodeTable(unittest.TestCase):
         for code in RELAYED_DELTA.split():
             self.assertIn(code, console_codes.CODES)
             self.assertIn('"%s"' % code.lower(), text, code)
+        self.assertLessEqual({"RFC822_MISSING_RECEIPT", "RFC822_UNLISTED_RECEIPT", "RFC822_RECEIPT_MISMATCH", "MAIL_HEADER_BOUND",
+                              "MAIL_HEADER_IDENTITY_BOUND"}, set(console_codes.CODES))  # what a dry run says of a receipt a save would refuse
 
 
 if __name__ == "__main__":

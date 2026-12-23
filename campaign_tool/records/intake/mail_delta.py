@@ -404,8 +404,8 @@ def read_message(receipt, items, root, out):
     """(the message, its items bound to their parts), from the export alone; nothing is written.
 
     Asks what ``import_receipt`` asks before its first write, of the same functions and in the same order: a message
-    that a save would refuse is refused here with the same code. Only the errors of the two wire parsers, which are no
-    ``Rejected``, get their own code here.
+    that a save would refuse is refused here with the same code. Only errors that are no ``Rejected`` (of the two wire
+    parsers, or of a receipt without a field) get their own code here.
     """
     from .mail_wire import FAILURE_CODES, MailWireError
     from .rfc822_adapter import RFC822AdapterError
