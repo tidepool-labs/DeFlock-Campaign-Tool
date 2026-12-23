@@ -891,7 +891,6 @@
   "tests.test_seed_fusion_centers": 7,
   "tests.test_seed_school_police": 4,
   "tests.test_skills_bundle": 1,
-  "tests.test_sources_library_read_safety": 1,
   "tests.test_stage_stale_check": 1,
   "tests.test_stage_stale_check_future": 1,
   "tests.test_status_doc": 1,

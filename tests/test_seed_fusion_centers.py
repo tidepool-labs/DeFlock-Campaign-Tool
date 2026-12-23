@@ -1,6 +1,6 @@
 """DF0237-06: officially sourced California fusion centers are seeded as kind fusion_center, opt-in only.
 
-Synthetic temporary campaigns only; no network; nothing is sent.
+Synthetic rows only; no network; nothing is sent.
 """
 import datetime
 import json
@@ -103,6 +103,12 @@ class SeedRowTests(unittest.TestCase):
         for county in built["counties"]:
             county["agencies"] = [a for a in county["agencies"] if a["kind"] != "fusion_center"]
         self.assertEqual(built, plain)
+
+    def test_a_center_gets_one_entry_in_each_county_it_serves_and_in_no_other(self):
+        ids = {fips: [a["agency_id"] for a in seedtool.fusion_agencies(fips, [synthetic()])] for fips in (ALAMEDA, SAN_DIEGO, ORANGE)}
+        self.assertEqual(ids, {ALAMEDA: ["ca-synthetic-regional-center-fusion-center-alameda"],
+                               SAN_DIEGO: ["ca-synthetic-regional-center-fusion-center-san-diego"], ORANGE: []})
+        self.assertEqual(seedtool.fusion_agencies(ORANGE, []), [])  # an empty table is not the real one
 
 
 class ResourceTests(unittest.TestCase):

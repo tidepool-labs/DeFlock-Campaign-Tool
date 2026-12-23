@@ -169,5 +169,6 @@ class ChildTransportTests(unittest.TestCase):
                     self.convert(seconds=20)
                 self.assertEqual(raised.exception.errno, errno.EIO)
 
+
 if __name__ == "__main__":
     unittest.main()

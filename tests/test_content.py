@@ -45,7 +45,8 @@ class FindingTests(unittest.TestCase):
         for change in ({"state": "staged"}, {"confidence": "likely"}, {"corrections": [{"date": "2026-11-01", "note": "x"}]}, {"updated_at": "2026-11-01T00:00:00Z"}):
             self.refused("expected a first publication", **change)
         for why, key, *values in (("classification: choose", "classification", "confirmed_conflict", "rumour"),
-                                  ("slug: must be", "slug", 7, "Bad Slug", "../x", "a" * 65), ("slug: 'index' is reserved", "slug", "index"),
+                                  ("slug: must be", "slug", 7, "Bad Slug", "../x", "a" * 65),
+                                  ("slug: '[a-z]+' is reserved", "slug", *"index agencies findings sources meetings about glossary supporters newsletters faq sharing elsewhere events".split()),
                                   ("title: must be plain text", "title", 7, "a<b", "a>b"), ("summary: must be plain text", "summary", "a\u200bb", "x" * 20001),
                                   ("author: must not be empty", "author", "", " \n"),
                                   ("limitations: must be a list", "limitations", "x", ["x"] * 101, ["<b>"], [7]), ("counterevidence: must be a list", "counterevidence", None),
@@ -85,6 +86,7 @@ class FindingTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ContentError):
                 _https(bad, "u")
 
+
 class AgencyListTests(unittest.TestCase):
     ROW = {"agency_id": "ca-cedar-police", "name": "Cedar Police"}
 
@@ -98,6 +100,13 @@ class AgencyListTests(unittest.TestCase):
             with self.subTest(county=county["name"]):
                 self.assertEqual([a["name"] for a in load_agencies(county["agencies"], "a")], [a["name"] for a in county["agencies"]])
         self.assertEqual(self.load({"selected": False}), [])
+
+    def test_a_row_with_every_known_field_loads(self):
+        profile = ("vendor status summary cameraCount facts open flags contract contract_check alpr_policy policy_check policy_search transparency funding reports "
+                   "pre_implementation_meeting sharing")
+        row = {**dict.fromkeys(("kind jurisdiction_name records_url records_email verified sources place_fips flock_transparency_slug muckrock_agency_id notes "
+                                "verification asked").split()), "portal": {"vendor": "none", "url": None}, "selected": True, "profile": dict.fromkeys(profile.split())}
+        self.assertEqual(self.load(row), [{"agency_id": "ca-cedar-police", "slug": "cedar-police", "name": "Cedar Police"}])
 
     def test_two_rows_with_one_id_or_slug_are_refused_after_the_cut_too(self):
         long = "ca-" + "a" * 64
@@ -113,7 +122,7 @@ class AgencyListTests(unittest.TestCase):
                          ("agency_id: invalid", {"agency_id": "Cedar Police"}), ("agency_id: invalid", {"agency_id": 7}), ("slug: must be", {"slug": "Cedar!"})):
             with self.subTest(why=why), self.assertRaisesRegex(ContentError, why):
                 self.load(row)
-        for why, document in (("missing field.*name", [{"agency_id": "ca-cedar-police"}]), ("must be a list", {}), ("expected an object", ["x"]),
+        for why, document in (("missing field.*name", [{"agency_id": "ca-cedar-police"}]), ("missing field.*agency_id", [{"name": "Cedar Police"}]), ("must be a list", {}), ("expected an object", ["x"]),
                               ("must be a list", [{"agency_id": f"ca-a{n}", "name": "A"} for n in range(501)])):
             with self.subTest(why=why), self.assertRaisesRegex(ContentError, why):
                 load_agencies(document, "a")

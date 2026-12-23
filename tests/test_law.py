@@ -173,6 +173,7 @@ class LawFunctionTests(unittest.TestCase):
         self.assertIn(expired["rules"][0]["rule_id"],
                       {r["rule_id"] for r in law.rules_in_force(expired, "2020-01-01")})
 
+
 class LoadPackageValidationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="synthetic-law-")

@@ -108,5 +108,6 @@ class CompactPhoneTests(unittest.TestCase):
         self.assertEqual(digest["redaction_counts"], {"PHONE": 3})
         self.assertEqual(units, before)
 
+
 if __name__ == "__main__":
     unittest.main()

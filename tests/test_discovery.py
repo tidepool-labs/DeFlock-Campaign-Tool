@@ -47,6 +47,13 @@ class SeedTests(unittest.TestCase):
                 self.assertEqual(len(chp), 1)
                 self.assertEqual(chp[0]["jurisdiction_name"], "California Highway Patrol")
 
+    def test_fully_enumerated_counties_have_expected_city_counts(self):
+        expected = {"San Luis Obispo": 7, "Santa Barbara": 8, "Monterey": 12, "Santa Cruz": 4,
+                    "Ventura": 10, "Kern": 11, "Fresno": 15, "Sacramento": 7, "San Diego": 18,
+                    "Alameda": 14, "Los Angeles": 88}
+        cities = {c["name"]: {a["jurisdiction_name"] for a in c["agencies"] if a["kind"] == "city_council"} for c in self.seed["counties"]}
+        self.assertEqual({name: len(cities[name]) for name in expected}, expected)
+
     def test_agency_ids_unique_and_well_formed(self):
         ids = [a["agency_id"] for c in self.seed["counties"] for a in c["agencies"]]
         self.assertEqual(len(ids), len(set(ids)))

@@ -74,14 +74,17 @@ class InstagramDraftTests(unittest.TestCase):
         for path in (link, twice, big, self.root):
             with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "bounded, unambiguous JSON file"):
                 social_instagram.build_instagram(self.root, path, "strict")
-        self.assertEqual(social_instagram.build_instagram(self.root, good, "strict"), 4)
+        for batch in ("strict", "second"):  # the folder kit/instagram of an earlier batch is used again
+            self.assertEqual(social_instagram.build_instagram(self.root, good, batch), 4)
         for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00", "2027-01-05T18:00:00+14:30", None):
             with self.subTest(value=value):
                 self.assertIsNone(social_instagram.parse_moment(value))
+        for value in ("2027-01-05T18:00:00+14:00", "2027-01-05T18:00:00+05:30", "2027-01-05T18:00:00-08:00"):
+            self.assertEqual(social_instagram.parse_moment(value), datetime.fromisoformat(value))
 
     def test_moved_helpers_keep_their_refusals(self):
         self.assertEqual(social_instagram._copy({"k": "Cedar"}, "k", "x", 5), "Cedar")
-        for bad in ("", " Cedar", "Ce\ndar", "a<b", "a\u200bb", "Cedar!", None):
+        for bad in ("", " Ceda", "Ceda ", "C\ndar", "a<b", "a>b", "a\u200bb", "Cedar!", None):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 social_instagram._copy({"k": bad}, "k", "x", 5)
         outside = self.root / "outside"
