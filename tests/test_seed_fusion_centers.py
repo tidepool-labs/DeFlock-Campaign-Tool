@@ -1,4 +1,4 @@
-"""DF0237-06: officially sourced California fusion centers are seeded as kind fusion_center, opt-in only.
+"""DF0237-06: officially sourced California fusion centers are seeded as kind fusion_center.
 
 Synthetic rows only; no network; nothing is sent.
 """

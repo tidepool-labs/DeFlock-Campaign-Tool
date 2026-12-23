@@ -1,4 +1,5 @@
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -66,18 +67,27 @@ class InstagramDraftTests(unittest.TestCase):
 
     def test_input_file_and_times_are_read_strictly(self):
         good = self.root / "good.json"
-        good.write_text(json.dumps(self.manifest), encoding="utf-8")
-        link, twice, big = self.root / "link.json", self.root / "twice.json", self.root / "big.json"
+        data = json.dumps(self.manifest).encode()
+        good.write_bytes(data.ljust(social_instagram.MAX_JSON_BYTES))  # exactly the limit
+        link, twice, big, pipe = (self.root / f"{name}.json" for name in ("link", "twice", "big", "pipe"))
         link.symlink_to(good)
-        twice.write_text('{"brand": "Hidden", ' + good.read_text(encoding="utf-8")[1:], encoding="utf-8")
-        big.write_text(good.read_text(encoding="utf-8") + " " * social_instagram.MAX_JSON_BYTES, encoding="utf-8")
-        for path in (link, twice, big, self.root):
+        twice.write_bytes(b'{"brand": "Hidden", ' + data[1:])
+        big.write_bytes(data.ljust(social_instagram.MAX_JSON_BYTES + 1))
+        os.mkfifo(pipe)
+        idle = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "social-instagram", "--directory", str(self.root),
+                               "--input", str(pipe), "--batch", "strict"], capture_output=True, text=True, timeout=20)
+        self.assertIn("bounded, unambiguous JSON file", idle.stderr)  # a pipe nobody writes to is refused, not waited for
+        writer = os.open(pipe, os.O_RDWR)
+        self.addCleanup(os.close, writer)
+        os.write(writer, data)  # and one that holds a good document is no regular file
+        for path in (link, twice, big, pipe, self.root):
             with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "bounded, unambiguous JSON file"):
                 social_instagram.build_instagram(self.root, path, "strict")
         for batch in ("strict", "second"):  # the folder kit/instagram of an earlier batch is used again
             self.assertEqual(social_instagram.build_instagram(self.root, good, batch), 4)
         for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00",
-                      "2027-01-05T18:00:00+14:30", "2027-01-05T18:00:00+05:60", "0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00", None):
+                      "2027-01-05T18:00:00+14:30", "2027-01-05T18:00:00+05:60", "2027-01-05T18:00:00+0530",
+                      "2027-01-05T18:00:00Z.", "2027-02-30T18:00:00Z", "0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00", None):
             with self.subTest(value=value):
                 self.assertIsNone(social_instagram.parse_moment(value))
         for value in ("2027-01-05T18:00:00+14:00", "2027-01-05T18:00:00+05:30", "2027-01-05T18:00:00-08:00"):

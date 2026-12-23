@@ -1,4 +1,4 @@
-"""DF1207-18: K-12 school district police are seeded as kind school_police and reach a kit only via --include.
+"""DF1207-18: K-12 school district police are seeded as kind school_police.
 
 Synthetic temporary campaigns only; no network; nothing is sent.
 """

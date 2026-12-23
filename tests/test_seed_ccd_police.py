@@ -1,4 +1,4 @@
-"""DF1207-17: community college district police are seeded as kind ccd_police and reach a kit only via --include.
+"""DF1207-17: community college district police are seeded as kind ccd_police.
 
 Synthetic temporary campaigns only; no network; nothing is sent.
 """

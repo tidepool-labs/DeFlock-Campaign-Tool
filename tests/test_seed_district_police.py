@@ -1,4 +1,4 @@
-"""DF1422-01: special-district police are seeded as kind district_police and reach a kit only via --include.
+"""DF1422-01: special-district police are seeded as kind district_police.
 
 Synthetic temporary campaigns only; no network; nothing is sent.
 """

@@ -2,9 +2,10 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
-from campaign_tool.content import ContentError, _https, load_agencies, load_campaign_agencies, load_finding, plain_text
+from campaign_tool.content import ContentError, _https, load_agencies, load_campaign_agencies, load_finding, plain_text, utc_moment
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = REPO_ROOT / "examples" / "fictional-campaign"
@@ -45,7 +46,7 @@ class FindingTests(unittest.TestCase):
         for change in ({"state": "staged"}, {"confidence": "likely"}, {"corrections": [{"date": "2026-11-01", "note": "x"}]}, {"updated_at": "2026-11-01T00:00:00Z"}):
             self.refused("expected a first publication", **change)
         for why, key, *values in (("classification: choose", "classification", "confirmed_conflict", "rumour"),
-                                  ("slug: must be", "slug", 7, "Bad Slug", "../x", "a" * 65),
+                                  ("slug: must be", "slug", 7, "Bad Slug", "1st", "../x", "a" * 65),
                                   ("slug: '[a-z]+' is reserved", "slug", *"index agencies findings sources meetings about glossary supporters newsletters faq sharing elsewhere events".split()),
                                   ("title: must be plain text", "title", 7, "a<b", "a>b"), ("summary: must be plain text", "summary", "a\u200bb", "x" * 20001),
                                   ("author: must not be empty", "author", "", " \n"),
@@ -72,19 +73,22 @@ class FindingTests(unittest.TestCase):
                 message = self.refused(r"legal conclusion wording in \['%s'\]" % key, **{key: text})
                 self.assertNotRegex(message.lower(), "violat|illegal|unlawful|broke|criminal")
         self.refused(r"\['summary', 'title'\]", title="Unlawful", summary="Unlawful")
-        for text in ("A violet sign.", "Lawful retention.", "An illegible page.", "The law was cited.", "nonviolent", "broke the lawn"):
+        for text in ("A violet sign.", "Lawful retention.", "An illegible page.", "The law was cited.", "An inviolate rule.", "broke the lawn"):
             with self.subTest(text=text):
                 load_finding({**FINDING, "title": text, "summary": text}, "f")
 
     def test_plain_text_and_https(self):
         self.assertTrue(plain_text("two\nlines\tand a tab"))
-        for bad in ("a\u200bb", "a\u202eb", "a\u2028b", "a\x07b", "a<b", None):
+        for bad in ("a\u200bb", "a\u202eb", "a\u2028b", "a\u2029b", "a\x07b", "a<b", None):
             with self.subTest(bad=bad):
                 self.assertFalse(plain_text(bad))
         self.assertEqual(_https("https://cedar.example/a?b=1", "u"), "https://cedar.example/a?b=1")
         for bad in (None, "http://cedar.example/", "https://user@cedar.example/", "https:///a", "https://localhost/a", "https://-a.example/"):
             with self.subTest(bad=bad), self.assertRaises(ContentError):
                 _https(bad, "u")
+
+    def test_a_time_without_a_zone_is_utc(self):
+        self.assertEqual(utc_moment("2026-10-30T12:00:00"), datetime(2026, 10, 30, 12, tzinfo=timezone.utc))
 
 
 class AgencyListTests(unittest.TestCase):
