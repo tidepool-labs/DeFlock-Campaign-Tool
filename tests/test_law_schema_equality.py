@@ -81,6 +81,11 @@ class ConstEnumEquality(unittest.TestCase):
         self.assertIsNotNone(refused(1.5, {"type": "integer"}))
         self.assertIsNone(refused(1, {"type": "integer"}))
 
+    def test_shortest_length_of_a_text(self):
+        self.assertEqual(refused("ab", {"minLength": 3}), "$: string shorter than minLength 3")
+        self.assertIsNone(refused("abc", {"minLength": 3}))
+        self.assertIsNone(refused("", {"type": "string"}))
+
     def test_ref_properties_and_items(self):
         schema = {"definitions": {"one": {"const": 1}},
                   "properties": {"a": {"$ref": "#/definitions/one"},
