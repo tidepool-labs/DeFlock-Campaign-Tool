@@ -28,11 +28,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
-      - name: Optional records test dependencies (CI runner only)
-        run: |
-          if [ -f requirements-records-test.txt ]; then
-            python3 -m pip install -r requirements-records-test.txt
-          fi
       # Blocking ruff F401/F841/E9 on files this PR changes only (AGE-2156).
       - name: Ruff on changed Python files
         if: github.event_name == 'pull_request'
@@ -41,6 +36,4 @@ jobs:
           python3 tools/ruff_changed.py
           python3 -m unittest -v tests.test_ruff_changed
       # All Python modules have a single source-test owner in ci_affected.py.
-      - run: node --test tests/*.test.mjs
-      # Example reproducibility belongs to campaign-install.yml.
       - run: node scripts/scan-secrets.mjs

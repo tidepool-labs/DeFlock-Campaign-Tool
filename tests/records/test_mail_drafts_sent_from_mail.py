@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel, console_export, console_review
+from campaign_tool.records import console_export, console_review
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.console_page_approve import receipt
 
@@ -79,24 +79,17 @@ class SentFromMail(unittest.TestCase):
                 self.receipt(second + "-sent-65", "Sent", 65, internaldate="13-Dec-2026 08:10:00 -0800")
                 self.assertEqual(md.sent_from_mail(self.project, [row()])[0]["sent_from_mail"]["uid"], 65)
 
-    def test_mailbox_cell_never_says_drafts_or_unsent_for_a_sent_copy(self):
+    def test_a_letter_edited_after_its_copy_was_sent_or_placed_says_which(self):
         sent = dict(row(revision=2), sent_from_mail={"folder": "Sent", "uid": 65, "at": "2026-12-13T16:09:28Z"})
-        model = {"mail_drafts": {"state": "ok", "rows": [sent]}}
-        draft = {"id": "q" * 64, "revision": 2, "status": "approved"}
-        cell = admin_panel._mailbox_cell(model, draft)
-        self.assertIn("Revision 2: Sent from your mail on Dec 13, 2026 at 8:09 AM.", cell)
-        self.assertNotIn("In Drafts", cell)
-        self.assertNotIn("Nothing has been sent", cell)
-        edited = dict(draft, revision=3, status="pending")
-        cell = admin_panel._mailbox_cell(model, edited)
-        self.assertIn("Revision 2: Sent from your mail on Dec 13, 2026 at 8:09 AM.", cell)
-        self.assertNotIn("in Drafts", cell)
-        self.assertNotIn("Nothing has been sent", cell)
-        unsent = {"mail_drafts": {"state": "ok", "rows": [row(revision=2)]}}
-        cell = admin_panel._mailbox_cell(unsent, edited)
-        self.assertIn("Earlier revision 2 is in Drafts", cell)
-        self.assertIn("Nothing has been sent", cell)
-        self.assertEqual(admin_panel._mailbox_cell(unsent, edited, logged=True), cell.replace("<br>Draft only. Nothing has been sent.", ""))
+        edited = {"id": "q" * 64, "revision": 3, "status": "pending", "kind": "reply-extension"}
+        source = mock.Mock()
+        source.send_results.return_value = []
+        source.mail_drafts.return_value = [sent]
+        self.assertEqual(console_review.delivery_context(source, edited),
+                         (False, console_review.SENT_FROM_MAIL + " A change now cannot call it back, so it is not sent again from here."))
+        source.mail_drafts.return_value = [row(revision=2)]
+        self.assertEqual(console_review.delivery_context(source, edited), (True, "An older copy is still in your Drafts folder. "
+                                                                                 "Changing this draft does not change or remove that copy."))
 
     def test_sent_copy_matching_two_drafts_marks_neither(self):
         other = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"
@@ -175,9 +168,6 @@ class SentFromMail(unittest.TestCase):
         self.assertEqual(live[0]["sent_from_mail"]["uid"], 65)
         draft = {"id": "q" * 64, "revision": 2, "status": "approved", "kind": "reply-extension",
                  "agency_id": "agency-1", "request_id": "req-1"}
-        cell = admin_panel._mailbox_cell({"mail_drafts": {"state": "ok", "rows": live}}, draft)
-        self.assertIn("Sent from your mail on Dec 13, 2026 at 8:09 AM.", cell)
-        self.assertNotIn("Nothing has been sent", cell)
         source = mock.Mock()
         source.send_results.return_value = []
         source.mail_drafts.return_value = live
@@ -186,8 +176,8 @@ class SentFromMail(unittest.TestCase):
                          "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
         self.assertEqual(console_review.delivery_context(source, draft)[0], False)
         source.mail_drafts.return_value = [row()]
-        self.assertIn("Nothing has been sent", admin_panel._mailbox_cell(
-            {"mail_drafts": {"state": "ok", "rows": [row()]}}, draft))
+        self.assertIn("Approved, not sent. A copy went to your Drafts folder.",
+                      console_review.approval_status(self.project, draft, source=source))
         self.assertIn("In your mail Drafts", receipt(source, draft))
         self.assertEqual(console_review.delivery_context(source, draft)[0], True)
 

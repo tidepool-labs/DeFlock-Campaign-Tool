@@ -7,7 +7,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-from tests.test_review_guide_doc import check_links  # noqa: E402
 
 PRIMER = REPO_ROOT / "docs" / "RECORDS-PRIMER.md"
 README = REPO_ROOT / "README.md"
@@ -16,6 +15,40 @@ PACKAGE = REPO_ROOT / "jurisdictions" / "us-ca" / "package.json"
 H3S = ["What these records are", "Where to ask", "What a production may look like", "What to check",
        "Where practice varies"]
 FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})")
+FENCE = re.compile(r"^```(\w*)\n(.*?)^```$", re.S | re.M)
+LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
+
+
+def slug(heading):
+    heading = re.sub(r"[`*_]", "", heading.strip().lower())
+    return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading))
+
+
+def anchors(text):
+    """GitHub-style heading anchors of a Markdown text (outside code fences), duplicates suffixed -1, -2."""
+    seen, found = {}, set()
+    for line in FENCE.sub("", text).splitlines():
+        match = re.match(r"#{1,6}\s+(.*)", line)
+        if match:
+            base = slug(match.group(1))
+            found.add(base if base not in seen else f"{base}-{seen[base]}")
+            seen[base] = seen.get(base, 0) + 1
+    return found
+
+
+def check_links(source, text):
+    """Problems for every local link in ``text`` (as if it were the file ``source``): missing file or fragment."""
+    problems = []
+    for target in LINK.findall(FENCE.sub("", text)):
+        if re.match(r"[a-z][a-z0-9+.-]*:", target):
+            continue  # external: never fetched here
+        name, _, fragment = target.partition("#")
+        path = (Path(source).parent / name).resolve() if name else Path(source).resolve()
+        if not path.exists():
+            problems.append(f"{target}: no such file")
+        elif fragment and (path.suffix != ".md" or fragment not in anchors(read(path))):
+            problems.append(f"{target}: no such heading")
+    return problems
 
 
 def scopes():

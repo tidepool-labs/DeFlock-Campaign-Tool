@@ -9,7 +9,7 @@ intake, canonical request joins, preservation, and substantive document review.
 
 Use the ledger path supplied by the records owner. Verify that it is the canonical
 `campaign_tool.records.ledger.store` ledger, not the legacy filesystem-intake
-database or the offline starter's receipt ledger.
+database or the receipt ledger of an old starter-kit folder.
 Similar table names do not establish compatibility. The read-only opener checks
 schema identity, rejects symlink paths, and requires an owner-only ledger file
 and immediate parent directory. Report access or schema errors to the owner;

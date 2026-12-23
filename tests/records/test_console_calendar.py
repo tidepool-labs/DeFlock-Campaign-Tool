@@ -1,16 +1,18 @@
 """Console calendar (CON-CAL-1) on synthetic run outputs: invented agencies, example.test hosts."""
 import copy
+import io
 import json
 import os
 import re
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import console_calendar as cc
-from campaign_tool.records import followup_clock as fc
+from campaign_tool.records import approval_queue, followup_clock as fc, mail_send, public_packets
 from campaign_tool.records.outcomes import timeline as tl
 from tests.records.export_console import exported, serve_export
 from tests.records.test_console_copy import banned_words, visible_text
@@ -498,9 +500,10 @@ class Calendar(unittest.TestCase):
         self.assertIn("follow-up projection: unavailable (register_unreadable)", notes)
         self.assertIn("link_expiry", [x["kind"] for x in items])
         model = self.model(rows)
-        self.assertEqual(cc.load(str(self.project), RUN, NOW)["followup"], model["followup"])  # as `records calendar` reads a project
+        project = {"project": str(self.project), "run_id": RUN, "now": NOW, "source": cc._project_source(str(self.project))}  # as `records calendar`
+        self.assertEqual(cc.load(**project)["followup"], model["followup"])
         put(self.project / fc.SETTINGS_FILE, None, raw="{broken")
-        self.assertIn("follow-up projection: unavailable (settings_invalid)", cc.build(cc.load(str(self.project), RUN, NOW), TODAY)[1])
+        self.assertIn("follow-up projection: unavailable (settings_invalid)", cc.build(cc.load(**project), TODAY)[1])
         # packets: an absent journal is empty, a corrupt one is unavailable
         self.assertEqual(model["packets"], {"state": "ok", "rows": []})
         self.assertFalse([n for n in cc.build(model, TODAY)[1] if n.startswith("public packets")])
@@ -816,6 +819,70 @@ class Calendar(unittest.TestCase):
             self.assertEqual(admin_panel.main(["--project", str(self.project), "--run-id", RUN,
                                               "--actor", "operator", "--meetings-dir", str(campaign)]), 1)
             self.assertEqual(build_server.call_args.kwargs["meetings_dir"], str(campaign))
+
+
+class Command(unittest.TestCase):
+    """`records calendar` reads no copy: the letters, those already sent, the update packets and the reminder settings are
+    the project's own. The one file it makes is the packets' empty lock file, where a backup left it out: it waits for a writer."""
+
+    def setUp(self):
+        self.project = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.lock = self.project / public_packets.LOCK
+        build(self.project, [row("alpha-pd", "R-1")])
+        self.packet = public_packets.propose(str(self.project), {
+            "kind": "site_update", "agency_key": "alpha-pd", "request_id": "R-1", "source": "s", "title": "t", "text": "x",
+            "documents": [], "citations": []}, now=NOW.timestamp())
+
+    def said(self):
+        before, out = sorted(self.project.rglob("*")), io.StringIO()
+        with mock.patch("sys.argv", ["records calendar", "--project", str(self.project), "--run-id", RUN]), redirect_stdout(out), \
+                mock.patch.object(cc, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = NOW
+            self.assertEqual(cc.main(), 0)
+        self.assertEqual(sorted(self.project.rglob("*")), sorted({*before, self.lock}))
+        return out.getvalue().splitlines()
+
+    def test_it_lists_what_the_project_itself_holds(self):
+        for name, day in (("waits", "2026-11-12"), ("is-sent", "2026-11-13")):
+            letter = approval_queue.add_draft(self.project, item_id=name, kind="followup-playbook", agency_id="alpha-pd", request_id=name,
+                                              body="x", evidence={"pattern": "partial", "planned_send_date": day}, source_run_id=RUN)
+        sends = self.project / "approvals" / mail_send.RESULTS
+        put(sends, None, raw=json.dumps({"schema": mail_send.SCHEMA, "queue_id": letter["id"], "revision": letter["revision"],
+                                         "state": "sent"}) + "\n")
+        lines = self.said()
+        self.assertEqual([line.split("  ")[:2] for line in lines], [
+            ["2026-11-09", "Statutory due"], ["2026-11-10", "Follow-up draft due"], ["2026-11-12", "Follow-up planned send"],
+            ["2026-11-19", "Publication step"], ["2026-11-23", "Extension limit"]])
+        with public_packets._Locked(str(self.project)), mock.patch("time.monotonic", side_effect=range(0, 10 ** 6, 9)):
+            self.assertIn("note: public packets: unavailable (journal_busy)", self.said())
+        self.lock.unlink()
+        self.assertEqual(self.said(), lines)
+        sends.write_text("broken\n")
+        self.assertIn("note: follow-up planned sends: unavailable (sends_unreadable)", self.said())
+
+    def test_it_waits_for_a_writer_where_the_lock_file_is_missing(self):
+        """The writer takes the lock just after the calendar's first open of a file of the packets, before the calendar holds
+        it, and takes the packet back while the calendar waits. Its deadline must not be listed."""
+        lines = self.said()
+        without = [line for line in lines if "Publication step" not in line]
+        self.assertEqual(len(without), len(lines) - 1)
+        self.lock.unlink()
+        writer, opened, real_open = public_packets._Locked(str(self.project)), [], os.open
+
+        def first_open(path, *args, **kwargs):
+            try:
+                return real_open(path, *args, **kwargs)
+            finally:  # also when the open says that the file is missing
+                if not opened and os.path.basename(path) in (public_packets.LOCK, public_packets.JOURNAL):
+                    opened.append(path)
+                    writer.__enter__()
+
+        def while_it_waits(_seconds):
+            writer.append("cancelled", NOW.timestamp(), id=self.packet["id"], revision=self.packet["revision"], actor="ada")
+            writer.__exit__()
+
+        with mock.patch("os.open", first_open), mock.patch("time.sleep", while_it_waits):
+            self.assertEqual(self.said(), without)
 
 
 if __name__ == "__main__":

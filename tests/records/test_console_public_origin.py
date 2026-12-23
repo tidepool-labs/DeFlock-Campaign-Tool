@@ -127,7 +127,7 @@ class PublicOriginTests(ServerCase):
                 self.assertEqual(caught.exception.code, "public_origin_invalid")
                 listener.assert_not_called()
 
-    def test_startup_names_public_origin_and_render_ignores_it(self):
+    def test_startup_names_public_origin(self):
         server = mock.Mock()
         server.server_address = ("127.0.0.1", 8765)
         server.serve_forever.side_effect = KeyboardInterrupt
@@ -138,8 +138,3 @@ class PublicOriginTests(ServerCase):
         self.assertIn(PUBLIC, out.getvalue())
         self.assertIn("127.0.0.1", out.getvalue())
         server.server_close.assert_called_once()
-        target = self.project / "snapshot.html"
-        with mock.patch.object(ap, "build_server") as build:
-            self.assertEqual(ap.main(args[:-1] + ["not-an-origin", "--render", str(target)]), 0)
-            build.assert_not_called()
-        self.assertIn("Static snapshot", target.read_text())

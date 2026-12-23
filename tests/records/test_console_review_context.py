@@ -56,9 +56,8 @@ class ReviewContextTests(Panel):
                 mock.patch.object(aq, '_project_id', side_effect=AssertionError('host project identity forbidden')):
             page = self.get('/review?id=' + row['id'])
             home = self.get('/')
-            dashboard = self.get('/dashboard')
         self.assertEqual(section(page), mail_preview.context_html(live))
-        for rendered in (page, home, dashboard):
+        for rendered in (page, home):
             self.assertIn('custodian@agency.example', rendered)
             self.assertIn('source_type: original', rendered)
             self.assertIn('source_type: tracker', rendered)
@@ -79,7 +78,7 @@ class ReviewContextTests(Panel):
         context = cs.SnapshotSource(cs.Pinner(str(self.root)).pin()).review_context(row['id'])
         self.assertFalse(context['send_ready'])
         self.up()
-        for path in ('/review?id=' + row['id'], '/', '/dashboard'):
+        for path in ('/review?id=' + row['id'], '/'):
             page = self.get(path)
             self.assertIn('<dt>Website</dt><dd>https://example.test</dd>', page)
             self.assertIn('https://example.test', page)

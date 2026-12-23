@@ -22,18 +22,10 @@ version = {attr = "campaign_tool.__version__"}
 include = ["campaign_tool*"]
 
 [tool.setuptools.package-data]
-campaign_tool = ["assets/*.tmpl",
-                 "_resources/data/agencies/us-ca.json",
-                 "_resources/data/meeting-keywords.json",
+campaign_tool = ["_resources/data/agencies/us-ca.json",
                  "_resources/schemas/agency-seed.schema.json",
                  "_resources/schemas/law-package.schema.json",
                  "_resources/jurisdictions/us-ca/package.json",
-                 "_resources/playbooks/records-alpr-v1.json",
-                 "_resources/jurisdictions/us-ca/policy-checklist.json",
-                 "_resources/templates/records-request.md",
-                 "_resources/checklists/contract-checklist.json",
-                 "_resources/examples/faq.json",
-                 "_resources/examples/pages/background.json",
-                 "_resources/examples/pages/help-map.json"]
+                 "_resources/playbooks/records-alpr-v1.json"]
 "campaign_tool.records" = ["_release_manifest.json", "_release_dependencies.txt", "preswitch_inventory.json"]
 "campaign_tool.records.runner" = ["templates/*.in"]

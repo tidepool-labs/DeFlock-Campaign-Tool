@@ -302,9 +302,12 @@ class SignoffForm(Redactions):
         self.assertIn("until then the proposal is unsigned", page)  # the operator note, under Run details
         self.assertNotIn('class="task-primary"', page)
         self.assertNotIn("<form", page)
+        before = self.kept(), tree_state(self.store)
         self.assertEqual(self.repeat()[0], 409)  # a pending sign-off for the same proposal is refused
+        self.assertEqual((self.kept(), tree_state(self.store)), before)
         self.assertEqual(len(self.entries()), 1)
-        self.assertNotIn("pending apply: redaction_signoff", self.get("/dashboard"))  # not another page's pending note
+        for path in ("/", "/drafts", "/next-steps", "/review?id=" + self.pending_id):  # not another page's pending note
+            self.assertNotIn("pending apply: redaction_signoff", self.get(path), path)
 
     def repeat(self):
         return self.decide("/redactions/signoff", slug=SLUG, sha=self.sha, proposal_sha256=self.digest, signature=SIGNATURE)

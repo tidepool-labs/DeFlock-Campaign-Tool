@@ -47,7 +47,6 @@ from urllib.parse import urlsplit
 from campaign_tool import approval
 from campaign_tool.direct_http import direct_urlopen, read_direct
 
-STATES = ("proposed", "approved", "sending", "sent", "failed", "blocked")
 KINDS = ("send_request", "send_followup")
 CHANNELS = ("email", "muckrock")
 DAILY_AGENCY_CAP = 1

@@ -399,8 +399,7 @@ def main():
             old_path = list(sys.path)
             try:
                 sys.path.insert(0, str(compat_root))
-                suite = loader.loadTestsFromNames(['tests.test_law.CaliforniaPackageTests',
-                                                   'tests.test_law.LawFunctionTests.test_request_scope_lookup'])
+                suite = loader.loadTestsFromNames(['tests.test_law.CaliforniaPackageTests'])
                 loaded = sys.modules['tests.test_law'].__file__
                 if Path(loaded).resolve() != compat_root / 'tests/test_law.py':
                     parser.error('compatibility selectors loaded from an unexpected root')

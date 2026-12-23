@@ -1,8 +1,6 @@
 # Records runtime
 
-The portable `campaign_tool` starter and the full records engine
-have different requirements. Full intake is supported on **Linux with Python
-3.11 or newer**, on a filesystem supporting descriptor-relative no-follow opens,
+The records engine is supported on **Linux with Python 3.11 or newer**, on a filesystem supporting descriptor-relative no-follow opens,
 directory fsync and atomic `renameat2(RENAME_NOREPLACE)` publication. macOS and
 Windows are not supported intake hosts. Do not replace this primitive with
 check-then-rename: concurrent writers must never replace an existing receipt.

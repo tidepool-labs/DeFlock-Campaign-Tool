@@ -5,6 +5,7 @@ python3 -B -m unittest tests.test_publication_gate -v
 """
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -18,19 +19,16 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from campaign_tool import findings, publication_gate as gate, review  # noqa: E402
-from tests import test_findings_correct as fc  # noqa: E402
-from tests import test_findings_publish as fp  # noqa: E402
+from campaign_tool import publication_gate as gate  # noqa: E402
 from tests.flock import test_publish_stage as stage_tests  # noqa: E402
 
 OLD, NEW = "a" * 64, "b" * 64
 FIELDS = ("approved_by", "approved_on", "approval_ref")
 # Until BF-df-pii-everywhere's PUBLISH_PATHS registry exists, the paths are listed here for it to converge on.
-PUBLISH_PATHS = (("campaign_tool/findings.py", "publish"), ("campaign_tool/findings.py", "_correct_locked"),
-                 ("tools/flock_publish_stage.py", "stage"))
+PUBLISH_PATHS = (("tools/flock_publish_stage.py", "stage"),)
 GATE_CALLS = {"assert_publishable", "entry_refusals"}
 # The existing human review surface: modules that store a value a person typed or signed. None hard-codes one.
-HUMAN_SURFACE = frozenset(("campaign_tool/findings.py", "campaign_tool/outbox.py", "campaign_tool/outbox_batch.py",
+HUMAN_SURFACE = frozenset(("campaign_tool/outbox.py", "campaign_tool/outbox_batch.py",
                            "tools/flock_approve.py",
                            # approved_by is only the principal of a verified SSH signature over the draft payload.
                            "campaign_tool/records/approval_queue.py"))
@@ -100,7 +98,7 @@ def approval_writers(root):
 
 
 class Harness(unittest.TestCase):
-    """Reuses the existing publish-stage, brief and finding-publish fixtures without re-running their tests."""
+    """Reuses the existing publish-stage fixtures without re-running their tests."""
 
     def inner(self, cls, method):
         case = cls(method)
@@ -116,7 +114,7 @@ class EnumCases(unittest.TestCase):
 
     def test_approver_unnamed(self):
         for who in ("", "   ", "-", "n/a", "tbd", "auto", "system", "agent", "Auto", "SYSTEM", "claude-opus-5-5",
-                    "opus-coder", "sol-reviewer", "gpt-5-codex", "qwen3", None, 7, "\u200b"):
+                    "claude", "opus-coder", "sol-reviewer", "gpt-5-codex", "qwen3", None, 7, "\u200b"):
             with self.subTest(who=who):
                 self.assertEqual(refusal(approvals=[approval(approved_by=who)]).reason, "approver_unnamed")
 
@@ -168,9 +166,6 @@ class SeededFailureControls(unittest.TestCase):
                 if call in read(rel):
                     stripped = lambda r, rel=rel, call=call: read(r).replace(call + "(", "str(") if r == rel else read(r)  # noqa: E731
                     self.assertEqual(coverage_gaps(stripped), ["%s:%s" % p for p in PUBLISH_PATHS if p[0] == rel], rel)
-        head, tail = read("campaign_tool/findings.py").split("def _correct_locked")  # only the correction path loses its call
-        only = lambda r: head + "def _correct_locked" + tail.replace("assert_publishable(", "str(") if r.endswith("findings.py") else read(r)  # noqa: E731
-        self.assertEqual(coverage_gaps(only), ["campaign_tool/findings.py:_correct_locked"])
 
     def test_2_module_seeded_to_write_auto_approval_fails_the_no_writer_test_naming_it(self):
         self.assertEqual(approval_writers(REPO), [])
@@ -178,7 +173,7 @@ class SeededFailureControls(unittest.TestCase):
             Path(tmp, "campaign_tool").mkdir()
             Path(tmp, "campaign_tool", "sneaky.py").write_text('record = {"approved_by": "auto"}\n', encoding="utf-8")
             Path(tmp, "campaign_tool", "later.py").write_text("def f(rec, who):\n    rec['approval_ref'] = who\n", encoding="utf-8")
-            Path(tmp, "campaign_tool", "findings.py").write_text("def f(rec, who):\n    rec['approved_by'] = who\n", encoding="utf-8")
+            Path(tmp, "campaign_tool", "outbox.py").write_text("def f(rec, who):\n    rec['approved_by'] = who\n", encoding="utf-8")
             Path(tmp, "w.ts").write_text('const r = { approved_by: "auto" };\n', encoding="utf-8")
             self.assertEqual(approval_writers(Path(tmp)), ["campaign_tool/later.py", "campaign_tool/sneaky.py", "w.ts"])
 
@@ -196,9 +191,9 @@ class GateRules(unittest.TestCase):
         edited = dict(text, summary="Synthetic summary!")
         self.assertEqual(refusal("f1", gate.content_digest(edited), [approved]).reason, "content_changed_after_approval")
 
-    def test_digest_equals_the_review_content_hash(self):
-        sample = {"b": [1, "é"], "a": {"c": None}}
-        self.assertEqual(gate.content_digest(sample), review.content_hash(sample))
+    def test_a_recorded_approval_keeps_its_digest(self):
+        text = rb'{"a":{"c":1.5,"d":true},"b":["\u00e9",1,null]}'  # sorted keys, no spaces, ASCII
+        self.assertEqual(gate.content_digest({"b": ["\u00e9", 1, None], "a": {"d": True, "c": 1.5}}), hashlib.sha256(text).hexdigest())
 
     def test_two_approvals_one_stale_counts_the_matching_one_once(self):
         stale, fresh = approval(content_hash=NEW), approval()
@@ -311,57 +306,6 @@ class StagePath(Harness):
             code = module.stage(self.stage.run_dir, self.stage.copy, None, dry_run=True)
         self.assertEqual(code, 1)
         self.assertIn("approver_unnamed", out.getvalue())
-
-
-class FindingPublishPath(Harness):
-    def setUp(self):
-        self.case = self.inner(fp.FindingPublishTests, "test_happy_path_writes_file_and_log_without_building")
-        self.case.approve_all()
-
-    def test_machine_approver_is_refused_with_the_artefact_and_reason_and_nothing_is_written(self):
-        for who in ("auto", "agent", "claude", "sol-reviewer"):
-            with self.subTest(who=who):
-                self.case.refused("publication refused: artefact syn-pub-1: approver_unnamed", approved_by=who)
-
-    def test_draft_edited_between_review_and_write_refuses_content_changed(self):
-        original = json.loads(self.case.draft.read_text())
-        edited = dict(original, summary="Synthetic summary, edited.")
-        with mock.patch.object(findings, "load_draft", side_effect=[original, edited]):
-            with self.assertRaises(gate.PublicationRefused) as caught:
-                findings.publish(self.case.root, self.case.draft, "Pat Organizer", now=fp.NOW)
-        self.assertEqual((caught.exception.artefact_id, caught.exception.reason), ("syn-pub-1", "content_changed_after_approval"))
-        self.assertNotIn("synthetic-title.json", self.case.published())
-        self.assertEqual(self.case.log_lines(), [])
-
-    def test_named_person_still_publishes(self):
-        result = findings.publish(self.case.root, self.case.draft, "Pat Organizer", now=fp.NOW)
-        self.assertEqual(result["published"], "synthetic-title")
-        self.assertIn("synthetic-title.json", self.case.published())
-
-
-class CorrectionPath(Harness):
-    def setUp(self):
-        self.case = self.inner(fc.FindingCorrectTests, "test_date_order_rules")
-        self.before = (self.case.path.read_bytes(), self.case.log_lines())
-
-    def correct(self, who="Pat Organizer", from_draft=None):
-        return findings.correct(self.case.root, "syn-pub-1", "2026-03-06", "Note.", from_draft, now=fc.LATER, approved_by=who)
-
-    def test_no_approver_or_a_machine_approver_is_refused_and_nothing_is_written(self):
-        for who in (None, "", "auto", "agent", "sol-reviewer"):
-            with self.subTest(who=who), self.assertRaises(gate.PublicationRefused) as caught:
-                self.correct(who)
-            self.assertEqual((caught.exception.artefact_id, caught.exception.reason), ("syn-pub-1", "approver_unnamed"))
-        self.assertEqual((self.case.path.read_bytes(), self.case.log_lines()), self.before)
-
-    def test_reviewed_draft_edited_between_approval_and_write_refuses_content_changed(self):
-        path, document = self.case.new_text()
-        self.case.approve_all(document=document)
-        with mock.patch.object(findings, "load_draft", side_effect=[document, dict(document, summary="Edited again.")]):
-            with self.assertRaises(gate.PublicationRefused) as caught:
-                self.correct(from_draft=path)
-        self.assertEqual(caught.exception.reason, "content_changed_after_approval")
-        self.assertEqual((self.case.path.read_bytes(), self.case.log_lines()), self.before)
 
 
 if __name__ == "__main__":

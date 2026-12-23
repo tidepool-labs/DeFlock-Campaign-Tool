@@ -1,7 +1,7 @@
 # California records primer
 
-This primer explains, in plain language, the six kinds of records the shipped `us-ca` law package asks for when
-the kit drafts a California records request about automated license plate readers (ALPR: cameras and software that
+This primer explains, in plain language, the six kinds of records the shipped `us-ca` law package lists for
+a California records request about automated license plate readers (ALPR: cameras and software that
 turn license plate images into searchable data). It is orientation for organizers who are about to receive, or are
 reading, an agency's response.
 

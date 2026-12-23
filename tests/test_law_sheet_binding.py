@@ -24,7 +24,7 @@ from campaign_tool import law  # noqa: E402
 from tests.test_law_review_sheet import synthetic_package  # noqa: E402
 
 TODAY = date.today().isoformat()
-REGENERATE = "regenerate review-sheet or review-packet, nothing written"
+REGENERATE = "regenerate the review-sheet, nothing written"
 DIFFERENT = f"worksheet belongs to a different law package; {REGENERATE}"
 INVALID = f"invalid package_sha256; {REGENERATE}"
 LEGACY = f"--sheet has no package binding; {REGENERATE}"
@@ -350,38 +350,6 @@ class SheetBindingTests(BindingBase):
                     self.assertEqual(proposed[key], original[key])
                 self.assertEqual(stat.S_IMODE(os.stat(self.out).st_mode), 0o600)
                 self.out.unlink()
-
-    def test_packet_binding_and_regeneration(self):
-        standalone = self.make_sheet("standalone.csv", as_of="2026-11-03")
-        packet = self.tmp / "packet"
-        args = ("--jurisdiction", "us-ca", "--out", str(packet), "--as-of", "2026-11-03", "--base", str(self.base))
-        self.run_cli(("campaign_tool", "law", "review-packet"), *args)
-        self.assertEqual((packet / "WORKSHEET.csv").read_bytes(), standalone.read_bytes())
-        self.assertEqual(stat.S_IMODE(packet.stat().st_mode), 0o700)
-        self.assertEqual({p.name for p in packet.iterdir()}, {"PACKET.md", "RULES.md", "WORKSHEET.csv", "RETURN.md"})
-        for path in packet.iterdir():
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path.name)
-        digest = law.package_sha256(synthetic_package())
-        instructions = (packet / "RETURN.md").read_text(encoding="utf-8")
-        self.assertIn("package_sha256", instructions)
-        self.assertIn("never edit or copy it", instructions)
-        self.assertIn("builds a new packet", instructions)
-        self.assertNotIn(digest, instructions)
-        stale = self.write_rows("stale-return.csv", self.filled(packet / "WORKSHEET.csv", ca_a=self.conclusion("verified")))
-        self.write_package(amended(citation="Synthetic amended citation"))
-        before = self.snapshot(self.package_file, stale)
-        self.refused(stale, f"row 1 (records_law): {DIFFERENT}")
-        self.assertEqual(self.snapshot(self.package_file, stale), before)
-        # A fresh packet from the amended package, with a new human conclusion, succeeds.
-        fresh = self.tmp / "packet-fresh"
-        self.run_cli(("campaign_tool", "law", "review-packet"), "--jurisdiction", "us-ca", "--out", str(fresh),
-                     "--as-of", "2026-11-03", "--base", str(self.base))
-        renewed = self.write_rows("fresh-return.csv", self.filled(fresh / "WORKSHEET.csv", ca_a=self.conclusion("verified")))
-        self.assertEqual(json.loads(self.apply_cli(renewed).stdout)["changed"],
-                         [{"rule_id": "ca-a", "from": "likely", "to": "verified"}])
-        self.assertEqual(json.loads(self.out.read_text(encoding="utf-8"))["rules"][0]["citation"],
-                         "Synthetic amended citation")
-
 
 if __name__ == "__main__":
     unittest.main()

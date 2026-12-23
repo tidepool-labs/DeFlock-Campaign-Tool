@@ -305,7 +305,7 @@ def _export_matches(value, args, observed):
     """Check saved identity and argv without consulting the adapter's filesystem."""
     root, cwd, export = value["export_root"], value["cwd"], value["export"]
     if (export is None or not root or not os.path.isabs(root) or not os.path.isabs(cwd)
-            or not args.export_root or args.run_id != "auto" or args.project is not None or args.render is not None):
+            or not args.export_root or args.run_id != "auto" or args.project is not None):
         return False
     expected = os.path.normpath(os.path.join(cwd, args.export_root))
     if (root != expected or not console_export.RUN_ID.fullmatch(export["run_id"])

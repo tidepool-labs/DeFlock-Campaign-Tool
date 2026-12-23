@@ -1,9 +1,8 @@
 """Offline tests for campaign_tool.discovery and the California agency seed.
 
 No network. The seed is contributor knowledge with verified: false throughout;
-these tests check structure and resolution, not that any contact is correct.
+these tests check structure, not that any contact is correct.
 """
-import io
 import json
 import re
 import sys
@@ -48,6 +47,13 @@ class SeedTests(unittest.TestCase):
                 self.assertEqual(len(chp), 1)
                 self.assertEqual(chp[0]["jurisdiction_name"], "California Highway Patrol")
 
+    def test_fully_enumerated_counties_have_expected_city_counts(self):
+        expected = {"San Luis Obispo": 7, "Santa Barbara": 8, "Monterey": 12, "Santa Cruz": 4,
+                    "Ventura": 10, "Kern": 11, "Fresno": 15, "Sacramento": 7, "San Diego": 18,
+                    "Alameda": 14, "Los Angeles": 88}
+        cities = {c["name"]: {a["jurisdiction_name"] for a in c["agencies"] if a["kind"] == "city_council"} for c in self.seed["counties"]}
+        self.assertEqual({name: len(cities[name]) for name in expected}, expected)
+
     def test_agency_ids_unique_and_well_formed(self):
         ids = [a["agency_id"] for c in self.seed["counties"] for a in c["agencies"]]
         self.assertEqual(len(ids), len(set(ids)))
@@ -63,15 +69,6 @@ class SeedTests(unittest.TestCase):
                 for source in agency["sources"]:
                     self.assertNotRegex(source["title"].lower(), r"\buses? alpr\b")
 
-    def test_fully_enumerated_counties_have_expected_city_counts(self):
-        expected = {"San Luis Obispo": 7, "Santa Barbara": 8, "Monterey": 12, "Santa Cruz": 4,
-                    "Ventura": 10, "Kern": 11, "Fresno": 15, "Sacramento": 7, "San Diego": 18,
-                    "Alameda": 14, "Los Angeles": 88}
-        by_name = {c["name"]: c for c in self.seed["counties"]}
-        for name, count in expected.items():
-            with self.subTest(county=name):
-                self.assertEqual(len(discovery.cities_in(by_name[name])), count)
-
     def test_contract_cities_have_council_but_no_police_entry(self):
         by_name = {c["name"]: c for c in self.seed["counties"]}
         kinds = {a["jurisdiction_name"]: a["kind"] for a in by_name["Ventura"]["agencies"]
@@ -81,85 +78,6 @@ class SeedTests(unittest.TestCase):
         council = next(a for a in by_name["Ventura"]["agencies"]
                        if a["agency_id"] == "ca-camarillo-city-council")
         self.assertIn("contracts with county sheriff", council["sources"][0]["title"])
-
-
-class LocateTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.seed = discovery.load_seed("us-ca")
-
-    def test_locate_county(self):
-        loc = discovery.locate("San Luis Obispo County", "CA", self.seed)
-        self.assertEqual((loc.county_fips, loc.match_kind, loc.place_name), ("06079", "county", None))
-        self.assertEqual(discovery.locate("  kern county ", "ca", self.seed).county_fips, "06029")
-
-    def test_locate_city(self):
-        loc = discovery.locate("Morro Bay", "CA", self.seed)
-        self.assertEqual((loc.county_fips, loc.match_kind, loc.place_name),
-                         ("06079", "city", "Morro Bay"))
-        self.assertEqual(discovery.locate("City of San Luis Obispo", "CA", self.seed).match_kind, "city")
-        self.assertEqual(discovery.locate("Yuba City", "CA", self.seed).place_name, "Yuba City")
-        self.assertEqual(discovery.locate("La Canada Flintridge", "CA", self.seed).county_fips, "06037")
-
-    def test_ambiguous_and_unknown(self):
-        with self.assertRaises(ValueError) as caught:
-            discovery.locate("San Luis Obispo", "CA", self.seed)
-        self.assertIn("Ambiguous", str(caught.exception))
-        self.assertIn("San Luis Obispo County", str(caught.exception))
-        self.assertIn("City of San Luis Obispo", str(caught.exception))
-        with self.assertRaises(ValueError):
-            discovery.locate("SLO", "CA", self.seed)
-        with self.assertRaises(ValueError):
-            discovery.locate("Morro Bay", "NV", self.seed)
-        with self.assertRaises(ValueError):
-            discovery.locate("", "CA", self.seed)
-
-    def test_agencies_for_city_orders_city_first(self):
-        loc = discovery.locate("Morro Bay", "CA", self.seed)
-        ids = [a["agency_id"] for a in discovery.agencies_for(loc, self.seed)]
-        self.assertEqual(ids[:2], ["ca-morro-bay-police", "ca-morro-bay-city-council"])
-        self.assertEqual(ids[2], "ca-san-luis-obispo-county-sheriff")
-        self.assertEqual(len(ids), 6)
-        for agency in discovery.agencies_for(loc, self.seed):
-            self.assertIs(agency["suggested"], True)
-
-    def test_agencies_for_county_and_include_filter(self):
-        loc = discovery.locate("San Luis Obispo County", "CA", self.seed)
-        everything = discovery.agencies_for(loc, self.seed)
-        self.assertEqual(len(everything), 18)
-        self.assertEqual(everything[0]["kind"], "sheriff")
-        only = discovery.agencies_for(loc, self.seed, include=("police", "sheriff"))
-        self.assertEqual([a["kind"] for a in only][:2], ["sheriff", "police"])
-        self.assertEqual(len(only), 8)
-        with self.assertRaises(ValueError):
-            discovery.agencies_for(loc, self.seed, include=("fbi",))
-
-    def test_locate_online_parses_geocoder_payload_without_network(self):
-        payload = {"result": {"addressMatches": [{"geographies": {
-            "Counties": [{"GEOID": "06079", "NAME": "San Luis Obispo County"}],
-            "Incorporated Places": [{"GEOID": "0648945", "NAME": "Morro Bay city", "BASENAME": "Morro Bay"}],
-        }}]}}
-
-        class Response(io.BytesIO):
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-        seen = {}
-
-        def opener(url, timeout):
-            seen["url"] = url
-            seen["timeout"] = timeout
-            return Response(json.dumps(payload).encode())
-
-        loc = discovery.locate_online("Morro Bay", "CA", opener=opener)
-        self.assertEqual((loc.county_fips, loc.place_fips, loc.place_name, loc.match_kind),
-                         ("06079", "0648945", "Morro Bay", "city"))
-        self.assertEqual(seen["timeout"], 10)
-        self.assertIn("geographies/onelineaddress", seen["url"])
-        self.assertIn("benchmark=Public_AR_Current", seen["url"])
 
 
 if __name__ == "__main__":

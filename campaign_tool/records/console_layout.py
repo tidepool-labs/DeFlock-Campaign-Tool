@@ -1,4 +1,6 @@
 """Shared, asset-free layout for the private records console."""
+import urllib.parse
+
 from .outcomes.reading import esc
 
 # The line at the top of every console page (AGE-3184): the same meaning as the reports' upper-case
@@ -243,6 +245,11 @@ def day(value, year=True):
     """A date as G reads it: "Sep 3, 2026" (or "Sep 3"), never a zero-padded "Sep 03, 2026" (AGE-3184)."""
     return ("%s %d, %d" % (value.strftime("%b"), value.day, value.year) if year
             else "%s %d" % (value.strftime("%b"), value.day))
+
+
+def mail_link(message_id, words):
+    """A link that opens the mail with this Message-ID in the reader's own mail program."""
+    return '<a href="mid:%s">%s</a>' % (esc(urllib.parse.quote(str(message_id).strip("<>"), safe="@")), esc(words))
 
 
 def sources_banner(unavailable, notes=()):

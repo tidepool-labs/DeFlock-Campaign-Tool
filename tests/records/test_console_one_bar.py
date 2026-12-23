@@ -18,7 +18,7 @@ from tests.records.test_console_copy import served, visible_text
 from tests.records.test_console_layout import Markup
 
 ROUTES = ("/", "/approve", "/asks", "/board", "/timeline", "/calendar", "/settings", "/next-steps", "/oversight",
-          "/packets", "/changes", "/findings/review", "/ocr-review", "/documents", "/dashboard", "/nope")
+          "/packets", "/changes", "/findings/review", "/ocr-review", "/documents", "/nope")
 CURRENT = {"/": ["/"], "/approve": ["/approve"], "/board": ["/board"], "/timeline": ["/timeline"], "/nope": []}
 
 

@@ -33,7 +33,7 @@ GET_PATHS = (
     "/timeline", "/calendar", "/calendar.ics", "/asks", "/changes", "/decisions", "/documents", "/document", "/page",
     "/ocr-review", "/facts", "/comparison", "/packets", "/public-updates", "/site-prs", "/oversight", "/settings",
     "/holds", "/health", "/runs", "/run", "/coverage", "/automation", "/jobs", "/golive", "/stages", "/redactions",
-    "/manual-event", "/phone-approve.js", "/dashboard", "/motion")
+    "/manual-event", "/phone-approve.js", "/motion")
 CODE = str(Path(console_export.__file__).resolve().parents[1]) + os.sep
 RUNS = RUN, RUN2, RUN3, RUN4 = ["run_202611%dT150000Z_ab12cd34" % day for day in range(10, 14)]
 CAMPAIGN = {"schema_version": 1, "campaign_id": "cedar-civic", "display_name": "Cedar Civic", "law_package": "us-xx",

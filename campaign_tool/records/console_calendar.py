@@ -22,8 +22,9 @@ import urllib.parse
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
+from . import approval_queue, console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
 from .outcomes.reading import esc
 from . import console_layout, console_snapshot
 
@@ -760,6 +761,17 @@ def render(model, today, first):
 
 # ---- panel seam and CLI ------------------------------------------------------------------------------
 
+def _project_source(project):
+    """What ``records calendar`` asks of the project itself. The pages ask an exported copy, which never has the reminder
+    settings (``snapshot``)."""
+    return SimpleNamespace(
+        snapshot=False,
+        queue_rows=lambda: approval_queue.load_queue(project),
+        ask_history=lambda: None,  # says whose turn a letter is; no date comes from it
+        send_results=lambda: mail_send.results(project, strict=True),
+        packets_pending=lambda now: public_packets.pending(project, now))
+
+
 def serve(handler):
     from .admin_panel import SECURITY
     parts = urllib.parse.urlsplit(handler.path)
@@ -800,7 +812,7 @@ def main():
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
     try:
-        model = load(args.project, args.run_id, now)
+        model = load(args.project, args.run_id, now, source=_project_source(args.project))
     except (ValueError, OSError):
         print("calendar_unreadable", file=sys.stderr)
         return 1
