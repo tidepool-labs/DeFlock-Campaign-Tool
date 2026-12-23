@@ -79,12 +79,6 @@ class Boundary(contextlib.ExitStack):
                              (socket, "getaddrinfo"), (urllib.request, "urlopen"),
                              (http.client.HTTPConnection, "connect")):
             self.enter_context(patch.object(module, name, side_effect=lambda *a, **k: self.deny("network")))
-        original_profile = sys.getprofile()
-        def profile(frame, event, arg):
-            if event == "call" and frame.f_globals.get("__name__") == "campaign_tool.digest.model" and frame.f_code.co_name in {"chat_json", "narrative"}:
-                self.deny("model")
-        sys.setprofile(profile)
-        self.callback(sys.setprofile, original_profile)
         for module, name in ((builtins, "open"), (io, "open")):
             original = getattr(module, name)
             def guarded(file, mode="r", *args, _original=original, **kwargs):

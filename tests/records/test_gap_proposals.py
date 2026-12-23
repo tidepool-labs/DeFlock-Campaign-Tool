@@ -175,6 +175,65 @@ class PureTests(unittest.TestCase):
         self.assertEqual((flat(report), report["diagnostics"][0]["reason"]), ([], "quote_or_page_missing"))
 
 
+class LeadWordTests(unittest.TestCase):
+    """The words of a misuse lead, asked through propose(): which line of which page, and how sure."""
+
+    def leads(self, *pages, package=PACKAGE):
+        one = item(1)
+        text = {one["original_sha256"]: [{"page": n, "text": page} for n, page in enumerate(pages, 1)]}
+        report = gp.propose({"schema": ri.SCHEMA, "run_id": "r", "items": [one]}, text, package, run_id="r", now=NOW)
+        return sorted((p["detector_or_field"], p["page"], p["quote"], p["confidence"]) for p in flat(report))
+
+    def test_every_sharing_word(self):
+        for word in ("out of state", "out-of-state", "other state", "Other States", "federal", "federal agencies", "nationwide",
+                     "national lookup", "national search", "national  network", "DHS", "FBI", "fbi", "Homeland Security",
+                     "US Marshal", "U.S. Marshals"):
+            with self.subTest(word=word):
+                self.assertEqual(self.leads(f"Intro.\nSent to {word} today.\nEnd."), [("sharing", 1, f"Sent to {word} today.", "low")])
+        for word in ("ICE", "Immigration and Customs", "Customs and Border", "CBP"):  # both a sharing and an immigration word
+            with self.subTest(word=word):
+                self.assertEqual(self.leads(f"Intro.\nSent to {word} today.\nEnd."),
+                                 [(name, 1, f"Sent to {word} today.", "low") for name in ("immigration", "sharing")])
+        self.assertEqual(self.leads("Immigration status is not asked."), [("immigration", 1, "Immigration status is not asked.", "low")])
+
+    def test_parts_of_other_words_are_no_lead(self):
+        for text in ("The police office gives notice of service.", "Federalism is another statement.", "The national park.",
+                     "Out of the statement.", "Customs vary; the border is near.", "Marshals of the parade.", "", " \n "):
+            with self.subTest(text=text):
+                self.assertEqual(self.leads(text), [])
+
+    def test_immigration_needs_a_rule_of_the_package(self):
+        bare = dict(PACKAGE, rules=[r for r in PACKAGE["rules"] if "7284" not in r["citation"]])
+        self.assertLess(len(bare["rules"]), len(PACKAGE["rules"]))
+        for package in (bare, {"rules": []}, {"rules": [{"rule_id": "no-citation"}]}, {}, None):
+            with self.subTest(package=package and len(package.get("rules", []))):
+                self.assertEqual(self.leads("Sent to ICE.", package=package), [("sharing", 1, "Sent to ICE.", "low")])
+
+    def test_every_audit_word_on_the_same_page(self):
+        for word in ("audit", "audits", "audited", "Auditing", "access log", "query log", "search  log", "record of access",
+                     "record of each access", "log of each search", "log of query", "log of access"):
+            with self.subTest(word=word):
+                self.assertEqual(self.leads(f"Sent to the FBI.\nThe {word} is kept."), [("sharing", 1, "Sent to the FBI.", "medium")])
+        for word in ("auditorium", "auditor", "access blog", "logging", "record of each search", "log of each camera"):
+            with self.subTest(word=word):
+                self.assertEqual(self.leads(f"Sent to the FBI.\nThe {word} is kept."), [("sharing", 1, "Sent to the FBI.", "low")])
+
+    def test_one_lead_for_a_page_and_the_audit_word_counts_for_its_own_page(self):
+        self.assertEqual(self.leads("Sent to the FBI.\nSent to the DHS.", "Nothing here.", "The CBP asked? No: the DHS.\nAn audit log."),
+                         [("immigration", 3, "The CBP asked? No: the DHS.", "medium"), ("sharing", 1, "Sent to the FBI.", "low"),
+                          ("sharing", 3, "The CBP asked? No: the DHS.", "medium")])
+
+    def test_no_word_bridges_a_line_and_the_quote_is_the_one_line(self):
+        for sep in ("\n", "\r\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):  # all of str.splitlines()
+            with self.subTest(sep=repr(sep)):
+                self.assertEqual(self.leads(f"out of{sep}state, national{sep}lookup, Homeland{sep}Security"), [])
+                self.assertEqual(self.leads(f"An access{sep}log.{sep}  Sent to the FBI. {sep}{sep}End."), [("sharing", 1, "Sent to the FBI.", "low")])
+
+    def test_a_long_line_is_cut_at_240(self):
+        line = "Sent to the FBI " + "x" * 300
+        self.assertEqual(self.leads(line), [("sharing", 1, line[:240], "low")])
+
+
 class ScorerTests(unittest.TestCase):
     def setUp(self):
         self.items = [item(1, findings=[finding("gap")])]

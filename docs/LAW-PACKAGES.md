@@ -2,7 +2,7 @@
 
 Law packages (`jurisdictions/<country>-<state>/package.json`) are the only place
 the engine learns about statutes. Because a wrong deadline or an overstated duty
-propagates into every deadline reminder and digest, packages move through an explicit
+propagates into every deadline reminder, packages move through an explicit
 review process and carry their confidence on every rule.
 
 ## Roles
@@ -30,9 +30,8 @@ Each rule's `review` field means exactly one of:
   rule's application to ALPR is contested and unsettled. The `duty` text must say
   which.
 - `needs_attorney_review`: the author could not confirm the statement, or the
-  rule turns on a question a lay reader should not resolve. Digest conclusions
-  citing such a rule are blocked from publication (see docs/CONTRACTS.md,
-  confidence labels).
+  rule turns on a question a lay reader should not resolve. `tools/flock_compare.py`
+  refuses the rating `strong` for a finding that cites such a rule.
 
 Guidance documents are encoded as their own rules, labelled at most `likely`, with
 the binding statute cited alongside so a reader can see which is which.

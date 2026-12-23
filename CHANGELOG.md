@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Remove the digest library `campaign_tool.digest` (redaction with placeholders, five text detectors, the optional
+  model and its two privacy tiers): no command used it any more. The gap proposals keep the words they looked for.
 - Remove 44 go-live tools that nothing starts: rehearsals, evidence adapters and gate
   helpers of the go-live in autumn 2026. The tag `archive-golive-tools-1222` keeps the last
   version with all of them. `records rehearse` and `records golive-next` offer what is left.
