@@ -96,6 +96,32 @@ class DocumentPlainWords(unittest.TestCase):
         self.assertNotIn("scanned", visible_text(page[page.index("<main"):]).lower())
         self.assertEqual(banned_words(page), [])
 
+    # Contract: what the file is and how far each step got with this one document can be checked here. Fails if a value
+    # is lost, a step that stopped has no reason, a finished one shows an old reason, a path gets onto the page, or a
+    # document without these rows reads as an empty file or a finished one.
+    def test_the_file_and_each_step_of_this_document(self):
+        steps = (("preserve", "done", "old reason"), ("extract", "blocked", "password_required"),
+                 ("catalog", "pending", "legacy declaration retained; stage evidence not promoted"),
+                 ("detect", "in_progress", None), ("review", "inapplicable", "read /home/user/secret.txt"))
+        with closing(sqlite3.connect(self.project / console_export.LEDGER)) as db, db:
+            db.execute("INSERT INTO originals VALUES (?, 1234567, 'application/pdf', '2026-09-01T06:30:00Z', 'original', "
+                       "'in_scope', NULL, 'preserved', NULL, '{}')", (H1,))
+            db.executemany("INSERT INTO stage_state VALUES (?, ?, ?, ?, 'op', '2026-09-01T06:30:00Z', 'r', ?)",
+                           [(H1, step, state, H1 if state == "done" else None, reason) for step, state, reason in steps])
+        page, other = (self.get("/document?id=" + digest[:12])[1] for digest in (H1, H2))
+        self.assertIn("<dl><dt>File type</dt><dd>application/pdf</dd><dt>Size</dt><dd>1,234,567 bytes</dd>"
+                      "<dt>First saved (Pacific)</dt><dd>2026-08-31 23:30 PDT</dd></dl>", page)
+        self.assertIn("<tbody><tr><td>preserve</td><td>done</td><td></td></tr>"
+                      "<tr><td>extract</td><td>blocked</td><td>password_required</td></tr>"
+                      "<tr><td>catalog</td><td>pending</td><td>legacy declaration retained; stage evidence not promoted</td></tr>"
+                      "<tr><td>detect</td><td>in_progress</td><td>not recorded</td></tr>"
+                      "<tr><td>review</td><td>inapplicable</td><td>Unknown</td></tr></tbody>", page)
+        self.assertIn("<dl><dt>File type</dt><dd>Unknown</dd><dt>Size</dt><dd>Unknown</dd>"
+                      "<dt>First saved (Pacific)</dt><dd>Unknown</dd></dl>\n<h2>Steps</h2><p>No steps recorded.</p>", other)
+        for shown in (page, other):
+            self.assertEqual(banned_words(shown), [])
+            self.assertNotIn("Size", visible_text(shown))
+
     def test_heading_names_the_office_as_the_documents_list_does(self):
         # AGE-3184 census 12-16: "A document from Arroyogrande" (the key read as words) under a Documents list that
         # said "Arroyo Grande Police Department". Contract: the fact sheets' name when there is one; the key as words
@@ -206,7 +232,7 @@ class DocumentPlainWords(unittest.TestCase):
                 self.assertNotIn("scanned pages", visible_text(other[other.index("<main"):]))
                 self.assertNotIn(doc.UNREADABLE, other)
                 live = {"project": self.project, "source": mock.Mock(snapshot=False)}  # the project folder says it too
-                self.assertEqual(doc._ocr(live, H1, doc._ledger_pages(self.project, H1), "ocr_unreviewed"), (None, doc.UNREADABLE))
+                self.assertEqual(doc._ocr(live, H1, doc._ledger(self.project, H1, doc.PAGES), "ocr_unreviewed"), (None, doc.UNREADABLE))
 
 
 TEXT_ROUTE = doc.TEXT_ROUTES["ocr_unreviewed"]

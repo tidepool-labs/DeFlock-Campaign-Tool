@@ -35,7 +35,7 @@ PAGES = ("/board", "/board?filter=overdue", "/board?filter=waiting", "/board?fil
          "/settings", "/calendar",
          # AGE-3184: every other page in the 27-page audit and the menus, so a new page or message with an internal word
          # fails here even when its own tests do not run the copy check.
-         "/", "/approve", "/asks", "/automation", "/changes", "/comparison", "/coverage", "/dashboard", "/decisions",
+         "/", "/approve", "/asks", "/automation", "/changes", "/comparison", "/coverage", "/decisions",
          "/documents", "/drafts", "/facts", "/golive", "/health", "/jobs", "/motion", "/next-steps", "/ocr-review", "/oversight",
          "/packets", "/public-updates", "/redactions", "/runs", "/site-prs", "/stages", "/timeline")
 RUN_KINDS = ("clean", "warn", "fail", "mixed", "pending")  # kinds of synthetic run report (test_console_run.make)

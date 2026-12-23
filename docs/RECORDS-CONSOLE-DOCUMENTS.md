@@ -14,7 +14,7 @@ missing, stale, symlinked or wrong-schema source is named as unavailable rather 
 
 | Section | Source |
 | --- | --- |
-| received items: date, pages, text state, asked items answered | `outcomes/received-items.json`, `text-state.json`, ledger page count (fails soft to "not recorded"), `outcomes/response-items.json` |
+| received items: date, dates the document gives with the line each was read from, pages, text state, asked items answered | `outcomes/received-items.json`, `text-state.json`, ledger page count (fails soft to "not recorded"), `outcomes/response-items.json` |
 | release links (host, first seen, expiry, status; never fetched) | `outcomes/release-links.json` |
 | asked items with tier and disposition, tier 1 (audit and search/use logs) first | `outcomes/response-items.json` through `item_tiers` and the playbook |
 | findings and gap proposals (quote, page, policy section, confidence, review state), high confidence first | `outcomes/gap-proposals.json` |

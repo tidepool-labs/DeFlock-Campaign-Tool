@@ -18,7 +18,7 @@ import stat
 import sys
 import urllib.parse
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -124,6 +124,8 @@ def _shape_ok(key, doc):
             all(_opt_str(i.get(k)) for k in ("agency_id", "item_id", "received_at", "original_sha256", "kind",
                                               "request_id", "ocr_review_status", "extraction_status"))
             and (i.get("findings") is None or type(i.get("findings")) is list)
+            and (i.get("deadlines") is None or _dicts(i, "deadlines")
+                 and all(type(d.get("date") or d.get("date_text")) is str for d in i["deadlines"]))
             for i in doc.get("items", []))
     if key == "links":
         if not _dicts(doc, "links"):
@@ -283,6 +285,8 @@ def view(model, agency, now, *, detail_links=False):
                       "text_state": text_of.get(digest) if state else None,
                       "ocr_review_status": item.get("ocr_review_status"),
                       "answers_asks": sorted(set(answers.get(item.get("item_id"), []))),
+                      "stated_dates": [{k: d.get(k) for k in ("date", "date_text", "year_inferred", "page", "quote")}
+                                       for d in item.get("deadlines") or []],
                       "findings": len(item.get("findings") or [])})
         if item.get("public_release") is True:
             items[-1]["public_release"] = True
@@ -367,6 +371,13 @@ def _technical(v, numbers=None):
           i["pages"] if i["pages"] is not None else "not recorded",
           STATE_WORDS.get(i["text_state"], i["text_state"] or "not recorded"),
           ", ".join(i["answers_asks"]) or "none matched", i["findings"]) for i in v["items"]], "Received items"))
+    dates = [(i, d) for i in v["items"] for d in i["stated_dates"]]
+    if dates:
+        out.append("<h3>Dates they give</h3>" + _table(
+            ("Date", "Item", "Page", "Read from this line"),
+            [(_stated(d), i["item_id"], d["page"], d["quote"] or "not recorded") for i, d in dates], "Dates they give", page_col=2,
+            page_links=["/page?doc=%s&p=%d" % (i["document_prefix"], d["page"])
+                        if i.get("document_prefix") and type(d["page"]) is int and d["page"] > 0 else None for i, d in dates]))
     out.append("<h3>Release links (listed, not fetched)</h3>" + _table(
         ("Host", "Platform", "First seen", "Expiry", "Status"),
         [(l["host"], l["platform"], l["first_seen"], l["expiry"] or l["expiry_state"],
@@ -419,6 +430,15 @@ def _day(value):
     if moment.tzinfo is None:
         return None
     return console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")))
+
+
+def _stated(d):
+    """A date a document gives (received_items.deadlines) as a day, with the year only when the document gives it; its
+    own words when they were not read as a date."""
+    try:
+        return console_layout.day(date.fromisoformat(d["date"]), not d["year_inferred"])
+    except (TypeError, ValueError):
+        return "“%s”" % (d["date_text"] or d["date"])
 
 
 def _count(n, one, many=None):
@@ -480,6 +500,7 @@ def _document_words(i, numbers=None):
         bits.append("for request %d" % number)
     if i.get("public_release") is True:
         bits.append("released to another requester")
+    bits += dict.fromkeys("gives the date " + _stated(d) for d in i["stated_dates"])  # with or without a request
     if i["pages"] and i["pages"] != NOT_KNOWN:
         bits.append(_count(i["pages"], "page"))
     if i["text_state"] in TEXT_WORDS:
