@@ -286,32 +286,6 @@ def local(c, sid, step, last):  # non-subprocess steps -> names that differ (com
         return [n for n in names if not (path / n).is_file() or not (step[2] / n).is_file() or (path / n).read_bytes() != (step[2] / n).read_bytes()]
     elif kind == "cmpout": return [] if path.is_file() and path.read_bytes() == last else [path.name]
     return []
-def may_stay(c, i, state, base):  # may the report that this stage recorded, now under base, be shown without a new build?
-    # Read fresh at each call: the config, and every stage before this one. They say what may be shown; what cannot be read counts as changed.
-    rec, dig = state["stages"].get(IDS[i]) or {}, {}
-    old, outputs = rec.get("parts") or {}, rec.get("outputs") or {}
-    try: same = json.loads(c["path"].read_text(encoding="utf-8")) == c["cfg"]
-    except (OSError, ValueError): return False
-    for j in range(i): evaluate(c, state, dig, j)
-    if not same or len(outputs) < 2 or any(d not in dig for d in STAGES[i][2]): return False
-    parts = fingerprint_parts(c, i, dig, state)
-    return all(old.get(k) == digest(parts[k]) for k in ("deps", "config")) and all(fhash(base / rel) == h for rel, h in outputs.items())
-def build_report(c, i, state):  # stage report: when its text state cannot be read the old report stays, if it may; any other failed build leaves none
-    tool, outputs = _tool("flock_report"), (state["stages"].get(IDS[i]) or {}).get("outputs")
-    log, kept = c["out"] / ".review" / "logs" / "report.log", c["out"] / ".review" / "superseded"
-    try: tool.text_state(c["cfg"]["review"]["text_state_file"])
-    except (tool.Fail, OSError, ValueError, RuntimeError) as exc:
-        if may_stay(c, i, state, c["CO"]):
-            put(log, ("# flock_report.py\n%s\n" % tool.fault(exc)).encode())
-            return 1, outputs, log  # nothing moved, nothing built; the record goes on naming the report in place
-    before = set(kept.glob("report-*"))
-    rc, made, log = execute(c, i, state)
-    if rc and log.read_bytes().startswith(b"# flock_report.py\nconfig: review.text_state_file "):
-        for path in set(kept.glob("report-*")) - before:  # the file went after the read above
-            if may_stay(c, i, state, path):
-                os.replace(path / "report", c["CO"] / "report"), path.rmdir()
-                return rc, outputs, log
-    return rc, made, log
 def execute(c, i, state):
     sid, base = IDS[i], root(c, i)
     steps, capture = plan(c, sid, state)
@@ -388,7 +362,7 @@ def run(c, until):
             halt["waiting"] = sid
         else:
             parts = {k: digest(v) for k, v in fingerprint_parts(c, i, dig, state).items()}  # the fp inputs, for status reasons
-            rc, outputs, log = (build_report if sid == "report" and "text_state_file" in c["cfg"]["review"] else execute)(c, i, state)
+            rc, outputs, log = execute(c, i, state)
             if rc == 3 and sid == "f4-start":  # F4's own family refusal: nothing is recorded
                 print("stage f4-start WAITING (family refused)")
                 halt["waiting"] = sid

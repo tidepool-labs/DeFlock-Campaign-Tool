@@ -80,12 +80,8 @@ never changes which findings are included. Point the config of a new review at t
 report makes no claim about text state. Leave the config of a finished review alone: it belongs to every stage, so all of
 them would start again. To get newer words there, build from a copy of the config into another folder (`--out`).
 
-When stage `report` of `flock_review.py` has to run again and this file cannot be read, the stage fails (`rc=1`, the reason in
-`.review/logs/report.log`). The report stays in its place only if it is the file the stage recorded and the inventory, facts
-(a person's review of a fact changes nothing here), requirements, findings, verdicts and config are the recorded ones.
-Otherwise a cited record may no longer be shown: the report moves to `.review/superseded` and none is left. Put the text
-state back and `run` again. Until the file is back the analysis lane makes no new finding packets for that agency
-and each cycle ends with an error (exit 22); the other agencies go on.
+A finished review that names this file needs it again whenever stage `report` runs again, for example after a change of
+`tools/flock_report.py`: without it the stage fails, and the old report is in `.review/superseded`. Put the file back and `run`.
 
 ## Store write lock
 

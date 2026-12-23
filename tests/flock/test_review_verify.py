@@ -294,7 +294,7 @@ class FlockReviewVerifyTest(unittest.TestCase):
     def kept_copies(self, p):
         return len(list((p["out"] / ".review/superseded").glob("report-*")))
 
-    def test_changed_report_script_runs_only_the_report_and_needs_its_text_state(self):  # AGE-7997
+    def test_changed_report_script_runs_only_the_report_again(self):  # AGE-7997
         with self.finished() as (config, p, saved, switch):
             report, state = p["CO"] / "report", p["out"] / "REVIEW-STATE.json"
             made, before, text = {f.name: f.read_bytes() for f in report.iterdir()}, json.loads(state.read_text())["stages"], saved.read_bytes()
@@ -304,124 +304,6 @@ class FlockReviewVerifyTest(unittest.TestCase):
             after = json.loads(state.read_text())["stages"]
             self.assertEqual([sid for sid in after if after[sid] != before[sid]], ["report"])
             self.assertEqual(self.kept_copies(p), 1)
-
-            placed = tree(report)
-            for broken in (None, b"{"):  # gone, then unreadable; each time a later run fails the same way
-                saved.unlink() if broken is None else saved.write_bytes(broken)
-                for code, out in (switch(), tool("run", config, full=True)):
-                    self.assertEqual((code, [line.split()[1] for line in out.splitlines() if "rc=" in line]), (1, ["report"]), out)
-                    self.assertIn("stage report failed rc=1", out)
-                    self.assertEqual(tree(report), placed)
-                    self.assertTrue((p["out"] / ".review/logs/report.log").read_text().startswith("# flock_report.py\nconfig: review.text_state_file "))
-            store = p["FO"] / "store"  # a person checks a fact meanwhile: that says nothing about what may be shown
-            with open(store / "agencies" / SLUG / "FACTS.csv", newline="") as handle:
-                fact = next(csv.DictReader(handle))["fact_id"]
-            subprocess.run([sys.executable, "-B", ROOT / "tools/flock_facts.py", "review", "--store", store, "--agency", SLUG, "--ids", fact,
-                            "--set", "disputed", "--reviewer", "ben"], check=True, capture_output=True)
-            self.assertEqual((tool("run", config, full=True)[0], tree(report)), (1, placed))
-            self.assertIn("\n28 report run failed (rc=1)\n", tool("status", config)[1])
-            self.assertEqual(self.kept_copies(p), 1)
-
-            saved.write_bytes(text)
-            code, out = tool("run", config, full=True)
-            self.assertEqual((code, {f.name: f.read_bytes() for f in report.iterdir()}, self.kept_copies(p)), (0, made, 2), out)
-
-    def test_the_report_stays_when_its_text_state_goes_during_the_build(self):  # AGE-7997
-        with self.finished() as (config, p, saved, switch):
-            switch()  # an older copy lies in superseded: it never comes back
-            report, script = p["CO"] / "report", self.tmp / "engine/tools/flock_report.py"
-            placed, plain, text, start = tree(report), script.read_text(), saved.read_bytes(), 'if __name__ == "__main__":\n'
-            self.assertEqual(plain.count(start), 1)
-            for change in ("os.unlink(%r)", "open(%r, 'w').close()"):  # only the build does this, after the review tool has read the file
-                with self.subTest(change=change):
-                    saved.write_bytes(text)
-                    script.write_text(plain.replace(start, start + "    " + change % str(saved) + "\n"))
-                    code, out = tool("run", config, full=True)
-                    self.assertEqual((code, "stage report failed rc=1" in out, tree(report), self.kept_copies(p)), (1, True, placed, 1), out)
-                    self.assertIn("\nconfig: review.text_state_file ", (p["out"] / ".review/logs/report.log").read_text())
-                    self.assertEqual((tool("run", config, full=True)[0], tree(report)), (1, placed))
-            saved.write_bytes(text)
-            self.assertEqual(plain.count("found = ["), 1)
-            script.write_text(plain.replace("found = [", "found = ['new rule'] + ["))  # the text state is there, the new script refuses the report
-            code, out = tool("run", config, full=True)
-            self.assertEqual((code, report.exists(), self.kept_copies(p)), (1, False, 2), out)
-            script.write_text(plain + "\n# later engine revision\n")
-            code, out = tool("run", config, full=True)
-            self.assertEqual((code, self.kept_copies(p)), (0, 2), out)
-
-    def test_no_report_comes_back_when_what_may_be_shown_changes_during_the_build(self):  # AGE-7997
-        with self.finished() as (config, p, saved, _):
-            report, script, before = p["CO"] / "report", self.tmp / "engine/tools/flock_report.py", self.tmp / "before"
-            plain, settings, text, end = script.read_text(), config.read_bytes(), saved.read_bytes(), "    sys.exit(main())\n"
-            shutil.copytree(p["out"], before)
-            edit = "p = Path(%r); p.write_text(p.read_text().replace(%r, %r, 1)); "
-            for name, path, old, new in (("denied", config, '"review": {', '"review": {"report_denylist": ["document 1"], '),
-                                         ("disputed", p["CO"] / "VERIFY.csv", "R002,agree", "R002,disagree"),
-                                         ("rewritten", p["CO"] / "FINDINGS.csv", "R002", "R902"),
-                                         ("unreadable", config, "{", "")):
-                with self.subTest(name):  # the build has stopped at the text state; only then this changes
-                    self.assertIn(old, path.read_text())
-                    self.assertEqual(plain.count(end), 1)
-                    script.write_text(plain.replace(end, "    os.unlink(%r); code = main(); " % str(saved) + edit % (str(path), old, new) + "sys.exit(code)\n"))
-                    code, out = tool("run", config, full=True)
-                    self.assertEqual((code, "stage report failed rc=1" in out, report.exists(), self.kept_copies(p)), (1, True, False, 1), out)
-                    self.assertIn("\nconfig: review.text_state_file ", (p["out"] / ".review/logs/report.log").read_text())
-                    script.write_text(plain)
-                    config.write_bytes(settings)
-                    saved.write_bytes(text)
-                    p["out"].rename(self.tmp / name)
-                    shutil.copytree(before, p["out"])
-
-    def test_no_report_stays_without_its_text_state_when_what_may_be_shown_changed(self):  # AGE-7997
-        with self.finished() as (config, p, saved, switch):
-            report, before, text, plain = p["CO"] / "report", self.tmp / "before", saved.read_bytes(), config.read_bytes()
-            shutil.copytree(p["out"], before)
-
-            def hidden():  # the cited record is not posted any more
-                write_stub(p["method"], "inventory", 'ONLY = "yes"')
-                self.assertIn("stage fact-drafts WAITING (upstream changed)", tool("run", config, full=True)[1])
-                self.assertEqual(mark_all(config, {"fact-drafts": "anthropic"}), [0])
-
-            def disputed():  # the verifier takes back a row that the report shows; a build from these inputs has no error
-                table = p["CO"] / "VERIFY.csv"
-                table.write_text(table.read_text().replace("R002,agree", "R002,disagree"))
-                self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
-
-            def denied():  # a new word on the denylist: every stage runs again and writes what it wrote before
-                for word in ("a word nobody uses", "document 1"):  # twice: from the second time on, only the config differs for the report
-                    cfg = json.loads(plain)
-                    cfg["review"]["report_denylist"] = [word]
-                    config.write_text(json.dumps(cfg))
-                    saved.write_bytes(text)
-                    for stage in ("fact-drafts", "rules-read", "assess", "f3-findings", "verify", "f4"):
-                        tool("run", config, full=True)
-                        if stage == "f4":
-                            shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
-                        self.assertEqual(mark_all(config, {stage: "openai" if stage in ("verify", "f4") else "anthropic"}), [0], stage)
-                    if word != "document 1":
-                        self.assertEqual(tool("run", config, full=True)[0], 0)
-                saved.unlink()
-
-            def by_hand():  # nobody knows what this file rests on
-                (report / "REPORT-DRAFT.md").write_text("another draft\n")
-
-            for change in (hidden, disputed, denied, by_hand):
-                with self.subTest(change.__name__):
-                    saved.unlink()
-                    self.assertIn("stage report failed rc=1", switch()[1])  # nothing else changed yet: the report stays
-                    self.assertTrue((report / "REPORT-DRAFT.md").is_file())
-                    change()
-                    for _ in range(2):
-                        code, out = tool("run", config, full=True)
-                        self.assertEqual(code, 1, out)
-                        self.assertIn("stage report failed rc=1", out)
-                        self.assertFalse(report.exists())
-                    self.assertEqual(self.kept_copies(p), 2 if change is denied else 1)
-                    saved.write_bytes(text)
-                    config.write_bytes(plain)
-                    write_stub(p["method"], "inventory")
-                    p["out"].rename(self.tmp / change.__name__)
-                    shutil.copytree(before, p["out"])
 
     def test_report_fail_closed_and_recovers(self):
         config, p, _, out = self.reach_verify({"inventory": 'ONLY = "yes"'}, ids=None)  # the cited record is analysis-only; the config lists none
