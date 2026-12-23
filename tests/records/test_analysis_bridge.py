@@ -270,6 +270,7 @@ class AnalysisBridgeTests(unittest.TestCase):
         retained = digest_tree(self.root / ".analysis" / "runs" / R1)
         texts = folders / R1 / "TEXTS.csv"
         texts.write_text(texts.read_text().replace("2026-11-02", "2026-11-03"))
+        self.assertEqual(self.sync("--receive", str(folders))[1].split(), ["RECEIVE", R1, "EXPORT_INVALID"])  # not the listed bytes
         export = json.loads((folders / R1 / "EXPORT.json").read_text())
         export["files"]["TEXTS.csv"] = hashlib.sha256(texts.read_bytes()).hexdigest()
         (folders / R1 / "EXPORT.json").write_text(json.dumps(export))

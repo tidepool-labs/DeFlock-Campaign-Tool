@@ -94,7 +94,7 @@ class _Rehearsal:
         name = "Synthetic Valley Police Department"
         eml, agencies, seed = inputs / "reply.eml", campaign / "content" / "agencies.json", inputs / "seed.json"
         try:
-            # New 0600 files through the replay's own sandbox writer (it refuses an existing path), as rehearse_drafts does.
+            # New 0600 files through the replay's own sandbox writer (it refuses an existing path).
             e2e_proof._seed_file(eml, message.as_bytes(policy=SMTP))
             e2e_proof._seed_file(agencies, json.dumps([{"agency_id": AGENCY, "name": name, "profile": {
                 "status": "Records requested", "summary": "Fictional."}}]).encode())

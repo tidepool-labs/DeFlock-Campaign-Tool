@@ -16,7 +16,7 @@ ROUTES = {"/packets/approve": "signature", "/packets/reject": "reason"}
 # ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
 PURPOSE = "Updates proposed for the public site. None goes out without your signature. Signing does not publish it."
 KIND_WORDS = {"document": "Document", "summary": "Summary", "finding": "Finding", "site_update": "Site update"}
-# The exact text G signs stays visible and word for word: the read-only rehearsal (rehearse_findings) checks it.
+# The exact text G signs stays visible and word for word.
 STYLE = """
 .packet{border-top:1px solid var(--line);padding:.25rem 0 1rem}.says{white-space:pre-wrap}
 .packet pre{font-size:.85rem;background:var(--paper);border-radius:.5rem;padding:.75rem}

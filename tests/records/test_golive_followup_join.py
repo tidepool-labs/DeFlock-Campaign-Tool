@@ -168,6 +168,15 @@ class Refusals(Join):
         self.assertIn("export_hash_mismatch", self.refused(name, "reminder", 0, "EXPORT_UNVERIFIED", status=2))
         self.refused(self.make_export(tcs.RUN2, mutate=self.drop_queue), "reminder", 0, "EXPORT_UNVERIFIED", status=2)
 
+    def test_c3_a_row_that_the_export_lists_twice_is_refused(self):
+        # Protects C3. Bug: of two rows for one queue id, or two placements of one revision, the first is believed.
+        for run, model in ((RUN, "queue.json"), (tcs.RUN2, "mail-drafts.json")):
+            def twice(dest, path="console-model/" + model):
+                doc = json.loads((dest / path).read_text())
+                (dest / path).write_text(json.dumps({**doc, "rows": doc["rows"] + doc["rows"][:1]}))
+            text = self.refused(self.make_export(run, mutate=twice), "reminder", 0, "EXPORT_UNVERIFIED", status=2)
+            self.assertIn("export_rows_invalid", text, model)
+
     def test_c3_c4_exported_unavailable_code_is_never_echoed(self):
         # Protects C3/C4. Bug: a hash-valid export whose model says state=unavailable with its own "code" text makes the
         # EXPORT_UNVERIFIED reason print that text (draft text or an address) instead of a fixed reason.

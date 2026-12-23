@@ -152,6 +152,8 @@ class FindingReviewTests(unittest.TestCase):
         self.assertEqual((ev["packets"], [h["code"] for h in ev["held"] if h["finding_id"] == "N1"]), ([], ["FINDING_UNREVIEWED"]))
         ev = bridge._evaluate(self.root, self.slug, self.config, lambda fid, found, dup: None)  # the gate is the only thing holding it
         self.assertEqual([e["provenance"]["finding_id"] for e in ev["packets"]], ["N1"])
+        self.findings.with_name("VERIFY.csv").unlink()  # a table that is not there has no rows
+        self.assertEqual(self.row("N1")["f4_verdict"], "unavailable")
 
     def test_signed_approve_stages_once_and_packet_approval_is_separate(self):
         self.o.review("N1", approve=False)
@@ -172,6 +174,7 @@ class FindingReviewTests(unittest.TestCase):
         self.assertNotIn("signature", json.dumps(body))  # the packet itself still needs its own signed approval by G
         self.assertNotIn(signature, (self.root / ".analysis" / "analysis-ledger.jsonl").read_text())
         self.assertEqual(self.row("N1")["review_state"], "approved")
+        self.assertEqual(fr.Reviews(self.root).state(self.slug, self.row("N1")), {"state": "approved", "principal": self.signer.principal})
         again = fr.approve(self.root, self.slug, "N1", signature)  # the same signature again is a no-op
         self.assertTrue(again["idempotent"])
         self.assertEqual(len(self.journal.read_text().splitlines()), 1)
@@ -326,6 +329,8 @@ class FindingReviewTests(unittest.TestCase):
         broken("edited middle", lambda: self.journal.write_bytes(lines[0].replace(b"approve", b"reject") + lines[1]))
         restore()
         broken("dropped first line", lambda: self.journal.write_bytes(lines[1]))
+        restore()
+        broken("same entry, other bytes", lambda: self.journal.write_bytes(lines[0] + lines[1].replace(b'"reject"', b'"reject" ')))
         restore()
         broken("not json", lambda: self.journal.write_bytes(good + b"{\n"))
         restore()

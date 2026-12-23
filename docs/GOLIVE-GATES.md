@@ -18,6 +18,8 @@
    Substitute the actual gate ID. Gate exit `0` means all checks passed, `1` is `NO-GO` (including unknown checks), and `2` is an invocation, spec or output error: stop, even if an old receipt exists. The recorder can return `1` after recording a `NO-GO`; preserve that evidence, not just passes.
 4. **Act or stop.** Only the owner may perform the exact planned action, after a fresh `GO`, all independent checks and protected holds are resolved, and G is present as required. Nothing here runs, approves, schedules or proves completion of an attended action. On `NO-GO` or error, do not start. If an attended action fails or its readback disagrees after it starts, stop, follow the approved rollback for that step, verify the restored state, and record the outcome. Do not continue to the next step on the strength of the preflight receipt.
 
+`python3 -B -m campaign_tool.records.rehearse --list` names the stages this engine can rehearse. Seven gates ask for a rehearsal of a stage that is not among them: `s5b-backup` (19), `s8-units` (3, 18), `s6a-trust-mount` (20), `s6b-decisions` (A5, A6), `c6-findings-on` (16), `l17-packets` (17) and `c5-portal-apply` (4). They answer `NO-GO` unless the evidence copy already holds a fresh one.
+
 ## `s5b-backup` — D2-A pre-switch backup (19)
 
 **Capture:** `quiescence` is the operator's dated readback that the plan's writers are quiescent; the gate only checks that the copy is readable. Take `disk` for the backup destination (40 GB decimal minimum), `pair` for the **pre-switch** engine and `evidence` with its qualified stage 19 rehearsal (at most seven days old).
