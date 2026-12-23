@@ -21,12 +21,12 @@ IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,127}")
 TOPIC = re.compile(r"[A-Za-z0-9][A-Za-z0-9 &'(),_-]{0,119}")
 FULL_HASH = re.compile(r"[0-9a-f]{64}", re.I)
 OCR_METHODS = (OCR_METHOD, VISION_METHOD, "ocrmypdf", "tesseract")
-NATIVE_METHODS = ("legacy-intake:pdf", "pypdf")
 OCR_REVIEW = {"pending": "Awaiting review", "confirmed": "Confirmed", "rejected": "Rejected; not ready",
               "corrected": "Model-corrected (G-authorized 12-10)"}  # AGE-2758: console_ocr's state of a corrected page
 FINDING_STATES = {"unreviewed": "Unreviewed", "approved": "Approved", "rejected": "Rejected", "deferred": "Deferred"}
 TEXT_ROUTES = {"awaiting_ocr": "Awaiting OCR", "waiting": "Awaiting extraction", "could_not_be_read": "Read error",
-               "ocr_unreviewed": "OCR — awaiting visual review", "ocr_flagged": "OCR — usable with a review flag"}
+               "ocr_unreviewed": "OCR — awaiting visual review", "ocr_flagged": "OCR — usable with a review flag",
+               cd.OWN_TEXT: "Own text — awaiting visual review"}
 
 
 def _label(value, pattern=IDENT):
@@ -184,6 +184,7 @@ PURPOSE = "What this document is, whether its text can be used, and what it answ
 TEXT_HEAD = {"text_reviewed": "Its text is ready to use", "Native": "Its text is ready to use",
              "ocr_flagged": "Its scanned text can be used, with a note to check it",
              "ocr_unreviewed": "Its scanned text is not checked yet", "OCR": "Its text was read from a scan",
+             cd.OWN_TEXT: "Its text is not checked yet",
              "awaiting_ocr": "It is waiting to be read", "waiting": "It is waiting to be read",
              "could_not_be_read": "It could not be read"}
 PAGE_REVIEW = {"Awaiting review": "not checked yet", "Confirmed": "checked", "Rejected; not ready": "rejected, not used",
@@ -287,14 +288,14 @@ def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, find
 
 def _render(options, model, digest, items, analysis):
     pages = _ledger_pages(options["project"], digest)
-    state = next((r.get("state") for r in (model["textstate"].get("doc") or {}).get("records", [])
+    state = next((cd.text_state(r) for r in (model["textstate"].get("doc") or {}).get("records", [])
                   if r.get("sha256") == digest), None)
     ocr, note = _ocr(options, digest, pages, state)
     route = TEXT_ROUTES.get(state or "")
     if route is None:
         if ocr or any(_ocr_text(method, status, reason) for _, method, status, reason, *_ in pages or ()):
             route = "OCR"
-        elif state == "text_reviewed" and pages and all(method in NATIVE_METHODS and status == "ok"
+        elif state == "text_reviewed" and pages and all(method in ocr_review.NATIVE_METHODS and status == "ok"
                                                        for _, method, status, *_ in pages):
             route = "Native"
         else:

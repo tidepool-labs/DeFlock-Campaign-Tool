@@ -35,8 +35,10 @@ MAX_BYTES = 64 * 1024 * 1024
 LABEL = "Review required, not publishable until G approves a public version."
 NO_AGENCY = "(not linked to an agency)"
 NOT_KNOWN = "not known here"  # a page count in a console copy
+OWN_TEXT = "own_text_unreviewed"  # this console's name for a saved ocr_unreviewed record that carries own_text
 STATE_WORDS = {"text_reviewed": "text, checked", "ocr_flagged": "text from OCR, flagged, not visually confirmed",
                "ocr_unreviewed": "text from OCR, not visually checked",
+               OWN_TEXT: "text from the file itself, not visually checked",
                "awaiting_ocr": "waiting for OCR", "could_not_be_read": "could not be read",
                "waiting": "waiting", "unknown_state": "state not recognised"}
 
@@ -254,10 +256,16 @@ def _status(link, now):
         return "unknown", None
 
 
+def text_state(record):
+    """The state the pages word. The saved name ocr_unreviewed also covers a file whose own text was read; the record says
+    so beside it (textstate). A file saved by an older engine has no such mark and reads as it did."""
+    return OWN_TEXT if record["state"] == "ocr_unreviewed" and record.get("own_text") is True else record["state"]
+
+
 def view(model, agency, now, *, detail_links=False):
     """One agency's slice (agency None = items and links not linked to any agency). Pure."""
     state = model["textstate"].get("doc")
-    text_of = {r["sha256"]: r["state"] for r in (state or {}).get("records", []) if type(r) is dict and "sha256" in r}
+    text_of = {r["sha256"]: text_state(r) for r in (state or {}).get("records", []) if type(r) is dict and "sha256" in r}
     answers = {}
     for ask_req in (model["tiers"].get("doc") or {}).get("requests", []):
         if _key(model, ask_req.get("agency_key")) == agency:
@@ -383,9 +391,10 @@ def _technical(v, numbers=None):
 # ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
 PURPOSE = "What each office has sent us, and which of our questions it answers. Nothing here is public."
 TEXT_WORDS = {"text_reviewed": "text checked", "ocr_flagged": "scanned, flagged for a check",
-              "ocr_unreviewed": "scanned, not checked yet", "awaiting_ocr": "waiting to be read",
+              "ocr_unreviewed": "scanned, not checked yet", OWN_TEXT: "text not checked yet",
+              "awaiting_ocr": "waiting to be read",
               "could_not_be_read": "could not be read", "waiting": "waiting to be read"}
-TO_CHECK = frozenset({"ocr_flagged", "ocr_unreviewed"})
+TO_CHECK = frozenset({"ocr_flagged", "ocr_unreviewed", OWN_TEXT})
 ASK_WORDS = {"produced": "sent", "withheld": "withheld", "exemption cited": "refused, citing an exemption",
              # "not addressed" = rating "missing": not found in the reply text read, not proof of no answer
              "no records stated": "they say no records exist", "not addressed": "not found in their reply",
@@ -633,7 +642,7 @@ def render_agency(v, *, proposal_ids=frozenset(), opened=False, request_numbers=
 
 
 def _task(views, received_ok=True):
-    """The one task box: what arrived, and one button to the scanned pages still to check.
+    """The one task box: what arrived, and one button to the pages still to check, called scanned only when all are.
 
     It never says "no documents" or "nothing to check" when the list it would rest on could not be read."""
     if not received_ok:
@@ -654,9 +663,12 @@ def _task(views, received_ok=True):
             return '<section class="task"><h2>Documents received</h2><p>%s Nothing to check.</p></section>' % esc(text)
         return ('<section class="task"><h2>Documents received</h2><p>%s</p>'
                 '<a class="task-primary" href="/ocr-review">Check scanned pages</a></section>' % esc(text))
-    return ('<section class="task"><h2>%s to check</h2><p>%s Scanned text is not checked until you look at it.</p>'
-            '<a class="task-primary" href="/ocr-review">Check scanned pages</a></section>'
-            % (esc(_count(check, "scanned document")), esc(text)))
+    own = any(i["text_state"] == OWN_TEXT for v in views for i in v["items"])
+    kind, lead, button = (("document", "Text", "Check pages") if own else
+                          ("scanned document", "Scanned text", "Check scanned pages"))
+    return ('<section class="task"><h2>%s to check</h2><p>%s %s is not checked until you look at it.</p>'
+            '<a class="task-primary" href="/ocr-review">%s</a></section>'
+            % (esc(_count(check, kind)), esc(text), lead, button))
 
 
 def render(model, now, agency=..., *, detail_links=False, request_numbers=None, names=None):

@@ -84,6 +84,18 @@ class DocumentPlainWords(unittest.TestCase):
             "we know of."))
         self.assertNotIn("pages not known", page)
 
+    def test_document_with_its_own_text_is_not_called_scanned(self):  # AGE-7913
+        path = self.project / "run-outputs" / RUN / "text-state.json"
+        put(path, {"schema": "records-text-state-v1", "run_id": RUN, "records": [
+            {"sha256": H1, "state": "ocr_unreviewed", "words": "x", "own_text": True}]})
+        with closing(sqlite3.connect(self.project / console_export.LEDGER)) as db, db:
+            db.execute("UPDATE page_state SET method='legacy-intake:pdf', status='ok', confidence=NULL")
+        page = self.get("/document?id=" + H1[:12])[1]
+        self.assertIn("Its text is not checked yet Received Aug 31, 2026 · 2 pages.", visible_text(page))
+        self.assertIn("<dt>Text route</dt><dd>Own text — awaiting visual review</dd>", page)
+        self.assertNotIn("scanned", visible_text(page[page.index("<main"):]).lower())
+        self.assertEqual(banned_words(page), [])
+
     def test_heading_names_the_office_as_the_documents_list_does(self):
         # AGE-3184 census 12-16: "A document from Arroyogrande" (the key read as words) under a Documents list that
         # said "Arroyo Grande Police Department". Contract: the fact sheets' name when there is one; the key as words
