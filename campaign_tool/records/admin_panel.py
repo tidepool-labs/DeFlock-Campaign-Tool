@@ -293,7 +293,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def csrf_token(self):
         """The form token; None (no form is rendered) for a read-only export without a decision journal."""
-        return None if self.server.decisions_dir is None else self.server.csrf_token
+        return None if self.pin is not None and self.server.decisions_dir is None else self.server.csrf_token
 
     def do_GET(self):
         if not self._host_ok():

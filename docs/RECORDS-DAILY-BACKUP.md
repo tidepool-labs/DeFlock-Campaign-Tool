@@ -51,7 +51,7 @@ of such a row's file at all, that is no gap as long as a set has the bytes. Empt
 | `...:folders_overlap`, `...:path_unsafe` | DIR or NEW lies in the project (or the other way round), or a path is not absolute and plain |
 
 Gap codes: `missing`, `unreadable`, `changed` (the hash is not the one a name or a row gives), `not_a_file` (a special file, or
-a link that leads out of the project), `path_unsafe`, `credential_named`, `hash_unknown` (a row names a file without its hash),
+a link that leads out of the project, or an `--also` that is no plain file), `path_unsafe`, `credential_named`, `hash_unknown` (a row names a file without its hash),
 `table_missing`, `database_damaged`.
 
 ## Restore, step by step
@@ -92,7 +92,8 @@ Run this from a checkout of the engine, as a user who can read the backup folder
    ```
 
 5. Ask the engine. This only reads. Expect the `already_adopted` count of the last run before the backup, and 0
-   `new_messages` and 0 `incomplete_messages`. Then start the units.
+   `new_messages` and 0 `incomplete_messages`. Then run `records public-packets status` once with the project: a set has no lock
+   files, and the packets page of the console says "unavailable" until this one is back. Then start the units.
 
    ```sh
    python3 -B -m campaign_tool.records adopt-mail --root "$PROJECT/processing-v1" --mail-history "$PROJECT/mail-history"

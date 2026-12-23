@@ -28,7 +28,6 @@ EXAMPLE = REPO / "examples" / "run-report" / "records-run-report-v1.synthetic.js
 RUN = "run_20260101T060000Z_0a1b2c3d"
 AS_OF = "2026-11-05"
 EML, ATT, DOC = "e" * 64, "a" * 64, "d" * 64
-HDR_MARK = "HEADER-MARK-x9"
 EVIDENCE = {"findings": [], "deadlines": []}
 
 
@@ -81,12 +80,12 @@ class Base(unittest.TestCase):
                 con.execute("INSERT INTO originals(sha256,bytes,mime_detected,first_seen_at,role,scope,"
                             "preservation_status,provenance_json) VALUES(?,?,?,?,?,?,?,?)",
                             (digest, size, mime, seen, "agency_original", "in_scope", "verified",
-                             json.dumps({"note": HDR_MARK})))
+                             json.dumps({"note": "x"})))
             con.execute("INSERT INTO occurrences VALUES('o1',?,'mail','m',NULL,NULL,'t','{}')", (EML,))
             con.execute("INSERT INTO occurrences VALUES('o2',?,'attachment','/home/x/private-name.pdf','o1',NULL,'t','{}')",
                         (ATT,))
             con.execute("INSERT INTO mail_messages VALUES('msg-1','acct','INBOX',1,1,?,?,?,?,'x')",
-                        ("<id@x>", EML, json.dumps({"fields": [["Subject", HDR_MARK]]}), "2026-11-02T18:59:00Z"))
+                        ("<id@x>", EML, json.dumps({"fields": [["Subject", "A letter"]]}), "2026-11-02T18:59:00Z"))
             for digest, stage, status, reason in ((ATT, "extract", "blocked", "EXTRACT_ERROR"),
                                                   (ATT, "preserve", "pending", None),
                                                   (DOC, "extract", "blocked", "AWAITING_OCR")):
