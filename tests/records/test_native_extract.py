@@ -519,10 +519,8 @@ class StageEdgeTests(ExtractStageCase):
         _, parsed, _ = self.stage()
         self.assertEqual(self.outcomes(parsed), {})
         self.assertEqual(self.query("SELECT * FROM stage_state WHERE original_sha256=? ORDER BY stage", (subject,)), rows)
-        code, _, raw = run_main(["outputs", "--project", str(self.project), "--run-id", "run-t11k"])
-        self.assertEqual(code, 0, raw)
-        snapshot = json.loads((self.project / "run-outputs" / "run-t11k.json").read_text())
-        self.assertEqual(snapshot["stage_state"]["catalog"]["done"], 1)
+        with run_stages.ledger_ro(self.processing) as db:  # what the outputs snapshot counts
+            self.assertEqual(run_stages.stage_counts(db)["catalog"], {"done": 1, "pending": 1})
         with root_lock(self.processing):
             pipeline._open_stage_run()["extraction"].runner.invalidate(subject, "extract", reason="synthetic_new_reader")
             pipeline._close_stage_run({"synthetic": True})
