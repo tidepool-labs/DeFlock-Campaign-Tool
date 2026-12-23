@@ -2,14 +2,16 @@
 
 ## Unreleased
 
+- A mailbox check that ends while the console export is being built no longer puts every draft on hold
+  as "incomplete or out of date".
+- The console's System health and Oversight pages judge the update schedule from the same host
+  snapshot and timer calendar as the health check. They no longer report a planned update as not
+  started when it ran. The console unit carries the calendar; render and install it again.
 - The daily run makes no catalog cards any more; cards, receipts and rows that exist stay and are backed up. `--catalog-new-adoptions`
   is still accepted on `extract` and does nothing. The commands `campaign_tool.records.catalog` and `campaign_tool.records.catalog_links`
   end. `records.agency_reconciliation` stays and reads snapshots made before.
 - Remove the digest library `campaign_tool.digest` (redaction with placeholders, five text detectors, the optional
   model and its two privacy tiers): no command used it any more. The gap proposals keep the words they looked for.
-- The console's System health and Oversight pages judge the update schedule from the same host
-  snapshot and timer calendar as the health check. They no longer report a planned update as not
-  started when it ran. The console unit carries the calendar; render and install it again.
 - Remove 44 go-live tools that nothing starts: rehearsals, evidence adapters and gate
   helpers of the go-live in autumn 2026. The tag `archive-golive-tools-1222` keeps the last
   version with all of them. `records rehearse` and `records golive-next` offer what is left.

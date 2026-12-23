@@ -85,6 +85,18 @@ def fresh(stamp, now=None):
         return False
 
 
+def judged_at(stamp, pinned):
+    """The instant an export judges the mail check. It pins its own instant when it starts, so a check that ends while
+    it runs is later than that instant and is judged at its own time. A stamp ahead of the clock stays out of date."""
+    try:
+        done = datetime.fromisoformat(stamp)
+        if pinned < done <= datetime.now(timezone.utc):
+            return done
+    except (ValueError, TypeError):
+        pass
+    return pinned
+
+
 def read(path, *, private=True, limit=16 << 20):
     parent = aq._open_chain(path.parent)
     try:
