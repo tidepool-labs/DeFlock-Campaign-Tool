@@ -6,6 +6,7 @@ from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, console_review
 from campaign_tool.records import console_snapshot as cs, draft_import, mail_preview, mail_drafts
+from tests.records.export_console import exported
 from tests.records.test_console_snapshot import Panel
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
@@ -34,7 +35,7 @@ class ReviewContextTests(Panel):
 
     def test_live_sealed_parity_no_mail_or_config_reads_and_full_tail(self):
         row = self.imported()
-        live = cs.LiveSource(self.live).review_context(row['id'])
+        live = mail_preview.review_context(self.live, row)
         name = self.make_export()
         pin = cs.Pinner(str(self.root)).pin()
         source = cs.SnapshotSource(pin)
@@ -74,9 +75,9 @@ class ReviewContextTests(Panel):
 
     def test_target_and_provenance_visible_without_mail_recipient(self):
         row = self.imported(target=True)
-        context = cs.LiveSource(self.live).review_context(row['id'])
-        self.assertFalse(context['send_ready'])
         self.make_export()
+        context = cs.SnapshotSource(cs.Pinner(str(self.root)).pin()).review_context(row['id'])
+        self.assertFalse(context['send_ready'])
         self.up()
         for path in ('/review?id=' + row['id'], '/', '/dashboard'):
             page = self.get(path)
@@ -87,11 +88,11 @@ class ReviewContextTests(Panel):
 
     def test_unknown_recipient_does_not_guess_from_body_or_tracker(self):
         row = next(r for r in aq.load_queue(self.live) if r['id'] == self.pending_id)
-        context = cs.LiveSource(self.live).review_context(row['id'])
+        self.make_export()
+        context = cs.SnapshotSource(cs.Pinner(str(self.root)).pin()).review_context(row['id'])
         self.assertIsNone(context['recipient'])
         self.assertFalse(context['send_ready'])
         self.assertIsNone(context['citations'])
-        self.make_export()
         self.up()
         page = self.get('/review?id=' + row['id'])
         self.assertIn('<dt>Email address</dt><dd>Not ready to email</dd>', page)
@@ -99,7 +100,7 @@ class ReviewContextTests(Panel):
 
     def test_old_missing_and_stale_context_ask_refresh(self):
         row = self.imported()
-        context = cs.LiveSource(self.live).review_context(row['id'])
+        context = exported(self, self.live, RUN)['source'].review_context(row['id'])  # nothing changed: it is there
         original_root = self.root
         for mode in ('old', 'missing', 'project', 'revision', 'evidence', 'queue'):
             self.root = original_root / mode

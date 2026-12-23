@@ -24,7 +24,7 @@ from campaign_tool.records import mail_send
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
 from campaign_tool.records.ledger import store
-from tests.records.export_console import console_for, install_export
+from tests.records.export_console import install_export, serve_export
 from tests.records.test_console_calendar import put, register, tl
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_export import tree_state, unlock
@@ -322,7 +322,7 @@ ROWS = (("111111111111", "AWAITING_OCR", "ocr_runtime_unconfigured", 1, None, "r
 
 
 class HoldsView(Panel):
-    """DF2222-07: console-model/holds.json and the read-only GET /holds page, live and from a pinned export."""
+    """DF2222-07: console-model/holds.json and the read-only GET /holds page of a pinned export."""
 
     def seed(self):
         """A synthetic ledger holding one document per outcome, with the extract outcome list of the run."""
@@ -350,14 +350,12 @@ class HoldsView(Panel):
         (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps(
             {"schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": listed}))
 
-    on_project = "test_golden"  # it compares the project with its export
-
     def live_page(self):
         self.start()
         return self.get("/holds")
 
     def start(self):
-        self.server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
+        self.server = serve_export(str(self.live), RUN, actor="operator", system=False)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda server=self.server: (server.shutdown(), server.server_close(), thread.join()))
@@ -370,9 +368,6 @@ class HoldsView(Panel):
 
     def test_golden_model_and_page_live_equals_export(self):
         self.seed()
-        live = self.live_page()
-        target = "/holds?outcome=EXTRACT_ERROR"
-        live_filtered = self.get(target)
         self.make_export()
         model = self.holds_json()
         items = [{"sha256_prefix": p, "code": c, "detail_code": d, "attempts": a, "route": r} for p, c, d, a, r, _ in ROWS]
@@ -392,7 +387,7 @@ class HoldsView(Panel):
                             and re.fullmatch(r"[0-9a-f]{12}", i["sha256_prefix"]) for i in items))
         self.up()
         page = self.get("/holds")
-        for text in (json.dumps(model), page, live):
+        for text in (json.dumps(model), page):
             self.assertNotRegex(text, r"[0-9a-f]{64}")
             for canary in ("/srv", "canary", "jane.doe", "secret.pdf", "zz_canary_code"):
                 self.assertNotIn(canary, text)
@@ -404,18 +399,16 @@ class HoldsView(Panel):
         self.assertEqual(order, sorted(order))
         for row in ROWS:
             self.assertIn("<td>%s</td>" % row[5], page)
-        self.assertEqual(self.tables(page), self.tables(live))  # live and export render the same rows
-        # A filter must not narrow the totals or leave unrelated detail tables in either reader.
+        self.assertEqual(self.tables(page), self.tables(console_holds.render(console_holds.model(self.live))))  # every column
+        # A filter must not narrow the totals or leave unrelated detail tables.
+        target = "/holds?outcome=EXTRACT_ERROR"
         filtered = self.get(target)
         totals, errors = self.tables(filtered)
-        self.assertEqual([totals, errors], self.tables(live_filtered))
         self.assertEqual(totals, self.tables(page)[0])
         self.assertIn(f'<a href="{target}">EXTRACT_ERROR</a>', totals)
         self.assertIn('<a href="/holds">Show all</a>', filtered)
-        self.assertIn('<a href="/holds">Show all</a>', live_filtered)
-        for text in (filtered, live_filtered):
-            self.assertIn("<h3>EXTRACT_ERROR</h3>", text)
-            self.assertNotIn("aaaaaaaaaaaa", text)
+        self.assertIn("<h3>EXTRACT_ERROR</h3>", filtered)
+        self.assertNotIn("aaaaaaaaaaaa", filtered)
         self.assertIn("<td>999999999999</td>", errors)
         self.assertIn("<td>cccccccccccc</td>", errors)
 
@@ -679,15 +672,14 @@ class SentLetters(Panel):
                                    "code": "kill_switch" if state == "refused" else None,
                                    "at": "2026-11-10T15:00:00Z"}) + "\n" for state in states).encode()
 
-    def places(self, label):
-        """(name, project, run, source) of the live project and of a fresh export of it."""
+    def copy(self, label):
+        """(project, run, source) of a fresh export of the project."""
         self.root = self.tmp / ("root-" + label)
         self.root.mkdir(mode=0o700)
         self.addCleanup(unlock, self.root)
         self.make_export()
         pin = console_snapshot.Pinner(str(self.root)).pin()
-        return (("live", str(self.live), RUN, console_snapshot.LiveSource(str(self.live))),
-                ("copy", pin.path, pin.run_id, console_snapshot.SnapshotSource(pin)))
+        return pin.path, pin.run_id, console_snapshot.SnapshotSource(pin)
 
     def shown(self, project, run, source):
         """The follow-up's calendar labels, the calendar's notes, then the words on Calendar, Home and the old dashboard."""
@@ -713,18 +705,18 @@ class SentLetters(Panel):
             self.send_journal().unlink(missing_ok=True)
             if data is not None:
                 self.write_sends(data)
-            for place, *where in self.places(name):
-                with self.subTest(result=name, place=place):
-                    labels, notes, calendar, home, old = self.shown(*where)
-                    self.assertEqual(labels, label)
-                    self.assertFalse([n for n in notes if "planned sends" in n])
-                    for text in (self.PLAIN, self.WARNING):
-                        self.assertEqual(text in calendar, text == sentence, text)
-                        self.assertEqual(text in home, text == sentence, text)  # its list of the next 7 days
-                    self.assertEqual(console_home.UNCLEAR_SEND in home, sentence == self.WARNING)
-                    self.assertEqual("<dt>Send</dt><dd>%s" % dashboard in old, dashboard is not None)
-                    self.assertEqual("<dt>Send</dt>" in old, dashboard is not None)
-                    self.assertEqual(old.count("Nothing has been sent."), 1 + (data is None))  # 1: the project's other letter
+            where = self.copy(name)
+            with self.subTest(result=name):
+                labels, notes, calendar, home, old = self.shown(*where)
+                self.assertEqual(labels, label)
+                self.assertFalse([n for n in notes if "planned sends" in n])
+                for text in (self.PLAIN, self.WARNING):
+                    self.assertEqual(text in calendar, text == sentence, text)
+                    self.assertEqual(text in home, text == sentence, text)  # its list of the next 7 days
+                self.assertEqual(console_home.UNCLEAR_SEND in home, sentence == self.WARNING)
+                self.assertEqual("<dt>Send</dt><dd>%s" % dashboard in old, dashboard is not None)
+                self.assertEqual("<dt>Send</dt>" in old, dashboard is not None)
+                self.assertEqual(old.count("Nothing has been sent."), 1 + (data is None))  # 1: the project's other letter
 
     def test_a_log_that_cannot_be_read_lists_nothing_to_send_and_says_so(self):
         sent = self.log("sent")
@@ -732,18 +724,18 @@ class SentLetters(Panel):
                                        ("cut-short", sent[:-1], 0o600, "send_results_invalid"),
                                        ("open-to-others", sent, 0o644, "send_io")):
             self.write_sends(data, mode)
-            for place, *where in self.places(name):
-                with self.subTest(log=name, place=place):
-                    labels, notes, calendar, home, old = self.shown(*where)
-                    self.assertEqual(labels, [])
-                    self.assertIn("follow-up planned sends: unavailable (sends_unreadable)", notes)
-                    self.assertIn(console_layout.unavailable_note("follow-up planned sends", "sends_unreadable"), calendar)
-                    self.assertRegex(calendar, "We could not load the [^.]*sent emails")
-                    self.assertIn("the record of sent letters: unavailable. " + console_layout.reason(code), home)
-                    self.assertIn("Record of sent letters unavailable: " + code, old)
-                    self.assertNotIn("Nothing has been sent.", old)
-                    for text in (self.PLAIN, self.WARNING):
-                        self.assertNotIn(text, calendar + home)
+            where = self.copy(name)
+            with self.subTest(log=name):
+                labels, notes, calendar, home, old = self.shown(*where)
+                self.assertEqual(labels, [])
+                self.assertIn("follow-up planned sends: unavailable (sends_unreadable)", notes)
+                self.assertIn(console_layout.unavailable_note("follow-up planned sends", "sends_unreadable"), calendar)
+                self.assertRegex(calendar, "We could not load the [^.]*sent emails")
+                self.assertIn("the record of sent letters: unavailable. " + console_layout.reason(code), home)
+                self.assertIn("Record of sent letters unavailable: " + code, old)
+                self.assertNotIn("Nothing has been sent.", old)
+                for text in (self.PLAIN, self.WARNING):
+                    self.assertNotIn(text, calendar + home)
 
 
 class StartRefusals(Panel):

@@ -9,6 +9,7 @@ import re
 from campaign_tool.records import approval_queue as aq, draft_templates as dt, mail_preview
 from campaign_tool.records import console_snapshot as cs
 from tests.records.test_approval_drafts import item
+from tests.records.export_console import exported
 from tests.records.test_console_model import RUN
 from tests.records.test_console_snapshot import Panel
 
@@ -35,7 +36,7 @@ class ReceivedSourceTests(Panel):
     def test_part_and_page_citations_show_their_own_locator_live_and_sealed(self):
         mail_row = self.queue(mail_item(301))
         pdf_row = self.queue(item(302, "fee", quote=PAGE_QUOTE))
-        live = {r["id"]: cs.LiveSource(self.live).review_context(r["id"]) for r in (mail_row, pdf_row)}
+        live = {r["id"]: mail_preview.review_context(self.live, r) for r in (mail_row, pdf_row)}
         self.assertEqual(live[mail_row["id"]]["received_source"],
                          {"item_id": mail_row["item_id"], "page": None, "part": "1", "quote": PART_QUOTE})
         self.assertEqual(live[pdf_row["id"]]["received_source"],
@@ -61,7 +62,7 @@ class ReceivedSourceTests(Panel):
         self.assertNotIn("<to respond>", mail_block)
 
     def test_rows_without_a_received_item_citation_keep_the_old_wording(self):
-        context = cs.LiveSource(self.live).review_context(self.pending_id)  # evidence {"source": "test"}
+        context = exported(self, self.live, RUN)["source"].review_context(self.pending_id)  # evidence {"source": "test"}
         self.assertIsNone(context["received_source"])
         self.assertIn("Sources not given: the letter came with no list of records.", mail_preview.context_html(context))
         for evidence in ({}, None, {"kind_basis": {"page": None, "quote": None}, "item_id": "a" * 64}):
@@ -122,19 +123,17 @@ class ReceivedSourceTests(Panel):
         crossed = aq.add_draft(self.live, item_id=own["item_id"], kind=kind, agency_id=own["agency_id"],
                                request_id=own["request_id"], body=body, evidence=evidence, source_run_id=RUN)
         self.assertNotEqual(crossed["item_id"], crossed["evidence"]["item_id"])
-        context = cs.LiveSource(self.live).review_context(crossed["id"])
+        matching = self.queue(mail_item(313))
+        self.make_export()
+        source = cs.SnapshotSource(cs.Pinner(str(self.root)).pin())
+        context = source.review_context(crossed["id"])
         self.assertEqual(context["received_source"], {"invalid": True})
         rendered = mail_preview.context_html(context)
         self.assertIn("Cannot show what this reply answers", rendered)
         self.assertNotIn("This reply answers", rendered)
         self.assertNotIn(other["item_id"][:12], rendered)
         self.assertNotIn(PAGE_QUOTE.replace("$", ""), html.unescape(rendered).replace("$", ""))
-        matching = self.queue(mail_item(313))
-        self.assertEqual(cs.LiveSource(self.live).review_context(matching["id"])["received_source"]["item_id"],
-                         matching["item_id"])
-        self.make_export()
-        source = cs.SnapshotSource(cs.Pinner(str(self.root)).pin())
-        self.assertEqual(source.review_context(crossed["id"])["received_source"], {"invalid": True})
+        self.assertEqual(source.review_context(matching["id"])["received_source"]["item_id"], matching["item_id"])
         self.up()
         block = section(self.get("/review?id=" + crossed["id"]))
         self.assertIn("Cannot show what this reply answers", block)

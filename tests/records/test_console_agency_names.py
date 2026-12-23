@@ -3,8 +3,7 @@
 Live census 12-15 01:50: /comparison and /documents headed agencies "Arroyogrande", "Slo sheriff", "Calpoly" (the
 key read as words) while /facts, from the same run, named them "City of Arroyo Grande / Arroyo Grande Police
 Department". Believable bugs: a page goes back to the key; another agency's name is used; an unreadable fact-sheet
-file breaks the page instead of falling back to the old wording; the export and live consoles name agencies
-differently.
+file breaks the page instead of falling back to the old wording.
 """
 import http.client
 import json
@@ -17,7 +16,7 @@ from pathlib import Path
 from campaign_tool.records import console_page_facts as facts
 from tests.records import test_console_board as tcb, test_console_comparison as tcc, test_console_documents as tcd
 from tests.records import test_console_facts as tcf
-from tests.records.export_console import console_for, serve_export
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
@@ -194,8 +193,6 @@ class RequestListNames(unittest.TestCase):
 
 
 class Comparison(Panel):
-    on_project = "test_each"  # compares the project with its export
-
     def put(self, name, data):
         path = self.live / "run-outputs" / RUN / name
         path.unlink(missing_ok=True)
@@ -203,7 +200,7 @@ class Comparison(Panel):
 
     def live_get(self, path):
         if not hasattr(self, "live_server"):
-            self.live_server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
+            self.live_server = serve_export(str(self.live), RUN, actor="operator", system=False)
             thread = threading.Thread(target=self.live_server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(lambda: (self.live_server.shutdown(), self.live_server.server_close(), thread.join()))
@@ -225,11 +222,6 @@ class Comparison(Panel):
         one = self.live_get("/comparison?agency=" + tcc.HARBOR)
         self.assertIn("<h2>Harbor County Sheriff</h2>", one)
         self.assertNotIn("<h2>Mesa Police Department</h2>", one)
-        self.make_export()  # the exported console names them the same way
-        self.up()
-        exported = self.get("/comparison")
-        self.assertIn("<h2>Mesa Police Department</h2>", exported)
-        self.assertEqual(tcc.main_html(exported), tcc.main_html(page))
 
     def test_without_readable_sheets_the_page_keeps_the_old_words(self):
         self.put("comparison.json", tcc.doc())

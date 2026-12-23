@@ -12,6 +12,7 @@ from unittest import mock
 from campaign_tool.records import console_calendar as cc
 from campaign_tool.records import followup_clock as fc
 from campaign_tool.records.outcomes import timeline as tl
+from tests.records.export_console import exported, serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 
 RUN = "run_1"
@@ -76,6 +77,18 @@ def stub(reg, rows=(), settings=None):
             "followup": {"state": "ok", "register": reg, "settings": settings or fc.load_settings(Path("/nonexistent-x"))}}
 
 
+def with_settings(project):
+    """The reminder settings are never in a copy. This patch gives them to the Calendar's model, for the pages and dates that need them."""
+    real = cc.load
+
+    def load(*args, **kw):
+        model = real(*args, **kw)
+        if model["followup"].get("code") == "settings_not_known":
+            model["followup"] = {"state": "ok", "register": model["followup"]["register"], "settings": fc.load_settings(project)}
+        return model
+    return mock.patch.object(cc, "load", load)
+
+
 def snapshot(root):
     return {str(p): p.read_bytes() for p in sorted(Path(root).rglob("*")) if p.is_file() and not p.name.endswith(".lock")}
 
@@ -85,10 +98,11 @@ class Calendar(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.project = Path(tmp.name)
+        self.enterContext(with_settings(self.project))
 
     def model(self, rows, **kw):
         build(self.project, rows, **kw)
-        return cc.load(str(self.project), RUN, NOW)
+        return cc.load(**exported(self, self.project, RUN, NOW))
 
     def test_computed_dates_citation_start_ics_and_home(self):
         from campaign_tool import law
@@ -109,7 +123,7 @@ class Calendar(unittest.TestCase):
         self.assertEqual(text.count("(COMPUTED)"), 4)
         self.assertNotRegex(text, r"http|package.json|/home/|jurisdictions/")
         self.assertIn("COMPUTED = date arithmetic from the law package", cc.render(model, TODAY, TODAY.replace(day=1)))
-        home = console_home.load(self.project, RUN, now=NOW)
+        home = console_home.load(**exported(self, self.project, RUN, NOW))
         page = console_home.render_home(home, "synthetic-token")
         week = page.split('<section id="week">')[1].split("</section>")[0]
         self.assertIn("Answer due · request 1 · worked out from the law", week)  # Home in plain words (AGE-3184)
@@ -142,10 +156,10 @@ class Calendar(unittest.TestCase):
                     package = copy.deepcopy(law.load_package("us-ca"))
                     package["records_law"]["determination_days"] = 11
                     with mock.patch.object(law, "load_package", return_value=package):
-                        model = cc.load(self.project, RUN, NOW)
+                        model = cc.load(**exported(self, self.project, RUN, NOW))
                 elif failure == "missing":
                     with mock.patch.object(law, "load_package", side_effect=OSError("missing")):
-                        model = cc.load(self.project, RUN, NOW)
+                        model = cc.load(**exported(self, self.project, RUN, NOW))
                 else:
                     model["timeline"]["doc"]["requests"][0]["clocks"]["base_due"] = "2026-11-10"
                 dates = [e for e in cc.entries(model, TODAY) if e["kind"] == "statutory_due"]
@@ -172,7 +186,7 @@ class Calendar(unittest.TestCase):
         got = [(e["kind"], e["date"], e["request"]) for e in items if e["request"] == "R-only-due"]
         self.assertEqual(got, [("statutory_due", due, "R-only-due")])
         self.assertFalse([n for n in notes if n.startswith("no clock")])
-        page = home.render_home(home.load(self.project, RUN, now=NOW), "")
+        page = home.render_home(home.load(**exported(self, self.project, RUN, NOW)), "")
         self.assertNotIn("Nothing due in the next 7 days", page)
         self.assertIn("1 due in the next 7 days", page)
         week = page.split('<section id="week">')[1].split("</section>")[0]
@@ -480,17 +494,18 @@ class Calendar(unittest.TestCase):
         self.assertEqual([x["kind"] for x in items], ["followup_draft_due"])
         model = self.model(rows, links=[link("2026-11-17")])
         put(self.project / "run-outputs" / RUN / fc.REGISTER_NAME, None, raw="{broken")
-        items, notes = cc.build(cc.load(str(self.project), RUN, NOW), TODAY)
+        items, notes = cc.build(cc.load(**exported(self, self.project, RUN, NOW)), TODAY)
         self.assertIn("follow-up projection: unavailable (register_unreadable)", notes)
         self.assertIn("link_expiry", [x["kind"] for x in items])
         model = self.model(rows)
+        self.assertEqual(cc.load(str(self.project), RUN, NOW)["followup"], model["followup"])  # as `records calendar` reads a project
         put(self.project / fc.SETTINGS_FILE, None, raw="{broken")
         self.assertIn("follow-up projection: unavailable (settings_invalid)", cc.build(cc.load(str(self.project), RUN, NOW), TODAY)[1])
         # packets: an absent journal is empty, a corrupt one is unavailable
         self.assertEqual(model["packets"], {"state": "ok", "rows": []})
         self.assertFalse([n for n in cc.build(model, TODAY)[1] if n.startswith("public packets")])
         (self.project / "public-packets.jsonl").write_text("not json\n")
-        bad = cc.load(str(self.project), RUN, NOW)
+        bad = cc.load(**exported(self, self.project, RUN, NOW))
         self.assertEqual(bad["packets"]["state"], "unavailable")
         self.assertTrue([n for n in cc.build(bad, TODAY)[1] if n.startswith("public packets: unavailable")])
 
@@ -511,13 +526,13 @@ class Calendar(unittest.TestCase):
         self.model(rows, links=[link("2026-11-17")])
         for bad in ("junk", {"agency_key": "alpha-pd"}, {**rows[0], "deadline": "oops"}, {**rows[0], "request_id": 7}):
             put(self.project / "run-outputs" / RUN / fc.REGISTER_NAME, register(rows + [bad]))
-            items, notes = cc.build(cc.load(str(self.project), RUN, NOW), TODAY)
+            items, notes = cc.build(cc.load(**exported(self, self.project, RUN, NOW)), TODAY)
             self.assertIn("follow-up projection: unavailable (register_invalid)", notes)
             self.assertIn("link_expiry", [x["kind"] for x in items])
         # a row that passes the shape check but still breaks the planner must not crash or leak partial entries
         broken = {**rows[0], "deadline": {"state": "running", "due": "9999-12-31"}}
         put(self.project / "run-outputs" / RUN / fc.REGISTER_NAME, register([rows[0], broken]))
-        items, notes = cc.build(cc.load(str(self.project), RUN, NOW), TODAY)
+        items, notes = cc.build(cc.load(**exported(self, self.project, RUN, NOW)), TODAY)
         self.assertIn("link_expiry", [x["kind"] for x in items])
 
     def test_ics_has_no_paths_and_folds_to_75_octets(self):
@@ -551,7 +566,7 @@ class Calendar(unittest.TestCase):
             aq.add_draft(self.project, **{k: q[k] for k in
                          ("kind", "agency_id", "request_id", "body", "source_run_id")},
                          item_id="route:" + status, evidence={**q["evidence"], "planned_send_date": day})
-        model = cc.load(str(self.project), RUN, NOW)
+        model = cc.load(**exported(self, self.project, RUN, NOW))
         for q in model["queue"]["rows"]:
             q["status"] = q["item_id"].split(":")[1]
         before = snapshot(self.project)
@@ -634,11 +649,11 @@ class Calendar(unittest.TestCase):
 
     def test_engine_send_source_loading_and_fail_closed(self):
         self.model([])
-        with mock.patch.object(cc.mail_send, "results", return_value=[]) as results:
-            cc.load(str(self.project), RUN, NOW)
-            results.assert_called_once_with(str(self.project), strict=True)
-        with mock.patch.object(cc.mail_send, "results", side_effect=cc.mail_send.MailSendError("send_io")):
-            self.assertEqual(cc.load(str(self.project), RUN, NOW)["sends"], {"state": "unavailable", "code": "send_io"})
+        with mock.patch.object(cc.console_snapshot.SnapshotSource, "send_results", return_value=[]) as results:
+            cc.load(**exported(self, self.project, RUN, NOW))
+            results.assert_called_with()
+        with mock.patch.object(cc.console_snapshot.SnapshotSource, "send_results", side_effect=cc.mail_send.MailSendError("send_io")):
+            self.assertEqual(cc.load(**exported(self, self.project, RUN, NOW))["sends"], {"state": "unavailable", "code": "send_io"})
         copied = mock.Mock(snapshot=True)
         copied.send_results.return_value = [{"queue_id": "q", "revision": 1, "state": "sent"}]
         self.assertEqual(cc.sends_model(copied), {"state": "ok", "rows": copied.send_results.return_value})
@@ -646,7 +661,7 @@ class Calendar(unittest.TestCase):
                             (OSError("unreadable"), "sends_unreadable")):
             copied.send_results.side_effect = error
             self.assertEqual(cc.sends_model(copied), {"state": "unavailable", "code": code})
-        model = cc.load(str(self.project), RUN, NOW)
+        model = cc.load(**exported(self, self.project, RUN, NOW))
         model["sends"] = cc.sends_model(copied)
         model["queue"]["rows"] = [self.engine_row("approved"), self.engine_row(request_id="R-2")]
         items, notes = cc.build(model, TODAY)
@@ -685,7 +700,7 @@ class Calendar(unittest.TestCase):
         put(campaign / "kit/meetings.json", {"schema_version": 1, "generated": "2026-11-05T12:00:00Z",
                                            "meetings": scan})
         put(campaign / "kit/meetings-manual.json", {"schema_version": 1, "meetings": list(manual)})
-        return campaign, cc.load(str(self.project), RUN, NOW, meetings_dir=campaign)
+        return campaign, cc.load(**exported(self, self.project, RUN, NOW), meetings_dir=campaign)
 
     def test_meetings_scheduled_cancelled_manual_staged_and_ics(self):
         scan = [self.meeting(), self.meeting("legistar-alpha-2", status="cancelled", time_known=False)]
@@ -693,7 +708,7 @@ class Calendar(unittest.TestCase):
         campaign, _ = self.meetings_model(scan, manual)
         put(campaign / "content/meetings/legistar-alpha-1.json", {"synthetic": True})
         before = snapshot(self.project)
-        model = cc.load(str(self.project), RUN, NOW, meetings_dir=campaign)
+        model = cc.load(**exported(self, self.project, RUN, NOW), meetings_dir=campaign)
         items, notes = cc.build(model, TODAY)
         self.assertEqual(len(items), 3)
         self.assertEqual(notes, [])
@@ -754,7 +769,7 @@ class Calendar(unittest.TestCase):
                     " " * (4 * 1024 * 1024 + 1)):
             with self.subTest(raw_size=len(raw)):
                 put(path, None, raw=raw)
-                model = cc.load(str(self.project), RUN, NOW, meetings_dir=campaign)
+                model = cc.load(**exported(self, self.project, RUN, NOW), meetings_dir=campaign)
                 items, notes = cc.build(model, TODAY)
                 self.assertEqual(len(items), 1)
                 self.assertIn("unavailable (meetings): meetings.json", notes)
@@ -768,7 +783,7 @@ class Calendar(unittest.TestCase):
         path.unlink()
         put(path, None, raw="{broken")
         put(campaign / "kit/meetings-manual.json", {"schema_version": 1, "meetings": []})
-        model = cc.load(str(self.project), RUN, NOW, meetings_dir=campaign)
+        model = cc.load(**exported(self, self.project, RUN, NOW), meetings_dir=campaign)
         shown = visible_text(cc.render(model, TODAY, TODAY.replace(day=1)))
         self.assertIn("We could not load the meeting dates, so some dates may be missing.", shown)
         self.assertIn("Nothing we could load No dates ahead among the ones we could load.", shown)
@@ -788,7 +803,6 @@ class Calendar(unittest.TestCase):
 
     def test_meetings_panel_option_and_route(self):
         from campaign_tool.records import admin_panel
-        from tests.records.export_console import serve_export
         from tests.records.test_console_copy import served
         campaign, _ = self.meetings_model([self.meeting()])
         with serve_export(self.project, RUN, actor="operator", system=False, meetings_dir=campaign) as server:

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from campaign_tool.records import console_board as cb, console_layout as layout
 from campaign_tool.records.outcomes import timeline as tl
-from tests.records.export_console import console_for, serve_export
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words
 
 RUN = "run_1"
@@ -87,7 +87,7 @@ class Base(unittest.TestCase):
 
     def live(self):
         (self.project / "run-outputs" / RUN).mkdir(parents=True, exist_ok=True)
-        return self.serve(console_for(self)(self.project, RUN, actor="op", system=False))
+        return self.serve(serve_export(self.project, RUN, actor="op", system=False))
 
     def rows(self, get, path, status=200):
         code, body = get(path)
@@ -96,8 +96,6 @@ class Base(unittest.TestCase):
 
 
 class TimelinePage(Base):
-    on_project = "test_timeline_preserves"  # compares the project with its export
-
     def test_timeline_combines_agencies_filters_then_pages(self):
         # Contract: one newest-first list over all agencies; each filter narrows it; unknown input is 400; the
         # filter applies before paging at 25 (PAGE_SIZE). Fails if filters run after paging, or a UTC day shifts a Pacific one.
@@ -398,21 +396,19 @@ class TimelinePage(Base):
             self.assertEqual(get("/timeline?" + query + "&page=2")[0], 400)
 
     def test_timeline_preserves_live_export_rows_and_escapes_summary(self):
-        # Contract: the page projects the pinned run only (live and export agree) and shows record text as text;
+        # Contract: the page projects the pinned run only and shows record text as text;
         # an unreadable timeline says so instead of showing an empty list.
         hostile = '<script>alert(1)</script> "q" & <img src=x onerror=1>'
         write(self.project, [request(ALPHA, 'R-"1"<b>', [event("call", "2026-11-03", hostile), event("sent", "2026-11-01")],
                                      name="<i>Alpha</i>"),
                              request(BETA, "R-2", [event("denial", "2026-11-02", "refused")])])
-        live_rows, live_body = self.rows(self.live(), "/timeline")
+        rows, body = self.rows(self.live(), "/timeline")
         for raw in ("<script>", "<img", "<i>Alpha", "<b>"):
-            self.assertNotIn(raw, live_body)
-        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &quot;q&quot; &amp; &lt;img src=x onerror=1&gt;", live_body)
-        export_rows, export_body = self.rows(self.serve(serve_export(self.project, RUN, actor="op", system=False)), "/timeline")
-        self.assertEqual(export_rows, live_rows)
-        self.assertEqual(len(live_rows), 3)
-        self.assertIn("export ", export_body)
-        self.assertNotIn("<form method=\"post\"", export_body)
+            self.assertNotIn(raw, body)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt; &quot;q&quot; &amp; &lt;img src=x onerror=1&gt;", body)
+        self.assertEqual(len(rows), 3)
+        self.assertIn("export ", body)
+        self.assertNotIn("<form method=\"post\"", body)
         # Unreadable timeline: named unavailable, no table, never a clean empty list.
         for case in ("missing", "stale", "malformed"):
             with self.subTest(case=case):

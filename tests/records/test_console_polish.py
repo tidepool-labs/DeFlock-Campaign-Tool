@@ -152,8 +152,6 @@ class RefusedReviewFormTests(ServerCase):
 
 
 class LandmarkAndNavTests(ServerCase):
-    on_project = ("test_banner", "test_phone")
-
     def get(self, path):
         return self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
 
@@ -165,9 +163,9 @@ class LandmarkAndNavTests(ServerCase):
             self.assertIn('<header><p class="notice">Private. Do not share or publish anything on this page.</p></header>', body)
             if path in TASK_SHELL:  # the task shell keeps the same strip inside Run details (AGE-3184)
                 self.assertRegex(body, r'<summary>About this data</summary><div class="data-age"[^>]*>'
-                                       r'Live project data</div>')
+                                       r'Last [^<]+</div>')
             else:
-                self.assertRegex(body, r'</header><div class="data-age"[^>]*>Live project data</div>')
+                self.assertRegex(body, r'</header><div class="data-age"[^>]*>Last [^<]+</div>')
             self.assertEqual(body.count('class="data-age"'), 1, path)
             self.assertEqual(page.count("<main"), 1, path)
 

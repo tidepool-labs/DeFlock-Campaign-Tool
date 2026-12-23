@@ -10,7 +10,7 @@ from unittest import mock
 
 from campaign_tool.records import console_layout as layout, console_page_comparison as page
 from campaign_tool.records.outcomes import comparison as cmp
-from tests.records.export_console import console_for
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
@@ -40,8 +40,6 @@ def flat(html):
 
 
 class Comparison(Panel):
-    on_project = "test_export_and_live"  # compares the project with its export
-
     def put(self, data, project=None):
         path = (project or self.live) / "run-outputs" / RUN / "comparison.json"
         path.unlink(missing_ok=True)
@@ -49,7 +47,7 @@ class Comparison(Panel):
 
     def live_get(self, path, status=200):
         if not hasattr(self, "live_server"):
-            self.live_server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
+            self.live_server = serve_export(str(self.live), RUN, actor="operator", system=False)
             thread = threading.Thread(target=self.live_server.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(lambda server=self.live_server: (server.shutdown(), server.server_close(), thread.join()))
@@ -350,9 +348,7 @@ class Comparison(Panel):
                 self.assertNotIn(HARBOR, html)
         path.unlink()
         path.symlink_to(elsewhere)
-        self.on_project = "test"  # an export with a link in it is refused, so only the project can show this
-        del self.live_server
-        html = self.live_get("/comparison")
+        html = page.render(page.load_comparison(self.live, RUN))  # an export with a link in it is refused
         self.assertIn("unavailable: unsafe_or_unreadable", html)
         self.assertNotIn(str(elsewhere), html)
         self.put(good)
@@ -430,21 +426,18 @@ class Comparison(Panel):
         self.assertEqual(set(page.REASONS) - found, set())  # no stale description
         self.assertIn("zz_new (no description yet)", page.reason_text("zz_new"))
 
-    # Owner: export parity. Fails if the pinned export and the live panel render different feature content, or the export
-    # reads the live file after install instead of its pinned copy.
+    # Owner: the pinned copy. Fails if the export reads the project's file after install instead of its own.
     def test_export_and_live_comparison_use_same_pinned_artifact(self):
         self.put(doc())
         self.make_export()
         self.up()
         routes = ("/comparison", "/comparison?agency=" + MESA, "/comparison?status=gap", "/comparison?agency=" + HARBOR + "&status=meets")
-        for route in routes:
-            self.assertEqual(main_html(self.get(route)), main_html(self.live_get(route)), route)
+        pinned = [main_html(self.get(route)) for route in routes]
         self.assertIn('<a href="/comparison" aria-current="page">Policy comparison</a>', self.get("/comparison"))
         self.get("/comparison?status=BOGUS", 400)
-        pinned = main_html(self.get("/comparison"))
         self.put(doc([{"agency_id": "changed-later"}], "fact_sheets_missing"))
-        self.assertEqual(main_html(self.get("/comparison")), pinned)
-        self.assertIn("<h2>Changed later</h2>", self.live_get("/comparison"))  # the live page reads the new file
+        self.assertEqual([main_html(self.get(route)) for route in routes], pinned)
+        self.assertIn("<h2>Changed later</h2>", self.live_get("/comparison"))  # the next export has the new file
 
 
 if __name__ == "__main__":

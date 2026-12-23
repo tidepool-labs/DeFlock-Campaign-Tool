@@ -361,7 +361,7 @@ class PacketPagePresentation(unittest.TestCase):
         self.assertEqual(driver._console_findings(self.paths), [self.paths.journal])
 
     def test_refuses_unapproved_page_presentation_even_with_exact_payload(self):
-        page = console_packets.render(str(self.paths.project), None)
+        page = console_packets.render(str(self.paths.project), None, self.source)
         for name, changed in (
             ("extra-style", page.replace("</head>", "<style>pre { color: navy }</style></head>", 1)),
             ("changed-style", page.replace("</style>", "pre { color: navy }</style>", 1)),

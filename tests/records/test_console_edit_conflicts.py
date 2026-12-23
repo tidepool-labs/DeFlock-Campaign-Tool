@@ -2,7 +2,8 @@
 from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq
-from tests.records.test_admin_panel import ServerCase, journal, sha
+from tests.records.export_console import exported
+from tests.records.test_admin_panel import RUN, ServerCase, journal, sha
 from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
 
 STALE_MARK = "STALE-TAB-SENTINEL"
@@ -10,7 +11,7 @@ FIELD = 'name="expected_revision"'
 
 
 class EditConflictTests(ServerCase):
-    on_project = ("test_both", "test_an_unsynced")
+    on_project = "test_an_unsynced"
 
     def save(self, revision, body, ident=None, review=True, **extra):
         fields = {"csrf_token": self.tok, "id": ident or self.draft_row["id"], "body": body,
@@ -194,12 +195,13 @@ class EditConflictTests(ServerCase):
             with self.subTest(path=path):
                 self.assertEqual(self.form_revision(path=path), "1")
                 page = self.http.send("GET", path)[2]
-                self.assertEqual(page.count(FIELD), 1)  # only the one pending edit form carries it
+                forms = 1 + page.count('action="/approvals/phone-approve"')  # an approval by phone is for this text too
+                self.assertEqual((page.count(FIELD), page.count(FIELD + ' value="1"')), (forms, forms))
                 for form in page.split("<form")[1:]:
-                    if 'action="/approvals/edit"' not in form:
+                    if 'action="/approvals/edit"' not in form and 'action="/approvals/phone-approve"' not in form:
                         self.assertNotIn(FIELD, form)
         self.assertNotIn(FIELD, self.http.send("GET", "/next-steps")[2])
-        self.assertNotIn(FIELD, ap.render_dashboard(self.load()))  # static snapshot stays form-free
+        self.assertNotIn(FIELD, ap.render_dashboard(self.load(**exported(self, self.project, RUN))))  # static snapshot stays form-free
 
 
 class ApprovalConflictTests(ServerCase):

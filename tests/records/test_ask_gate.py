@@ -1659,8 +1659,7 @@ class CurrentSource(Apply):
         self.assertEqual(ready.count("<p>To: "), 1)
         self.assertLess(ready.index("<h2>Ready for your review</h2>"), ready.index("<p>To: "))
         self.assertLess(ready.index("<p>To: "), ready.index('id="office-history"'))
-        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=None), \
-                mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=None):
+        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=None):
             bare = self.get("/review?id=" + self.pending_id)
         self.assertNotIn('class="ask-pair"', bare)
         self.assertEqual(bare.count("<p>To: "), 1)
@@ -1694,8 +1693,7 @@ class CurrentSource(Apply):
         self.assertIn('<textarea id="body" name="body"', box)
         self.assertIn('id="draft-editor"', box)
         self.assertIn("Turn down", box)
-        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=None), \
-                mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=None):
+        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=None):
             bare = self.get("/review?id=" + self.pending_id)
         self.assertNotIn('class="ask-pair"', bare)
         self.assertIn("<details open><summary>Review notes and other actions</summary>", bare)

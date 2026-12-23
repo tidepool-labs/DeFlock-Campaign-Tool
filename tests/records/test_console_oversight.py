@@ -15,7 +15,7 @@ from campaign_tool.records import console_oversight as co
 from campaign_tool.records import public_updates as pu
 from tests.records import test_console_board as tcb
 from tests.records import test_pipeline_health as tph
-from tests.records.export_console import serve_export
+from tests.records.export_console import exported, serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
         self.report = str(self.target / "run-report.json")
 
     def model(self, **kw):
-        return co.load(self.project, tcb.RUN, self.report, now=NOW)
+        return co.load(**exported(self, self.project, tcb.RUN, NOW), run_report_path=self.report)
 
     def put_lines(self, *cands, hold=False, post=False):
         pu.init(self.project)
@@ -190,14 +190,14 @@ class ScreenE(Base):
         stuck = {s["request_id"]: s for s in co.stuck_requests(self.model())}
         self.assertIn("R-1", stuck)  # ball in our court, last dated event weeks old
         self.assertNotIn("R-3", stuck)  # closed
-        later = co.load(self.project, tcb.RUN, self.report, now=datetime(2026, 9, 21, 12, 0, tzinfo=timezone.utc))
+        later = co.load(**exported(self, self.project, tcb.RUN, datetime(2026, 9, 21, 12, 0, tzinfo=timezone.utc)), run_report_path=self.report)
         self.assertNotIn("R-1", {s["request_id"] for s in co.stuck_requests(later)})  # not yet idle 72 h
 
     def test_pending_approvals_by_age(self):
         row = {"id": "a" * 64, "kind": "followup-missing-records", "agency_id": "alpha-pd", "request_id": "R-2",
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         rows = [row, dict(row, id="b" * 64, created_at="2026-11-05T09:00:00Z"), dict(row, id="c" * 64, status="approved")]
-        with mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+        with mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
             m = self.model()
         self.assertEqual(co.pending_approvals(m), [])  # neither reply has evidence
         m["queue"]["ready_mail"] = {r["id"] for r in rows}
@@ -216,7 +216,7 @@ class ScreenE(Base):
         self.assertIn("Download links that expire within 14 days: not known", page)
         self.assertIn("links: unavailable (", page)  # the code stays under Technical details
         self.assertIn("R-1", page)
-        no_report = co.load(self.project, tcb.RUN, None, now=NOW)
+        no_report = co.load(**exported(self, self.project, tcb.RUN, NOW))
         self.assertEqual(no_report["runs"]["code"], "run_report_not_configured")
         page = co.render_oversight(no_report)
         self.assertIn("Updates: not known. The update history could not be read.", page)
@@ -262,7 +262,7 @@ class ScreenE(Base):
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         rows = [row, dict(row, id="b" * 64, created_at=None, kind="unknown-kind"),
                 dict(row, id="c" * 64, created_at=None, kind="reminder-no-response")]
-        with mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+        with mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
             m = self.model()
         m["queue"]["ready_mail"] = {r["id"] for r in rows}
         page = co.render_oversight(m)
@@ -285,7 +285,7 @@ class ScreenE(Base):
         other = dict(letter, id="c" * 64, kind="followup-missing-records")
         for rows in ([letter, other], [other, letter]):
             with self.subTest(first=rows[0]["kind"]), \
-                    mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+                    mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
                 m = self.model()
                 m["queue"]["ready_mail"] = {r["id"] for r in rows}
                 page = co.render_oversight(m)
@@ -303,7 +303,7 @@ class ScreenE(Base):
         row = {"id": "a" * 64, "kind": "followup-missing-records", "agency_id": "alpha-pd", "request_id": "R-2",
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         rows = [row, dict(row, id="b" * 64, kind="unknown-kind")]
-        with mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+        with mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
             m = self.model()
         m["queue"]["ready_mail"] = {r["id"] for r in rows}
         page = co.render_oversight(m)  # the letters lead the task box; past due is now just another list
@@ -334,7 +334,7 @@ class ScreenE(Base):
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         for rows, other in (([row, dict(row, id="b" * 64)], False),
                             ([dict(row, id="c" * 64, kind="unknown-kind"), row], True)):
-            with self.subTest(other=other), mock.patch.object(co.approval_queue, "load_queue", return_value=rows):
+            with self.subTest(other=other), mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
                 m = self.model()
                 m["queue"]["ready_mail"] = {r["id"] for r in rows}
                 page = co.render_oversight(m)
@@ -572,7 +572,7 @@ class ScreenF(Base):
         self.put_lines(candidate())
         with open(self.project / pu.JOURNAL, "ab") as f:
             f.write(b'{"schema": "records-public-')
-        self.assertEqual(len(self.model()["public"]["lines"]), 1)
+        self.assertEqual(len(co._load_public(self.project)["lines"]), 1)  # what an export is made with
 
 
 class Server(Base):

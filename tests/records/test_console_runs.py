@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_page_runs as page, console_runs_model as model
+from campaign_tool.records import console_page_runs as page, console_runs_model as model
 from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_snapshot import RUN, Panel
@@ -259,8 +259,8 @@ def fetch(server, path):
 
 
 class RunHistoryPages(Panel):
-    # Owner: both console modes share one reader. Fails if the export (pinned) and live panels render different rows,
-    # the page is not registered in More, or it answers a query string.
+    # Owner: the page on an export. Fails if a row or the count of unread reports is lost, the page is not registered in
+    # More, or it answers a query string.
     def test_export_and_live_modes_render_the_same_rows(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -271,22 +271,15 @@ class RunHistoryPages(Panel):
             (reports / (data["run_id"] + ".json")).write_text(json.dumps(data))
         (reports / "run_20261101T000000Z_deadbeef.json").write_text("[]")
         report = str(reports.parent / "run-report.json")
-        live = ap.build_server(str(self.live), "run_1", actor="operator", system=False, run_report_path=report)
-        thread = threading.Thread(target=live.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (live.shutdown(), live.server_close(), thread.join()))
         self.make_export()
         self.up(run_report_path=report)
-        pages = []
-        for server in (live, self.server):
-            status, html = fetch(server, "/runs")
-            self.assertEqual(status, 200)
-            self.assertEqual(fetch(server, "/runs?x=1")[0], 404)
-            self.assertIn('<a href="/runs" aria-current="page">Run history</a>', html)
-            pages.append(re.findall(r"<table.*?</table>|Reports not shown: \d+", html, re.S))
-        self.assertEqual(pages[0][0].count("<tr>"), 4)  # header row + 3 valid rows
-        self.assertEqual(pages[0], pages[1])
-        self.assertIn("Reports not shown: 1", pages[0])
+        status, html = fetch(self.server, "/runs")
+        self.assertEqual(status, 200)
+        self.assertEqual(fetch(self.server, "/runs?x=1")[0], 404)
+        self.assertIn('<a href="/runs" aria-current="page">Run history</a>', html)
+        shown = re.findall(r"<table.*?</table>|Reports not shown: \d+", html, re.S)
+        self.assertEqual(shown[0].count("<tr>"), 4)  # header row + 3 valid rows
+        self.assertIn("Reports not shown: 1", shown)
         unconfigured = serve_export(self.live, RUN, actor="operator", system=False)
         thread = threading.Thread(target=unconfigured.serve_forever, daemon=True)
         thread.start()

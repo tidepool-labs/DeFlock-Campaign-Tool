@@ -3,10 +3,11 @@ import json
 import re
 import threading
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest import mock
 
 from campaign_tool.records import console_settings as cs, console_snapshot, public_updates as pu, public_packets as pp
-from tests.records.export_console import serve_export
+from tests.records.export_console import exported, serve_export
 from tests.records.test_admin_panel import Base, Http, RUN
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_model import RUN as MODEL_RUN
@@ -17,13 +18,17 @@ UNREAD_DRAFTS = 'The drafts folder settings could not be read, so approved lette
 
 
 class SettingsTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.outputs.parent.mkdir(parents=True)  # no export without its run
+
     def snapshot(self):
         return {str(p.relative_to(self.project)): p.read_bytes()
                 for p in self.project.rglob('*') if p.is_file()}
 
     def render(self, drafts=None, source=None):
         before = self.snapshot()
-        html = cs.render(self.project, drafts, source=source)
+        html = cs.render(self.project, drafts, source=source or exported(self, self.project, RUN)["source"])
         self.assertEqual(self.snapshot(), before)
         self.assertNotIn('<form', html)
         self.assertEqual(banned_words(html), [])  # every variant in plain words (AGE-3184); codes only in Technical details
@@ -36,7 +41,7 @@ class SettingsTests(Base):
         self.assertNotIn('class="task-primary"', html)  # a read-only page has no main button
 
     def test_approval_anchor_status_for_a_live_source_sits_in_run_details_and_keeps_sending_markup(self):
-        html = self.render()
+        html = self.render(source=SimpleNamespace(public_updates_switch=lambda: 'OFF', packets_switch=lambda: 'OFF', mail_drafts=list))
         fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
         self.assertLess(html.index('<details class="run-details">'), html.index(fragment))
         self.assertIn('<h2>Your approvals</h2><p>%s</p>' % cs._UNPINNED, html)
@@ -63,7 +68,7 @@ class SettingsTests(Base):
         html = self.render()
         for text in ('not given to the console', '<dt>Public updates</dt><dd>Off</dd>',
                      '<dt>Update packets</dt><dd>Off</dd>', 'Public status lines switch: OFF',
-                     'records public-updates off', 'records public-packets enable', 'followup-settings.json'):
+                     'records public-updates off', 'records public-packets enable', cs.NO_SAVED_REMINDERS):
             self.assertIn(text, html)
         self.assertNotIn(str(self.project), html)
 
@@ -107,9 +112,11 @@ class SettingsTests(Base):
         # line; an unreadable log claims neither; a console setting keeps its own line. Fails if the box says "Not
         # set up" while the log shows copies in Drafts, claims a copy the log does not show, or promises the next
         # records update puts letters there.
-        class Placed(console_snapshot.LiveSource):
-            def __init__(self, project, rows=(), error=None):
-                super().__init__(project)
+        pin = exported(self, self.project, RUN)["source"].pin
+
+        class Placed(console_snapshot.SnapshotSource):
+            def __init__(self, rows=(), error=None):
+                super().__init__(pin)
                 self.rows, self.error = list(rows), error
 
             def mail_drafts(self):
@@ -149,19 +156,19 @@ class SettingsTests(Base):
             for rows, line in cases:
                 for order in (1, -1):
                     with self.subTest(rows=rows, order=order):
-                        box = self.drafts_box(self.render(source=Placed(self.project, rows[::order])))
+                        box = self.drafts_box(self.render(source=Placed(rows[::order])))
                         self.assertIn('<p>%s</p>' % line, box)
                         self.assertIn('Drafts settings file: not given.', box)
                         self.assertNotIn('Set up.', box)
                         self.assertNotIn('next records update', box)
                         self.assertNotIn('go to your email Drafts', box)
-            box = self.drafts_box(self.render(source=Placed(self.project, error=cs.mail_drafts.MailDraftError('x'))))
+            box = self.drafts_box(self.render(source=Placed(error=cs.mail_drafts.MailDraftError('x'))))
             self.assertIn('<p>Approved letters are not put in your email Drafts right after you approve. We could not '
                           'read whether a records update put any there.</p>', box)
             self.assertNotIn(old, box)
             self.assertNotIn(goes, box)
             # A console setting keeps its own line whatever the log shows.
-            box = self.drafts_box(self.render(drafts=self.project / 'missing.json', source=Placed(self.project, [copy()])))
+            box = self.drafts_box(self.render(drafts=self.project / 'missing.json', source=Placed([copy()])))
             self.assertIn('<p>%s</p>' % UNREAD_DRAFTS, box)
             self.assertNotIn(goes, box)
 
