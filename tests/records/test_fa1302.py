@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.fixtures.fa1302.boundary import Boundary, REPO, WORKER, child_env, checked_output
+from campaign_tool.records.original_store import message_id
 
 PREFLIGHT = '''            if (not isinstance(source.get("account"), str)
                     or not isinstance(source.get("folder"), str)):
@@ -89,7 +90,7 @@ class Fixture(unittest.TestCase):
         con.row_factory = sqlite3.Row
         try:
             rows = [dict(row) for row in con.execute("SELECT * FROM occurrences ORDER BY rowid")]
-            mail = next(row for row in rows if row["id"] == self.module.message_id(
+            mail = next(row for row in rows if row["id"] == message_id(
                 ("synthetic-adopt-account", "Adoption", "900", "11")))
             raw = json.dumps(source)
             if expected:
