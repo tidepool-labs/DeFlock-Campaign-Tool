@@ -181,6 +181,20 @@ class E2EProofTests(unittest.TestCase):
         self.assertEqual((step["status"], step["code"]), ("warn", "NO_NEXT_STEPS_FOR_THIS_MESSAGE"))
         self.assertEqual((report["result"], report["manual_steps"]), ("PASS", []))
 
+    def test_a_reply_that_a_person_must_route_is_named_as_that(self):
+        outcomes = self.tmp / "run-outputs" / "run-1" / "outcomes"
+        outcomes.mkdir(parents=True)
+        (outcomes / "received-items.json").write_text(json.dumps(
+            {"schema": e2e_proof.received_items.SCHEMA, "run_id": "run-1", "items": []}))
+        route = {"agency_key": "a", "request_id": "r", "handled_by": "manual", "pattern": None, "extra_patterns": [],
+                 "asks_for": []}
+        with mock.patch.object(e2e_proof.followup_route, "route_run", return_value=[route]), \
+                mock.patch.object(e2e_proof.approval_queue, "load_queue", return_value=[]):
+            status, code, detail = e2e_proof._followup_check(
+                self.tmp, "run-1", {"agency_id": "a", "request_id": "r", "autonomy": "draft"})
+        self.assertEqual((status, code, detail["requests"][0]["status"]),
+                         ("warn", "FOLLOWUP_MANUAL_REVIEW_REQUIRED", "manual"))
+
     def test_unfinished_work_codes_and_clean_counts(self):
         def extract(**counts):
             return {"stage": "extract", "status": "warn", "code": None, "detail": {

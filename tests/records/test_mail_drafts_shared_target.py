@@ -102,6 +102,10 @@ class SharedTargetTests(Base):
         self.assertNotIn(unresolved["id"], {p["queue_id"] for p in md.placements(self.project)})
         self.assertNotIn(review_copy["id"], {p["queue_id"] for p in md.placements(self.project)})
 
+    def test_letters_without_a_stored_agency_message_share_no_target(self):
+        a, _ = self.add("reply-extension"), self.add("fee-reply")
+        self.assertEqual(self.place(only_id=a["id"], only_revision=a["revision"]), PLACED_ONE)
+
     def test_a_competitor_already_placed_is_not_a_competitor_like_the_preview(self):
         self.build_ledger()
         b = self.add("fee-reply")

@@ -67,6 +67,12 @@ class StampTests(ArrivalCase):
             thread.join()
         self.assertEqual(len(arrival.pending(self.runtime)), 24)
 
+    def test_two_stamps_of_one_moment_are_both_kept(self):
+        with mock.patch.object(arrival, "_utc_now", return_value=arrival._utc_now()):
+            names = {arrival.stamp(self.runtime, "drop-folder", ref) for ref in (REF_A, REF_B)}
+        self.assertEqual(len(names), 2)
+        self.assertEqual({p["ref"] for p in arrival.pending(self.runtime)}, {REF_A, REF_B})
+
     def test_invalid_inputs_are_refused_with_fixed_codes(self):
         self.assertEqual(self.code(arrival.stamp, self.runtime, "email", REF_A), "ARRIVAL_SOURCE_INVALID")
         for ref in ("", "abc", REF_A.upper(), REF_A + "0", "x" * 64, None):
