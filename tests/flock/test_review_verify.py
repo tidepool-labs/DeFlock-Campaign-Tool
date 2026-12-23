@@ -352,19 +352,20 @@ class FlockReviewVerifyTest(unittest.TestCase):
     def test_no_report_comes_back_when_what_may_be_shown_changes_during_the_build(self):  # AGE-7997
         with self.finished() as (config, p, saved, _):
             report, script, before = p["CO"] / "report", self.tmp / "engine/tools/flock_report.py", self.tmp / "before"
-            plain, settings, text, start = script.read_text(), config.read_bytes(), saved.read_bytes(), 'if __name__ == "__main__":\n'
+            plain, settings, text, end = script.read_text(), config.read_bytes(), saved.read_bytes(), "    sys.exit(main())\n"
             shutil.copytree(p["out"], before)
             edit = "p = Path(%r); p.write_text(p.read_text().replace(%r, %r, 1)); "
             for name, path, old, new in (("denied", config, '"review": {', '"review": {"report_denylist": ["document 1"], '),
                                          ("disputed", p["CO"] / "VERIFY.csv", "R002,agree", "R002,disagree"),
                                          ("rewritten", p["CO"] / "FINDINGS.csv", "R002", "R902"),
                                          ("unreadable", config, "{", "")):
-                with self.subTest(name):  # the build reads after this, stops at the text state and never asks what else is new
+                with self.subTest(name):  # the build has stopped at the text state; only then this changes
                     self.assertIn(old, path.read_text())
-                    script.write_text(plain.replace(start, start + "    " + edit % (str(path), old, new) + "os.unlink(%r)\n" % str(saved)))
+                    self.assertEqual(plain.count(end), 1)
+                    script.write_text(plain.replace(end, "    os.unlink(%r); code = main(); " % str(saved) + edit % (str(path), old, new) + "sys.exit(code)\n"))
                     code, out = tool("run", config, full=True)
                     self.assertEqual((code, "stage report failed rc=1" in out, report.exists(), self.kept_copies(p)), (1, True, False, 1), out)
-                    self.assertIn("\nconfig: ", (p["out"] / ".review/logs/report.log").read_text())
+                    self.assertIn("\nconfig: review.text_state_file ", (p["out"] / ".review/logs/report.log").read_text())
                     script.write_text(plain)
                     config.write_bytes(settings)
                     saved.write_bytes(text)
