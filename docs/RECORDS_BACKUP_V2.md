@@ -41,28 +41,28 @@ Additional real schema adapters and exhaustive semantic inventories are NOT supp
 by this candidate. Profile authors are trusted engine callers, not untrusted JSON.
 SELECT queries are bounded and query-only, not a general untrusted plugin interface.
 
-### Immutable resolution policy closure (T4B S4)
+### Immutable resolution policy closure
 
 An optional `resolution_policy` file role extends the existing v2 format without
 changing its required baseline roles. Every declared file under
 `resolution-policies/` must be included with this role and an explicit
 `expected_sha256`; the immediate parent must be `resolution-policies` and the
 basename must equal that digest. Excluding, relabelling or failing to pin a policy
-is refused, even before the first resolution row exists. A configured policy is
-represented by an explicit Store declaration; configuration discovery is not
-implemented here. Unknown files/directories still fail the exact inventory.
+is refused, even before the first resolution row exists. Unknown
+files/directories still fail the exact inventory.
 
 For each nonempty `original_resolutions` table, a fixed snapshot reader checks the
 installed, unchanged `original_resolution_v1` schema/trigger pin (Option B), payload
 identity and column bindings, independently of caller-supplied closure SELECTs.
 It adds required references for the payload's `blobs/<original-sha>`,
 `resolution-policies/<policy-sha>` and the hash-addressed receipt in the same
-historical output root (`verification-receipts/` for mail, `local-capture-receipts/`
-for local capture). These references must resolve to included stores with the
-correct role, exact historical path and copied hash. Caller SQL cannot silently
-omit these dependencies. Both the historical policy that created a resolution and
-any separately configured successor policy must be retained. Original baseline
-ledger, intake catalog, receipt and review closure requirements remain in force.
+historical output root (`local-capture-receipts/` for a local capture; a portal
+or document-drop resolution has no policy file). These references must resolve to
+included stores with the correct role, exact historical path and copied hash.
+Caller SQL cannot silently omit these dependencies. A row that says a mail policy
+settled it is refused (`resolution_backup_payload_invalid`): nothing writes one.
+Original baseline ledger, intake catalog, receipt and review closure requirements
+remain in force.
 
 The same checks run in `verify_v2` (including release verification of such a set)
 and before `restore_v2` creates its destination. Missing/tampered policies,
@@ -75,8 +75,7 @@ existing v2 profiles and archives retain their previous behavior. V1 is unchange
 
 These are dependency-consistency checks, not semantic approval of a policy,
 verification receipt, occurrence or owner authorization. Other application
-dependencies still require caller completeness review. There is no new apply
-path, adoption-config loader, operational backup adapter or release CLI.
+dependencies still require caller completeness review.
 
 The unattended `run_stages._backup_under_lock` pre-adoption step
 (`backup_adoption_dbs`) snapshots only ledger and intake databases. It is NOT full

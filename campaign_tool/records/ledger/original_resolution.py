@@ -12,15 +12,13 @@ from contextlib import closing
 from pathlib import Path
 from . import store
 from .migrations import original_resolution_v001 as migration
-from . import original_resolution_mail as mail
 
 KEY = "extension:" + migration.NAME
 SCHEMA_HASH = hashlib.sha256(migration.SQL.encode()).hexdigest()
 FIELDS = {"schema", "original_sha256", "declaration_sha256", "policy_sha256",
           "capture_receipt_sha256", "capture_occurrence_id", "byte_length",
           "role", "scope", "storage_path"}
-MAIL_FIELDS = mail.MAIL_FIELDS
-MAIL_SCHEMA = mail.MAIL_SCHEMA
+MAIL_SCHEMA = "original_resolution_mail_export_v1"  # nothing writes it; a row that carries it is refused
 PORTAL_SCHEMA = "original_resolution_portal_v1"
 DOCUMENT_SCHEMA = "original_resolution_document_drop_v1"
 
@@ -93,14 +91,16 @@ def _named_row(con, sql, parameters):
         cursor.close()
 
 
-def effective_original(con, subject, *, output_root=None, mail_policy=None):
-    """Read an overlay, failing closed for mail without trusted caller context.
+def decode(raw):
+    """Strict JSON of a stored payload: a repeated key, a NaN or too deep nesting is a ValueError."""
+    from ..intake import local_capture
+    try:
+        return local_capture.decode(raw)
+    except RecursionError:
+        raise ValueError("original_resolution_payload_mismatch") from None
 
-    output_root is the installed intake output root, never inferred from a row.
-    mail_policy is the trusted, hash-pinned policy that created this binding;
-    a row's policy hash alone must never select or approve its own trust root.
-    Local-capture v1 and unresolved declarations need neither new argument.
-    """
+
+def effective_original(con, subject):
     declaration = _named_row(con, "SELECT * FROM originals WHERE sha256=?", (subject,))
     if declaration is None:
         return None
@@ -111,12 +111,10 @@ def effective_original(con, subject, *, output_root=None, mail_policy=None):
     if row is None:
         return original
     try:
-        payload = mail.decode(row["payload_json"])
+        payload = decode(row["payload_json"])
     except ValueError:
         raise ValueError("original_resolution_payload_mismatch") from None
-    if type(payload) is dict and payload.get("schema") == MAIL_SCHEMA:
-        return mail.effective(con, subject, original, row, payload,
-                              output_root=output_root, policy=mail_policy)
+    require(type(payload) is not dict or payload.get("schema") != MAIL_SCHEMA, "resolution_policy_invalid")
     require(type(payload) is dict and set(payload) == FIELDS
             and payload["schema"] in (migration.NAME, PORTAL_SCHEMA, DOCUMENT_SCHEMA) and payload["original_sha256"] == subject,
             "original_resolution_payload_mismatch")
@@ -205,13 +203,6 @@ def _append_declared(con, schema, policy_sha256, subject, capture_receipt_sha256
     _insert(con, payload, identity)
     effective_original(con, subject)
     return identity
-
-
-def append_mail_export(con, *, subject, policy, verification_receipt_sha256, occurrence_id, storage_path, output_root):
-    """Backend-only, inside its root-locked write transaction; never a CLI route."""
-    return mail.append(con, subject=subject, policy=policy,
-                       verification_receipt_sha256=verification_receipt_sha256,
-                       occurrence_id=occurrence_id, storage_path=storage_path, output_root=output_root)
 
 
 def append_initial(con, *, subject, policy_sha256, capture_receipt_sha256,
