@@ -1,5 +1,4 @@
 """Small synthetic WP4 -> actual WP1 overlay tests; no corpus promotions."""
-import hashlib
 import importlib
 import importlib.util
 import json
@@ -9,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from campaign_tool.records import extraction_ledger as reader, extraction_routes as routes
-from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter,ExtractionBindingError,canonical,sha,MAX_UNITS
+from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter,ExtractionBindingError,sha
 from tests.records import ocr_fixtures
 
 

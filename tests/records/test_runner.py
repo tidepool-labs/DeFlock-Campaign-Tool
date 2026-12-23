@@ -243,9 +243,10 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'attestation_blocked'):self.invoke()
     def test_release_mode_without_export_proof_refused(self):
         _,checker=self.attested({});self.profile['mode']='release';self.write_profile()
-        with self.assertRaisesRegex(ValueError,'release_export_proof_missing'):
+        with self.assertRaisesRegex(ValueError,'runner_failed_redacted'):
             core.run(self.root,self.profile_path,Transcript(self.scopes,self.uids,self.receipt),self.backend,{},
                      runtime_provider=lambda:self.runtime,clock=lambda:self.time,attestation_verifier=checker)
+        self.assertEqual(self.query('SELECT status FROM runner_runs'),[('failed',)])
         self.assertEqual(self.query('SELECT count(*) FROM runner_messages'),[(0,)])
     def test_record_boolean_is_not_independent_attestation(self):
         self.attested({'verified':True})
@@ -253,9 +254,11 @@ class RunnerTests(unittest.TestCase):
     def test_trusted_verifier_must_match_exact_artifact_and_runtime(self):
         path,checker=self.attested({})
         self.assertEqual(attestation.assess(self.profile,self.runtime,checker)['state'],'independently_verified')
-        other={**self.runtime,'code_sha256':'0'*64}
-        self.assertEqual(attestation.assess(self.profile,other,lambda *a:True)['state'],'unverified')
-        path.write_bytes(path.read_bytes()+b' ');self.assertEqual(attestation.assess(self.profile,self.runtime,checker)['state'],'unverified')
+        for field in ('code_sha256','image_digest'):
+            self.assertEqual(attestation.assess(self.profile,{**self.runtime,field:'0'*64},lambda *a:True)['state'],'unverified')
+        path.write_bytes(path.read_bytes()+b' ')
+        for verifier in (checker,lambda *a:True):
+            self.assertEqual(attestation.assess(self.profile,self.runtime,verifier)['state'],'unverified')
     def test_scheduler_templates_are_explicit_preparation_only(self):
         directory=Path(core.__file__).parent/'templates'
         timer=(directory/'records.timer.in').read_text();service=(directory/'records.service.in').read_text()
