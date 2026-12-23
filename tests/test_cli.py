@@ -60,7 +60,7 @@ class StarterCLITests(unittest.TestCase):
             "schema_version": 1, "name": "Synthetic Campaign",
             "county": "Synthetic County", "state": "CA",
         })
-        self.assertEqual([p.name for p in self.root.iterdir()], ["campaign.json"])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["campaign.json", "private"])
 
     def test_init_rejects_blank_names_counties_and_invalid_states(self):
         cases = [(field, value) for field in ("name", "county")
@@ -79,6 +79,7 @@ class StarterCLITests(unittest.TestCase):
                             else "Missing campaign field: " + field)
                 self.assertIn(expected, result.stderr)
                 self.assertFalse((root / "campaign.json").exists())
+                self.assertFalse((root / "private").exists())
 
     def test_a_folder_of_the_older_init_still_starts_a_records_project(self):
         self.initialize()

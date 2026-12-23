@@ -85,7 +85,7 @@ class AroundTheWorkTests(Base):
     def test_init_creates_owner_only_files_whatever_the_umask(self):
         camp = self.base / "camp"
         self.assertEqual(self.init(camp).returncode, 0)
-        self.assertEqual([oct(p.stat().st_mode & 0o777) for p in (camp, camp / "campaign.json")], ["0o700", "0o600"])
+        self.assertEqual([oct(p.stat().st_mode & 0o777) for p in (camp, camp / "campaign.json", camp / "private")], ["0o700", "0o600", "0o700"])
 
     def test_an_error_hides_control_letters_and_keeps_readable_ones(self):
         (self.base / "file").write_text("")
