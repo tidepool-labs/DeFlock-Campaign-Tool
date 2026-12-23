@@ -2,7 +2,7 @@ import argparse, contextlib, csv, hashlib, importlib.util, io, json, os, random,
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.flock.test_report import LINE1
+from tests.flock.test_report import LINE1, bind_annex, checked
 from tests.flock.test_review import FIX, ROOT, WAITS, make_review, mark_all, tool, write_stub
 
 VERIFY = ROOT / "tools" / "flock_review_verify.py"
@@ -264,6 +264,43 @@ class FlockReviewVerifyTest(unittest.TestCase):
             self.assertEqual(before[stage]["outputs"], after[stage]["outputs"], stage)
         self.assertNotEqual(before["report"]["fp"], after["report"]["fp"])
         self.assertIn("28 report run failed", tool("status", config)[1])
+
+    def test_derived_counts_only_invalidate_the_report_stage(self):
+        config, p, code, out = self.reach_verify()
+        self.assertEqual(code, 3, out)
+        self.write_verify(p)
+        self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+        self.assertEqual(tool("run", config, full=True)[0], 3)
+        shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
+        self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        state = p["out"] / "REVIEW-STATE.json"
+
+        def stages():
+            return json.loads(state.read_text())["stages"]
+
+        before = stages()
+        original_config = config.read_bytes()
+        path = self.tmp / "annex.json"
+        bind_annex(config, path)
+        self.assertIn("28 report run stale (inputs changed)", tool("status", config)[1])
+        code, out = tool("run", config, full=True)
+        self.assertEqual((code, out.count("rc=")), (0, 1), out)
+        self.assertIn("stage report done rc=0", out)
+        self.assertEqual(checked(config)[0], 0)
+        self.assertIn("stage report cached", tool("run", config, full=True)[1])
+
+        path.write_bytes(path.read_bytes().replace(b'"workbook_rows": 42', b'"workbook_rows": 43'))
+        self.assertIn("28 report run stale (inputs changed)", tool("status", config)[1])
+        code, out = tool("run", config, full=True)
+        self.assertEqual((code, out.count("rc=")), (1, 1), out)
+        self.assertIn("stage report failed rc=1", out)
+        self.assertFalse((p["CO"] / "report" / "REPORT-DRAFT.md").exists())
+        config.write_bytes(original_config)
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        after = stages()
+        self.assertEqual(after.pop("report")["outputs"], before.pop("report")["outputs"])
+        self.assertEqual(after, before)
 
     def test_report_fail_closed_and_recovers(self):
         config, p, _, out = self.reach_verify({"inventory": 'ONLY = "yes"'}, ids=None)  # the cited record is analysis-only; the config lists none

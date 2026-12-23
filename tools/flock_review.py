@@ -177,6 +177,13 @@ def listing(path):  # (relpath, size, mtime_ns) of one external input root
     return [str(path), [[str(p.relative_to(path)), p.stat().st_size, p.stat().st_mtime_ns] for p in files] if path and path.exists() else "missing"]
 def external(c, sid):
     fi = c["cfg"][FI]
+    if sid == "report" and "private_report_derived_counts" in c["cfg"]:
+        tool = _tool("flock_report")
+        try:
+            _, sha = tool.derived_counts(c["cfg"], c["slug"])
+        except tool.Fail:
+            sha = "invalid"  # a previously done report cannot stay cached with missing, changed or unsafe input
+        return [c["cfg"][tool.DERIVED_KEY], sha]
     if sid == "inventory":
         items = [e for k in ("record_roots", "ocr_text_dirs", "extra_sources") for e in fi.get(k) or []]
         paths = [e.get("path") if isinstance(e, dict) else e for e in items] + [fi.get("portal_manifest"), fi.get("source_manifest")]
@@ -228,7 +235,8 @@ def evaluate(c, state, dig, i):  # -> (state, reason, fp); dig gains the stage's
     sid, kind, deps = STAGES[i]
     if sid in c["skip"]: return dig.update({sid: SKIP}) or ("skip", None, None)
     if any(d not in dig for d in deps): return "pending", None, None
-    fp, rec = fingerprint(c, i, dig, state), state["stages"].get(sid) or {}
+    parts, rec = fingerprint_parts(c, i, dig, state), state["stages"].get(sid) or {}
+    fp = digest(parts)
     if kind == "wait":
         mark = rec.get("mark")
         why = "not marked" if not mark else "changed since mark" if {str(p): fhash(p) for p in wait_files(c, sid)} != mark["files"] \
@@ -238,7 +246,9 @@ def evaluate(c, state, dig, i):  # -> (state, reason, fp); dig gains the stage's
         return dig.update({sid: digest({str((c["RUN"] / "VERIFY.json").relative_to(c["CO"])): fhash(c["RUN"] / "VERIFY.json")})}) or ("done", None, fp)
     later = later_outputs(c, state, i)
     if txn_pending(c, sid): return ("stale" if rec else "pending"), "review transaction pending", fp
-    if rec.get("status") == "done" and rec.get("fp") == fp \
+    # Do not reuse even a matching fingerprint if a receipt went missing before the prior build and reappeared during it.
+    invalid_receipt = sid == "report" and parts["external"] is not None and parts["external"][1] == "invalid"
+    if not invalid_receipt and rec.get("status") == "done" and rec.get("fp") == fp \
             and all(root(c, i) / rel in later or out_ok(c, i, rel, h) for rel, h in rec.get("outputs", {}).items()):
         return dig.update({sid: digest(rec["outputs"])}) or ("done", None, fp)
     return ("failed" if rec.get("status") == "failed" else "stale" if rec else "pending"), None, fp

@@ -114,6 +114,14 @@ class FlockReportRegionTest(unittest.TestCase):
         self.assertEqual(sources[0]["label"], "Request REQ-101, document 2002 (North records index), page 3, 4, 5")
         self.assertEqual(text.count("OCR text"), 1)
 
+    def test_private_counts_do_not_enter_regional_output(self):
+        ag, matrix, out = self.two()
+        self.assertEqual(self.run_region(ag, matrix, out), (0, HAPPY, ""))
+        config = ag[A][0]
+        base.bind_annex(config, self.tmp / "annex.json")
+        self.assertEqual(base.build(config)[0], 0)
+        self.assertEqual(self.run_region(ag, matrix, out, "--check")[0], 0)  # both files byte-identical
+
     def test_stale_agency_excluded(self):
         ag, matrix, out = self.two()
         draft = ag[A][1]["CO"] / "report" / "REPORT-DRAFT.md"

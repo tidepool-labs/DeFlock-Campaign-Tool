@@ -6,6 +6,7 @@
       records-text-state-v1 JSON. Each cited record not text_reviewed in it is labelled on its bullet, its Sources line and
       as SOURCES.json text_state, e.g. "(OCR text, not visually reviewed)"; a record it does not list says "(text state not
       recorded)". Inclusion is unchanged. Without the key a report makes no claim about text state; bad file: config error.
+  Optional private_report_derived_counts: one agency's approved counts-only JSON (see docs/RECORDS-ANALYSIS-LANE.md).
   region --matrix DIR --agency SLUG=CONFIG ... --out DIR [--replace]   (private REGION-REPORT-DRAFT.md + SOURCES.json from
       COMPARE-MATRIX.csv; one --agency per matrix column; an agency whose report is stale or missing is excluded, counted only)
   region --check --matrix DIR --agency SLUG=CONFIG ... --out DIR   (read-only: both region files vs a fresh build, each
@@ -42,6 +43,8 @@ KEY = ("Verdict key. Met: the cited text or records show the requirement is sati
 EMAIL, PHONE, PLATE, GROUP = privacy.EMAIL, privacy.PHONE, privacy.PLATE, re.compile(r"\[([^\[\]]*)\]")
 REF = re.compile(r"([a-z]+/[^#]+)#L(\d+)~")  # a file reference in other_refs: root/file#Lline~quoted text
 COUNTS = ("included", "verified_agree", "unchecked", "withheld_analysis_only", "withheld_verify", "sources")
+DERIVED_KEY, DERIVED_KIND, DERIVED_MAX = "private_report_derived_counts", "derived-counts", 4096
+SHA256 = re.compile(r"[0-9a-f]{64}")
 class Fail(Exception): pass
 def P(value): return Path(os.path.expanduser(value)).resolve() if isinstance(value, str) and value.strip() else None
 def under(path, root): return path == root or root in path.parents
@@ -77,7 +80,7 @@ def context(config, out):
         raise Fail("out: is inside the repository")
     if not ((co / "VERIFY.csv").is_file() and (co / "VERIFY-PLAN.json").is_file()):
         raise Fail("verify: missing (run the G2 verify first)")
-    return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out,
+    return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out, "derived": derived_counts(cfg, slug),
             "deny": [s for d in deny for s in d or ()], "ts": text_state(rv["text_state_file"]) if "text_state_file" in rv else None}
 TEXT_STATES, TS_MAX = ("text_reviewed", "ocr_flagged", "ocr_unreviewed", "awaiting_ocr", "could_not_be_read", "waiting", "unknown_state"), 64 << 20
 def _ts_pairs(pairs):  # receipt-local: a repeated member name at any depth is ambiguous JSON (never echoed)
@@ -88,6 +91,44 @@ def _ts_constant(_token):  # NaN, Infinity, -Infinity are not standard JSON
     raise ValueError("nonfinite constant")
 def ts_decode(text):  # the narrow parser seam for the text-state receipt; RecursionError is translated by the caller
     return json.loads(text, object_pairs_hook=_ts_pairs, parse_constant=_ts_constant)
+def derived_counts(cfg, slug):  # exact approved bytes, not a workbook or a native record
+    if DERIVED_KEY not in cfg:
+        return None
+    why, decl = "config: " + DERIVED_KEY + " ", cfg[DERIVED_KEY]
+    match = lambda rx, value: isinstance(value, str) and re.fullmatch(rx, value)  # noqa: E731
+    if not (isinstance(decl, dict) and set(decl) == {"file", "approved_sha256"} and match(SHA256, decl["approved_sha256"])
+            and isinstance(decl["file"], str)):
+        raise Fail(why + "requires file and approved_sha256")
+    path = Path(decl["file"])
+    try:
+        if not path.is_absolute() or path.suffix != ".json" or path.resolve() != path or under(path, REPO):
+            raise Fail(why + "requires a canonical absolute JSON path outside the repository")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                raise Fail(why + "requires a private regular file")
+            if info.st_size > DERIVED_MAX or len(data := handle.read(DERIVED_MAX + 1)) > DERIVED_MAX:
+                raise Fail(why + "exceeds 4096 bytes")
+    except (OSError, RuntimeError, ValueError):
+        raise Fail(why + "file cannot be read") from None
+    sha = hashlib.sha256(data).hexdigest()
+    if sha != decl["approved_sha256"]:
+        raise Fail(why + "bytes do not match approved_sha256")
+    try:
+        doc = ts_decode(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise Fail(why + "is not valid JSON") from None
+    keys = {"schema", "agency_slug", "release_request", "release_item", "original_sha256", "analyst", "reviewer",
+            "workbook_rows", "distinct_recorded_organization_labels"}
+    if not (isinstance(doc, dict) and set(doc) == keys and doc["schema"] == "flock-derived-counts-v1" and doc["agency_slug"] == slug
+            and match(r"[A-Z]{2,12}-?[0-9]{1,12}(?:-[0-9]{1,12})?", doc["release_request"])
+            and match(SHA256, doc["original_sha256"])
+            and all(match(r"[a-z][a-z0-9-]{0,39}", doc[k]) for k in ("analyst", "reviewer")) and doc["analyst"] != doc["reviewer"]
+            and all(type(doc[k]) is int for k in ("release_item", "workbook_rows", "distinct_recorded_organization_labels"))
+            and 1 <= doc["release_item"] <= 9999
+            and 0 <= doc["distinct_recorded_organization_labels"] <= doc["workbook_rows"] <= 1_000_000_000):
+        raise Fail(why + "is not a valid independently reviewed counts receipt for this agency")
+    return doc, sha
 def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" when reviewed}; any doubt fails closed
     why, raw = "config: review.text_state_file %s", os.path.expanduser(value) if isinstance(value, str) else ""
     if not os.path.isabs(raw):
@@ -201,13 +242,25 @@ def render(c, findings, plan, verify, facts, inventory, reqs, errs):
     cols = list(VERDICTS) + sorted({g[1] for g in grid} - set(VERDICTS))
     lines += ["## Counts", "", "| kind | %s | total |" % " | ".join(cols), "|---" * (len(cols) + 2) + "|"]
     lines += ["| %s | %s | %d |" % (k, " | ".join(str(grid[(k, v)]) for v in cols), sum(grid[(k, v)] for v in cols)) for k in kinds]
+    if c.get("derived") is not None:
+        doc, sha = c["derived"]
+        label = "Private analyst-derived counts from release %s, Item %d (not an agency-authored source)" % (
+            doc["release_request"], doc["release_item"])
+        e = source((DERIVED_KIND, sha), kind=DERIVED_KIND, base=label, request=doc["release_request"], document_id=None, sha256=None,
+                   derived={"release_item": doc["release_item"], "approved_derivative_sha256": sha})
+        # No finding mark: the regional draft only cites marked findings. The digest commits to the original hash in the receipt.
+        lines += ["", "## Private analyst-derived counts", "",
+                  "An analyst counted %d workbook rows and %d distinct recorded organization labels; an independent reviewer checked "
+                  "the counts. These are not counts of distinct agencies or searches, and are not a law or policy verdict. [%d]" % (
+                      doc["workbook_rows"], doc["distinct_recorded_organization_labels"], e["n"])]
     body_end, entries = len(lines), []
     for e in sorted(sources.values(), key=lambda e: e["n"]):
         e["pages"].sort(key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v))
         extra = (", section " + "; ".join(e["sections"]) if e["sections"] else "") + (", page " + ", ".join(e["pages"]) if e["pages"] else "")
         ts = {"text_state": e["ts"]} if e.get("ts") else {}  # record sources only; a rule source never has one
         entries.append({"n": e["n"], "kind": e["kind"], "label": squash(e["base"] + extra) + (" (%s)" % e["ts"] if ts else ""),
-                        "request": e["request"], "document_id": e["document_id"], "sha256": e["sha256"], "pages": e["pages"], **ts})
+                        "request": e["request"], "document_id": e["document_id"], "sha256": e["sha256"], "pages": e["pages"],
+                        **ts, **e.get("derived", {})})
     lines += ["", "## Sources", ""] + ["[%d] %s" % (e["n"], e["label"]) for e in entries]
     n["sources"] = len(entries)
     return "\n".join(lines) + "\n", json.dumps(entries, indent=1, ensure_ascii=False) + "\n", marks, body_end, entries, n

@@ -189,6 +189,9 @@ def assemble(cards, sources, location, base):
                 if key is None:
                     errs.append("%s %d: R7 unknown source reference" % (area, i))
                     continue
+                if key[0] == "s" and by_n[key[1]].get("kind") == "derived-counts":
+                    errs.append("%s %d: R8 private derived source" % (area, i))
+                    continue
                 if key not in numbers:
                     numbers[key] = base + 1 + len(numbers)
                     lines.append("[%d] %s" % (numbers[key], source_line(by_n[key[1]], docs) if key[0] == "s" else extra[key[1]]))
