@@ -9,8 +9,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
-from campaign_tool.records import console_automation, golive_ledger, golive_stages, holds, notify_text, pipeline_health
-from campaign_tool.records import run_coverage, run_orchestrator, run_report, schedule_snapshot
+from campaign_tool.records import console_automation, golive_ledger, golive_next, golive_stages, holds, notify_text
+from campaign_tool.records import pipeline_health, run_coverage, run_orchestrator, run_report, schedule_snapshot
 from tests.records.test_arrival_summary import load_notify
 from tests.records.test_console_copy import visible_text
 from tests.records.test_console_snapshot import Panel
@@ -84,6 +84,7 @@ class Readers(Panel):
             "run_coverage": said(run_coverage.main, "--report", latest),
             "golive_stages": said(golive_stages.main, "--reports", archive),
             "golive_ledger": said(golive_ledger.main, "--reports", archive, "--evidence", target / "golive-evidence"),
+            "golive_next": said(golive_next.main, "--reports", archive, "--evidence", target / "golive-evidence"),
             "schedule_snapshot": json.dumps(schedule_snapshot.export(archive, NOW)),
             "holds": repr(holds.parse_report(latest.read_bytes())),
             "pipeline_health": json.dumps(pipeline_health.assess(
