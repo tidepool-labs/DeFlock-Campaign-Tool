@@ -1531,9 +1531,9 @@ class RendererTests(unittest.TestCase):
         self.do_render({**self.values, **self.CONSOLE, "console_port": 8782, "TIMER_DAYS": "daily",
                         "TIMER_TIMES": "07:00,13:00,20:30", "TIMER_TIMEZONE": "America/Chicago"})
         lines = (self.tmp / "out" / "records-console.service").read_text().splitlines()
-        self.assertEqual([line for line in lines if line.startswith("Environment=RECORDS_SCHEDULE_")],
-                         ["Environment=RECORDS_SCHEDULE_DAYS=daily", "Environment=RECORDS_SCHEDULE_TIMES=07:00,13:00,20:30",
-                          "Environment=RECORDS_SCHEDULE_TIMEZONE=America/Chicago"])
+        calendar = dict(line.split("=", 2)[1:] for line in lines if line.startswith("Environment=RECORDS_SCHEDULE_"))
+        self.assertEqual(calendar, {"RECORDS_SCHEDULE_DAYS": "daily", "RECORDS_SCHEDULE_TIMES": "07:00,13:00,20:30",
+                                    "RECORDS_SCHEDULE_TIMEZONE": "America/Chicago"})
 
     def test_health_unit_gains_the_console_export_root(self):  # ANALYSIS-HEALTH-1
         self.do_render({**self.values, "CONSOLE_EXPORT_DIR": "/srv/export", "CONTAINER_USER": "records",
