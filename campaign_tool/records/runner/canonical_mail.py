@@ -12,8 +12,7 @@ from .wp1_bridge import installed_preservation_runner
 import os
 import tempfile
 import sqlite3
-from email.parser import BytesHeaderParser
-from email import policy
+from campaign_tool.records import original_store
 from campaign_tool.records.intake import folder as intake_folder,mail_delta
 
 class CanonicalMailBackend(LegacyIntakeBackend):
@@ -85,50 +84,10 @@ class CanonicalMailBackend(LegacyIntakeBackend):
     def recover_run(self,identity):
         """Called only under the control writer lock for a prior interrupted run."""
         return self._finalize(identity,'interrupted',{'reason':'control_writer_recovered','pipeline_complete':False})
-    def _eml_projection(self,value,receipt_path,account,scope,uid):
-        if value.original_format == "msg":
-            from campaign_tool.records.intake.mail_wire import prepare
-            with intake_folder.secure_open(self.output / "blobs" / value.eml_sha256) as stream:
-                raw = stream.read(64*1024**2 + 1)
-            if hashlib.sha256(raw).hexdigest() != value.eml_sha256:
-                raise ValueError("mail_headers_changed")
-            plan = prepare(raw, "msg")
-            headers = next(unit["data"] for unit in plan.units
-                           if unit["kind"] == "msg_headers" and unit["locator"]["source_part"] == "0")
-            projection = js({"schema":"verified-msg-properties-v1","properties":headers,
-                             "source_original_sha256":value.eml_sha256,"provider_attested":False})
-            return (value.message_id,account,scope.name,scope.uidvalidity,uid,None,
-                    value.eml_sha256,projection,None,"configured_namespace_unattested")
-        path=self.output/'blobs'/value.eml_sha256;raw=bytearray();ended=False
-        with intake_folder.secure_open(path) as f:
-            before=os.fstat(f.fileno())
-            while len(raw)<=64*1024:
-                line=f.readline(64*1024+1-len(raw))
-                if not line:ended=True;break
-                raw.extend(line)
-                if line in (b'\n',b'\r\n'):ended=True;break
-            after=os.fstat(f.fileno())
-        stat_key=lambda v:(v.st_dev,v.st_ino,v.st_size,v.st_mtime_ns,v.st_ctime_ns)
-        if not ended or len(raw)>64*1024:raise IntegrationGap('mail_header_bound')
-        if stat_key(before)!=stat_key(after) or stat_key(after)!=stat_key(path.stat(follow_symlinks=False)):raise ValueError('mail_headers_changed')
-        parsed=BytesHeaderParser(policy=policy.default).parsebytes(bytes(raw))
-        fields=[(str(name),str(content)) for name,content in parsed.items()]
-        ids=[str(v).strip() for v in parsed.get_all('Message-ID',[])];mid=ids[0] if len(ids)==1 and ids[0] else None
-        if mid is not None and len(mid)>4096:raise IntegrationGap('mail_header_identity_bound')
-        declaration,_,_=mail_delta.load_receipt(receipt_path)
-        received=declaration.get('internaldate');received_status='absent_or_unparsed'
-        if isinstance(received,str) and len(received)<=256:
-            try:
-                dt=datetime.fromisoformat(received.replace('Z','+00:00'))
-                if dt.tzinfo is None:raise ValueError('timezone required')
-                received_status='exporter_declared_internaldate'
-            except ValueError:received=None
-        else:received=None
-        headers=js({'schema':'verified-eml-headers-v1','fields':fields,'source_original_sha256':value.eml_sha256,
-            'message_id_status':'single_declared_header' if mid is not None else 'missing_or_ambiguous_header',
-            'parser_defects':[type(d).__name__ for d in parsed.defects],
-            'received_at_source':received_status,'provider_attested':False})
-        return (value.message_id,account,scope.name,scope.uidvalidity,uid,mid,value.eml_sha256,headers,received,'configured_namespace_unattested')
+    def _mail_row(self,receipt_path,account,scope,uid):
+        receipt,_,_=mail_delta.load_receipt(receipt_path)
+        try:return original_store.stored_mail_row(self.output/'blobs',(account,scope.name,scope.uidvalidity,uid),receipt)
+        except mail_delta.Rejected as error:raise IntegrationGap(str(error)) from None
     def _capture_verification(self,path,expected):
         with intake_folder.secure_open(path) as f:raw=f.read(1024*1024+1)
         if len(raw)>1024*1024 or hashlib.sha256(raw).hexdigest()!=expected:
@@ -280,7 +239,7 @@ class CanonicalMailBackend(LegacyIntakeBackend):
             for row in ready:
                 ordered.append(row);seen.add(row[0]);records.remove(row)
         records=ordered
-        mail_values=self._eml_projection(value,receipt_path,account,scope,uid)
+        mail_values=self._mail_row(receipt_path,account,scope,uid)
         with self.store.ledger(self.database) as c:
             c.execute('BEGIN IMMEDIATE')
             try:

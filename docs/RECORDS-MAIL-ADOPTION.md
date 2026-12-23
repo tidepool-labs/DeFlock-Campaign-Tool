@@ -2,7 +2,7 @@
 
 `campaign_tool/records/mail_adoption.py` takes the receipts of a saved mail export into the canonical records
 ledger and tags each run `source=mail-history`. The rows are written by `runner.canonical_mail.CanonicalMailBackend`;
-this command decides which receipts it gets. The command only reads the export folder: it never connects to a
+this command decides which receipts it gets, and `original_store.py` holds the one check of saved mail. The command only reads the export folder: it never connects to a
 mailbox, runs an exporter, sends mail, or deletes or moves a file.
 
 ## Run it
@@ -66,8 +66,7 @@ Nothing is repaired or rewritten. The first difference gives the code:
 | `identity_attachment_set_changed` | an attachment was added, removed or doubled |
 | `identity_receipt_changed` | other receipt bytes, even when they mean the same |
 | `identity_evidence_unreadable` / `identity_evidence_mismatch` | the stored evidence cannot be parsed, or has other fields or values |
-| `identity_intake_missing` / `identity_intake_occurrence_mismatch` | the intake catalog lacks or contradicts a declared part |
-| `identity_occurrence_duplicate` / `identity_occurrence_mismatch` | the set of occurrence rows is not the expected one |
+| `identity_occurrence_mismatch` | the set of occurrence rows is not the expected one |
 | `identity_locator_changed` / `identity_parent_changed` | a row names another place in the message, or another parent |
 | `identity_verification_receipt_missing` / `identity_verification_receipt_changed` / `identity_verification_path_changed` | the stored receipt copy is gone, a symlink, changed or named elsewhere |
 | `identity_original_missing` / `identity_original_*` | an original has no declaration, or one the backend refuses |
@@ -76,20 +75,30 @@ Nothing is repaired or rewritten. The first difference gives the code:
 
 Only `export_receipt_path` may differ: the same receipt bytes may lie at another path.
 
+The positions of a plain receipt's attachments are read from the ledger's own rows, whose ids are made of them. The
+stored message is parsed only when something differs. So a row whose id and position were both rewritten to agree is
+not noticed here. The intake catalog is not asked about saved mail; it holds the quarantine list, and without it the
+run is refused (`intake_missing`).
+
 A run that a dead process left `running` is reported as `unfinalized_runs`; apply marks it `interrupted`
 (`recovered_runs`). If that process held a preserve lease, the resume fails until the lease ends (300 s); a later apply
 completes it.
 
 ## Coded gaps (G decision 2026-10-19)
 
-A `new` receipt that cannot be saved under the current contract is a coded gap: it is never passed to the backend,
-leaves no file and no row, and is counted by code in every report. In this order:
+A `new` receipt that a save would refuse is a coded gap: it is never passed to the backend, starts no backup and no run,
+leaves no file and no row, and is counted by code in every report. An unfinished message that a resume would refuse is
+counted the same way. In this order:
 
-1. The message file: it is opened without symlinks, checked against its declared size and hash
+1. The message file of a plain receipt: it is opened without symlinks, checked against its declared size and hash
    (`source_unreadable`, `source_size_mismatch`, `source_hash_mismatch`) and parsed as the backend does
    (for example `unsupported_rfc822_part`).
 2. The originals: `original_scope_unresolved`, `original_scope_not_in_scope`, `original_bytes_conflict`,
    `original_storage_elsewhere`.
+3. What the backend asks before it writes: every file of the export against the receipt (`source_*`,
+   `mail_delta_io_or_ledger_error`), the receipt against the parts of the message (for example
+   `unlisted_mime_attachment`, `rfc822_missing_receipt`, `mail_wire_receipt_mismatch`), the quarantine list
+   (`quarantined_hash`, `quarantined_path`) and the size of the headers (`mail_header_bound`).
 
 Three codes are accepted and do not block (`ACCEPTED_GAP_CODES`). Every other code is also in `unaccepted_coded_gaps`
 and blocks.
@@ -117,7 +126,8 @@ dead run, apply starts no run and leaves every byte as it was.
 ## Report (counts, codes and hashes; no path, account or header)
 
 `receipts == already_adopted + pending_messages + coded_gap_messages + sum(identity_conflicts)`, and
-`new_messages == eligible_new_messages + coded_gap_messages`.
+`new_messages == eligible_new_messages + coded_gap_messages`. A report that breaks the first is refused
+(`adoption_count_mismatch`).
 
 | key | meaning |
 |---|---|
@@ -165,7 +175,7 @@ G's written decision.
 
 ## Tests (synthetic only)
 
-    python3 -B -m unittest tests.records.test_mail_adoption tests.records.test_mail_path_parity \
+    python3 -B -m unittest tests.records.test_mail_adoption tests.records.test_mail_path_parity tests.records.test_original_store \
         tests.records.test_mail_adoption_regression tests.records.test_mail_adoption_recovery \
         tests.records.test_mail_adoption_bindings tests.records.test_mail_adoption_coded_gaps \
         tests.records.test_verify_adoption_test_script
