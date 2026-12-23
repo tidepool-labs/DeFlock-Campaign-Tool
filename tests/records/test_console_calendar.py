@@ -774,6 +774,18 @@ class Calendar(unittest.TestCase):
         self.assertIn("Nothing we could load No dates ahead among the ones we could load.", shown)
         self.assertNotIn("Nothing coming up", shown)
 
+    def test_a_meetings_file_must_be_regular_and_at_most_four_mebibytes(self):
+        path = self.project / "meetings.json"
+        os.mkfifo(path)
+        with self.assertRaisesRegex(cc.ManualMeetingError, "must be a regular file"):
+            cc._read_bytes(path, "meetings.json")
+        path.unlink()
+        path.write_bytes(b" " * (4 * 1024 * 1024))
+        self.assertEqual(len(cc._read_bytes(path, "meetings.json")), 4 * 1024 * 1024)
+        path.write_bytes(b" " * (4 * 1024 * 1024 + 1))
+        with self.assertRaisesRegex(cc.ManualMeetingError, "larger than 4 MiB"):
+            cc._read_bytes(path, "meetings.json")
+
     def test_meetings_panel_option_and_route(self):
         from campaign_tool.records import admin_panel
         from tests.records.export_console import serve_export
