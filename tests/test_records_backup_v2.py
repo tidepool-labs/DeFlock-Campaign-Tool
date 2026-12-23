@@ -178,25 +178,18 @@ class RecoveryV2(unittest.TestCase):
             self.assertEqual(con.execute("SELECT COUNT(*),COUNT(DISTINCT sha) FROM occurrences").fetchone(), (2,1))
         self.assertNotIn(b"SYNTHETIC_CREDENTIAL_CANARY", b"".join(p.read_bytes() for p in (source/"payload").iterdir()))
 
-    def resolution_profile(self, *, local=False):
-        """Use the real S1 append/schema and canonical import fixtures, not fake SQL."""
+    def resolution_profile(self, *, settled_by_mail=False):
+        """Use the real local-capture append/schema and canonical import fixtures, not fake SQL."""
         from campaign_tool.records.ledger import original_resolution as resolution
         from tests.records import test_original_reconciliation as local_fixtures
-        from tests.records import test_original_resolution_mail as mail_fixtures
-        case = (local_fixtures.OriginalReconciliationTests() if local else
-                mail_fixtures.OriginalResolutionMailTests())
+        case = local_fixtures.OriginalReconciliationTests()
         case.setUp()
         self.addCleanup(case.doCleanups)
-        output = case.backend.output if local else case.output
+        output = case.backend.output
         policy = case.policy
-        if not local:
-            blob = output / "blobs" / case.sha
-            blob.write_bytes(case.fixture.source.read_bytes()); blob.chmod(0o400)
-            case.receipt_path.chmod(0o400)
-            directory = output / "resolution-policies"; directory.mkdir(mode=0o700)
-            policy_path = directory / policy.sha256
-            policy_path.write_bytes(policy.raw); policy_path.chmod(0o400)
         case.enroll()
+        if settled_by_mail:
+            case.settle_by_mail()
         path = self.source / "resolution.sqlite"
         v1.snapshot_ledger(case.database, path)
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as con:
@@ -206,8 +199,7 @@ class RecoveryV2(unittest.TestCase):
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
             row = con.execute("SELECT policy_sha256,capture_receipt_sha256 FROM original_resolutions").fetchone()
             self.assertEqual(row[0], policy.sha256)
-        directories = (output / "blobs", output / "resolution-policies",
-                       output / ("local-capture-receipts" if local else "verification-receipts"))
+        directories = (output / "blobs", output / "resolution-policies", output / "local-capture-receipts")
         stores = [v2.Store("resolution-ledger", str(path), ("canonical_ledger",), "sqlite",
                            required_tables=tables, schema_sha256=schema,
                            # Intentionally does not mention policy, CAS or receipt:
@@ -284,29 +276,31 @@ class RecoveryV2(unittest.TestCase):
         self.assertFalse(target.exists(), "invalid closure must refuse before target creation")
         self.assertEqual(v2._inventory(self.source), before)
 
-    def test_resolution_policy_roundtrip_mail_and_local_unchanged_pin(self):
-        # Each variant gets its own complete synthetic fixture and fresh target.
+    def test_resolution_policy_roundtrip_unchanged_pin(self):
         from campaign_tool.records.ledger import original_resolution as resolution
         from campaign_tool.records.ledger.migrations import original_resolution_v001 as migration
-        for local in (False, True):
-            with self.subTest(local=local):
-                case = RecoveryV2("runTest"); case.setUp()
-                self.addCleanup(case.doCleanups)
-                policy, _ = case.resolution_profile(local=local)
-                source, pin = case.ready()
-                restored = case.base / "restored"
-                result = v2.restore_v2(str(source), str(restored), manifest_sha256=pin)
-                self.assertTrue(result["declared_scope_closed"])
-                self.assertFalse(result["runnable_reconciliation_proven"])
-                self.assertEqual((restored / "payload/resolution-policy").read_bytes(), policy.raw)
-                for row in json.loads((source / "manifest.json").read_bytes())["files"]:
-                    self.assertEqual((restored / row["path"]).read_bytes(), (source / row["path"]).read_bytes())
-                    self.assertEqual((restored / row["path"]).stat().st_mode & 0o777, 0o400)
-                with closing(sqlite3.connect((restored / "payload/resolution-ledger").as_uri() +
-                                             "?mode=ro&immutable=1", uri=True)) as con:
-                    self.assertTrue(resolution.installed(con))
-                    self.assertEqual(con.execute("SELECT value FROM ledger_meta WHERE key=?", (resolution.KEY,)).fetchone(),
-                                     (digest(migration.SQL.encode()),))
+        policy, _ = self.resolution_profile()
+        source, pin = self.ready()
+        restored = self.base / "restored"
+        result = v2.restore_v2(str(source), str(restored), manifest_sha256=pin)
+        self.assertTrue(result["declared_scope_closed"])
+        self.assertFalse(result["runnable_reconciliation_proven"])
+        self.assertEqual((restored / "payload/resolution-policy").read_bytes(), policy.raw)
+        for row in json.loads((source / "manifest.json").read_bytes())["files"]:
+            self.assertEqual((restored / row["path"]).read_bytes(), (source / row["path"]).read_bytes())
+            self.assertEqual((restored / row["path"]).stat().st_mode & 0o777, 0o400)
+        with closing(sqlite3.connect((restored / "payload/resolution-ledger").as_uri() +
+                                     "?mode=ro&immutable=1", uri=True)) as con:
+            self.assertTrue(resolution.installed(con))
+            self.assertEqual(con.execute("SELECT value FROM ledger_meta WHERE key=?", (resolution.KEY,)).fetchone(),
+                             (digest(migration.SQL.encode()),))
+
+    def test_row_settled_by_a_mail_policy_refuses_the_backup(self):
+        # The same files and rows as in the roundtrip above, only the row says that a mail policy settled it.
+        self.resolution_profile(settled_by_mail=True)
+        with self.assertRaisesRegex(v1.RecoveryError, "^resolution_backup_payload_invalid$"):
+            self.backup()
+        self.assertFalse((self.base / "backup/manifest.json").exists())
 
     def test_resolution_policy_configured_without_rows_and_no_policy_compatibility(self):
         # Configuration can precede the first resolution; an unreferenced but

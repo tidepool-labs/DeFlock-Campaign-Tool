@@ -8,7 +8,7 @@ import re
 import stat
 from pathlib import Path
 
-ROWS = ('S2', 'S3', 'S3e', 'S4', 'S4b', 'S5', 'S6', 'S7', 'S7r', 'S8', 'S9a', 'S9b', 'S10', 'F1')
+ROWS = ('S2', 'S3', 'S3e', 'S4', 'S4b', 'S5', 'S6', 'S7', 'S7r', 'S9a', 'S9b', 'S10', 'F1')
 CELLS = ('gate_evidence', 'backup_receipt', 'rollback_rehearsal', 'authority')
 SCHEMA = 'mail-readiness-matrix-v1'
 

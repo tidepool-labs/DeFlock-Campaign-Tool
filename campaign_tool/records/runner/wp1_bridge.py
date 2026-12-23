@@ -11,7 +11,7 @@ def preservation_profile(database, output, identity, *, binding_context=None):
     return adapter_id,profile
 
 
-def installed_preservation_runner(stages,database,identity,validator,*,binding_context=None,preservation_context=None):
+def installed_preservation_runner(stages,database,identity,validator,*,binding_context=None):
     """Installed code only. Domain validator is the mail backend's real verifier.
 
     WP1 has no public callable-registration submission API. Its installed registry
@@ -20,8 +20,6 @@ def installed_preservation_runner(stages,database,identity,validator,*,binding_c
     """
     registry=getattr(stages,'_INSTALLED_VALIDATORS',None)
     if not isinstance(registry,dict):raise IntegrationGap('wp1_installed_registry_unavailable')
-    if preservation_context is not None:
-        binding_context=hid([binding_context,preservation_context.fingerprint])
     adapter_id,profile=preservation_profile(database,validator.__self__.output,identity,binding_context=binding_context)
     previous=registry.get(adapter_id)
     if previous is not None:
@@ -32,5 +30,4 @@ def installed_preservation_runner(stages,database,identity,validator,*,binding_c
     runtime=identity['runtime']
     stages.configure_installed_profile(profile,engine_version=runtime['version'],
         config_sha256=identity['config_sha256'],validators={'preserve':adapter_id})
-    kwargs={} if preservation_context is None else {'preservation_context':preservation_context}
-    return stages.installed_runner(database,run_id=identity['run_id'],owner='runner-preserver',profile_id=profile,**kwargs)
+    return stages.installed_runner(database,run_id=identity['run_id'],owner='runner-preserver',profile_id=profile)

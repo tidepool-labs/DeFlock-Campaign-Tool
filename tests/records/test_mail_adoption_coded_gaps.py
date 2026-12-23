@@ -290,7 +290,7 @@ class CodedGapTests(unittest.TestCase):
         self.assertEqual(self.query("SELECT count(*) FROM mail_messages"), [(7,)])
         for path, receipt in gaps + [forward]:
             self.assert_not_passed_to_backend(path, receipt)
-        # Legacy declarations are left untouched for their own resolution contract (T4B).
+        # Legacy declarations are left untouched.
         for sha, row in before_originals.items():
             self.assertEqual(self.original_row(sha), row)
         runs = self.mail_history_runs()
