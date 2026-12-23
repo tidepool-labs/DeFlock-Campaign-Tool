@@ -1,8 +1,8 @@
 """GET /comparison[?agency=ID&status=S]: the pinned run's documentary policy comparison (DF1117L-01).
 
-Read-only. Reads only run-outputs/<pinned run>/comparison.json, written by outcomes/comparison.py. Every row is a
-documentary screening that needs attorney review, never a legal conclusion; an unreadable file is a diagnostic, never an
-empty table."""
+Read-only. Reads run-outputs/<pinned run>/comparison.json, written by outcomes/comparison.py, and from the same run's
+received items the line quoted from a cited page. Every row is a documentary screening that needs attorney review, never
+a legal conclusion; an unreadable comparison is a diagnostic, never an empty table."""
 import os
 import re
 import urllib.parse
@@ -273,7 +273,8 @@ def _row(r, why=True):
 
     why=False leaves out the Why line (_unknown_why() said it once above). A not-known check concludes nothing, so it
     has no attorney-review line: the page's purpose and About this data say a lawyer checks every row."""
-    evidence = "<br>".join("<code>%s</code> %s" % (esc(e["source_id"]), esc(e["locator"])) for e in r["evidence"]) or "not supplied"
+    evidence = "<br>".join("<code>%s</code> %s%s" % (esc(e["source_id"]), esc(e["locator"]), " “%s”" % esc(e["quote"])
+                                                    if e.get("quote") else "") for e in r["evidence"]) or "not supplied"
     reason = REASONS.get(r["reason"]) or "No plain description yet (see Technical details)."
     plain = _rule(r)
     return ('<details class="cmp-row"><summary>%s: <strong class="st-%s">%s</strong></summary>'
@@ -431,7 +432,13 @@ def serve(handler):
                            and filters[0] not in {r["agency_id"] for r in loaded["report"]["rows"]}):
         handler._fail(400, "Unknown filter", "The agency or status filter is not one this comparison has. Nothing was changed. Go back and pick a listed one.")
     else:
+        from . import console_documents as cd
         from .console_page_facts import agency_names
-        handler._send(200, render(loaded, *filters, names=agency_names(handler.options["project"],
-                                                                     handler.options["run_id"])))
+        run = handler.options["project"], handler.options["run_id"]
+        if loaded["state"] == "ok":  # a finding quotes the same line of a page for every check that cites that page
+            quotes = {(str(i.get("original_sha256")), "page %s" % f.get("page")): f.get("quote")
+                      for i in cd._items(cd.load(*run, pages=False)) for f in i.get("findings") or [] if isinstance(f, dict)}
+            for e in (e for r in loaded["report"]["rows"] for e in r["evidence"]):
+                e["quote"] = quotes.get((e["source_id"].removeprefix("sha256:"), e["locator"]))
+        handler._send(200, render(loaded, *filters, names=agency_names(*run)))
     return True

@@ -19,6 +19,7 @@ PREFIX = re.compile(r"[0-9a-f]{12}")
 PACIFIC = ZoneInfo("America/Los_Angeles")
 IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,127}")
 TOPIC = re.compile(r"[A-Za-z0-9][A-Za-z0-9 &'(),_-]{0,119}")
+REASON = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ,;:()_-]{0,199}")
 FULL_HASH = re.compile(r"[0-9a-f]{64}", re.I)
 OCR_METHODS = (OCR_METHOD, VISION_METHOD, "ocrmypdf", "tesseract")
 NATIVE_METHODS = ("legacy-intake:pdf", "pypdf")
@@ -44,14 +45,20 @@ def _received(value):
     return "Unknown"
 
 
-def _ledger_pages(project, digest):
-    """Use only page metadata, never the current extraction's evidence files. None: the page list could not be read."""
+# What the ledger says of one document: its pages, its file, its steps.
+PAGES = ("SELECT page_no, method, status, reason, needs_visual_review, confidence, derivative_sha256 "
+         "FROM page_state WHERE original_sha256=? ORDER BY page_no")
+FILE = "SELECT mime_detected, bytes, first_seen_at FROM originals WHERE sha256=?"
+STEPS = "SELECT stage, status, reason FROM stage_state WHERE original_sha256=? ORDER BY rowid"
+
+
+def _ledger(project, digest, rows):
+    """Use only metadata, never the current extraction's evidence files. None: these rows could not be read."""
     path = Path(project) / "processing-v1" / "ledger.sqlite"
     try:
         if not path.is_symlink() and not path.parent.is_symlink():
             with snapshot_ro(path) as db:
-                return db.execute("SELECT page_no, method, status, reason, needs_visual_review, confidence, derivative_sha256 "
-                                  "FROM page_state WHERE original_sha256=? ORDER BY page_no", (digest,)).fetchall()
+                return db.execute(rows, (digest,)).fetchall()
     except (OSError, sqlite3.Error, LedgerBusy):
         pass
     return None  # RETURN #2297: an unreadable page list is not an empty one
@@ -286,7 +293,7 @@ def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, find
 
 
 def _render(options, model, digest, items, analysis):
-    pages = _ledger_pages(options["project"], digest)
+    pages, file, steps = (_ledger(options["project"], digest, rows) for rows in (PAGES, FILE, STEPS))
     state = next((r.get("state") for r in (model["textstate"].get("doc") or {}).get("records", [])
                   if r.get("sha256") == digest), None)
     ocr, note = _ocr(options, digest, pages, state)
@@ -309,6 +316,13 @@ def _render(options, model, digest, items, analysis):
         tech.append("<dl>" + "".join(f"<dt>{name}</dt><dd>{console_layout.esc(value)}</dd>"
                                      for name, value in zip(("Agency", "Request", "Received (Pacific)", "Kind"), fields)) + "</dl>")
     tech.append(f'<dl><dt>Pages</dt><dd>{len(pages or ()) or "Unknown"}</dd><dt>Text route</dt><dd>{route}</dd></dl>')
+    kind, size, saved = (file or [(None, None, None)])[0]
+    tech.append(f'<dl><dt>File type</dt><dd>{esc(kind or "Unknown")}</dd><dt>Size</dt>'
+                f'<dd>{"Unknown" if size is None else f"{size:,} bytes"}</dd>'
+                f'<dt>First saved (Pacific)</dt><dd>{_received(saved)}</dd></dl>')
+    tech.append(_section("Steps", ("Step", "State", "Reason"), steps and [
+        (step, state, "" if state == "done" else _label(reason or "not recorded", REASON)) for step, state, reason in steps],
+        "No steps recorded."))
     tech.append(_section("Flagged OCR pages", ("Page", "OCR confidence", "Review"), ocr, "No flagged OCR pages shown."))
     if note:
         tech.append(f"<p>{note}</p>")

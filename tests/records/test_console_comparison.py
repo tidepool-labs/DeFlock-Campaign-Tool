@@ -11,7 +11,7 @@ from unittest import mock
 from campaign_tool.records import console_layout as layout, console_page_comparison as page
 from campaign_tool.records.outcomes import comparison as cmp
 from tests.records.export_console import serve_export
-from tests.records.test_console_copy import banned_words
+from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_runs import fetch
 from tests.records.test_console_snapshot import RUN, Panel
 from tests.records.test_outcome_comparison import fixture, request_row
@@ -425,6 +425,31 @@ class Comparison(Panel):
         self.assertEqual(internal, ALLOW)  # a new or removed internal literal must be reviewed here
         self.assertEqual(set(page.REASONS) - found, set())  # no stale description
         self.assertIn("zz_new (no description yet)", page.reason_text("zz_new"))
+
+    # Contract: beside each page a check cites stands the line quoted from it, whatever the check found. Fails if only a
+    # gap has it, if a page nothing was quoted from gets another page's line, or if the line is shown outside the folds.
+    def test_the_line_quoted_from_a_cited_page_stands_beside_it(self):
+        report, sha = doc(), "a" * 64
+        cited = {status: next(r for r in report["rows"] if r["status"] == status) for status in page.STATUSES}
+        for number, status in enumerate(page.STATUSES, 1):
+            cited[status]["evidence"] = [{"source_id": "sha256:" + sha, "locator": "page %d" % number},
+                                         {"source_id": sha, "locator": "page 9"}]
+        self.put(report)
+        received = self.live / "run-outputs" / RUN / "outcomes" / "received-items.json"
+        received.parent.mkdir()
+
+        def shown(items):
+            received.write_text(json.dumps({"schema": "records-received-item-v1", "run_id": RUN, "items": items}))
+            html = self.live_get("/comparison")
+            self.assertEqual(banned_words(html), [])
+            self.assertNotIn("We keep", visible_text(html))
+            return [re.search(r"<p>Sources:<br><code>sha256:%s</code> (page %d.*?)</p>" % (sha, n), html)[1] for n in (1, 2, 3)]
+        quoted = [{"page": n, "rating": status, "quote": "We keep <%d>" % n} for n, status in enumerate(page.STATUSES, 1)]
+        nothing = "<br><code>%s</code> page 9" % sha
+        self.assertEqual(shown([{"item_id": "i-a", "original_sha256": sha, "findings": quoted}]),
+                         ["page %d “We keep &lt;%d&gt;”%s" % (n, n, nothing) for n in (1, 2, 3)])
+        self.assertEqual(shown([{"item_id": "i-a", "original_sha256": "b" * 64, "findings": quoted}]),
+                         ["page %d%s" % (n, nothing) for n in (1, 2, 3)])
 
     # Owner: the pinned copy. Fails if the export reads the project's file after install instead of its own.
     def test_export_and_live_comparison_use_same_pinned_artifact(self):

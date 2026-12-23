@@ -959,6 +959,11 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
         # This copy never shares the editable field, which may contain an unsigned change.
         out.append('<p><label for="approved-message">Approved message body</label>'
                    '<textarea id="approved-message" rows="12" readonly>\n%s</textarea></p>' % esc(row["body"]))
+    copies = [r for r in source.mail_drafts() if (r["queue_id"], r["revision"]) == (row["id"], row["revision"])
+              ] if row["status"] == "approved" and unsent else []
+    if copies and copies[-1]["state"] in ("placed", "found_existing") and copies[-1].get("message_id"):
+        out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % console_layout.mail_link(
+            copies[-1]["message_id"], "Open this copy in your mail"))
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
     if edit_link:

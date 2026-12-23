@@ -601,6 +601,24 @@ class ScreenC(unittest.TestCase):
         self.edit(received, lambda doc: doc.update(run_id="stale"))
         self.assertEqual(get(path)[0], 503)
 
+    def test_the_line_each_date_was_read_from_is_kept_for_checking(self):
+        """Contract: the words behind a date are on this page, under Technical details. Bug caught: the date alone, with
+        nothing to check it against; or a date whose line the run did not keep shown as if that line were empty."""
+        from tests.records.test_console_copy import banned_words, visible_text
+        build(self.project)
+        self.edit("outcomes/received-items.json", lambda doc: doc["items"][0].update(deadlines=[
+            {"date_text": "December 20, 2026", "date": "2026-12-20", "year_inferred": False, "page": None,
+             "quote": "You will have <all> records by December 20, 2026."},
+            {"date_text": "January 15", "date": "2026-01-15", "year_inferred": True, "page": 1}]))
+        page = self.panel(self.project, RUN)("/documents")[1]
+        self.assertIn('<h3>Dates they give</h3><table><caption>Dates they give</caption><thead><tr><th scope="col">Date</th>'
+                      '<th scope="col">Item</th><th scope="col">Read from this line</th></tr></thead><tbody>'
+                      '<tr><td>Dec 20, 2026</td><td>i-b</td><td>You will have &lt;all&gt; records by December 20, 2026.</td></tr>'
+                      '<tr><td>Jan 15</td><td>i-b</td><td>not recorded</td></tr></tbody></table>', page)
+        self.assertEqual(page.count("<h3>Dates they give</h3>"), 1)  # the other office gave no date: no empty table
+        self.assertNotIn("You will have", visible_text(page))
+        self.assertEqual(banned_words(page), [])
+
     def test_document_detail_pin_parity_and_privacy(self):
         build(self.project)
         image, failed = "3" * 64, "4" * 64
@@ -667,7 +685,7 @@ class ScreenC(unittest.TestCase):
                       "<td>1</td><td>Below 80", "<td>2</td><td>80 or above", "Awaiting review", 'href="/ocr-review"',
                       "<td>a2</td><td>produced", "<td>a3</td><td>withheld")),
                 (H2, ("beta-so", "<dd>1</dd>", "<dd>Native</dd>", "2025-11-01", "Expired", "<td>beta-ask</td>")),
-                (image, ("<dd>Awaiting OCR</dd>", "<dd>Unknown</dd>")), (failed, ("<dd>Read error</dd>",))):
+                (image, ("<dd>Awaiting OCR</dd>", "<dd>Unknown</dd>")), (failed, ("<dd>Read error</dd>", "<dd>Unknown</dd>", "<p>Steps unavailable.</p>"))):
                 with self.subTest(digest=digest[:12]):
                     path = "/document?id=" + digest[:12]
                     status, local = plain(path)

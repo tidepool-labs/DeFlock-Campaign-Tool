@@ -113,7 +113,8 @@ report written by a run reads the file; an existing `comparison.json` does not c
    Gaps / Matches / Not known / All. In the query string: `?agency=<agency id>` and `?status=meets|gap|unknown`. A malformed,
    repeated or unknown filter is refused.
 4. Each row is folded: its plain name and standing; inside, the rule and the reason in plain words, the law and "needs attorney
-   review; not a legal conclusion"; the rule as written, the observed values, evidence locators and codes are under
+   review; not a legal conclusion"; the rule as written, the observed values, evidence locators (with the line quoted from the
+   cited page, when a received item has one) and codes are under
    "Technical details". A rule whose wording is not the one the plain words were written for is shown as written.
    Resolve every gap and unknown by review of the cited page, not by this page.
 

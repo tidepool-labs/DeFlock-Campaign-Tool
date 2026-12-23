@@ -288,7 +288,8 @@ which is shown whole in the closed **Text to sign** box with the signing command
 A signature from before an edit is refused. No key is held here and approval does
 not send or publish. Approved/rejected drafts have a read-only body and no forms.
 Raw address and sender notes, the approval's project, update time, version and
-signature fingerprint also sit in closed **Technical details** boxes (AGE-3184).
+signature fingerprint also sit in closed **Technical details** boxes (AGE-3184). So does,
+while an approved letter waits in the Drafts folder, the link that opens that copy in your mail.
 **Back** returns Home. These forms use the existing decision routes and CSRF/Origin
 checks; only the literal `return=review` adds a new success redirect.
 

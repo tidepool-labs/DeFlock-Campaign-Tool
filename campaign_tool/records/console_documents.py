@@ -277,7 +277,7 @@ def view(model, agency, now, *, detail_links=False):
                       "text_state": text_of.get(digest) if state else None,
                       "ocr_review_status": item.get("ocr_review_status"),
                       "answers_asks": sorted(set(answers.get(item.get("item_id"), []))),
-                      "stated_dates": [{k: d.get(k) for k in ("date", "date_text", "year_inferred")}
+                      "stated_dates": [{k: d.get(k) for k in ("date", "date_text", "year_inferred", "quote")}
                                        for d in item.get("deadlines") or []],
                       "findings": len(item.get("findings") or [])})
         if item.get("public_release") is True:
@@ -363,6 +363,9 @@ def _technical(v, numbers=None):
           i["pages"] if i["pages"] is not None else "not recorded",
           STATE_WORDS.get(i["text_state"], i["text_state"] or "not recorded"),
           ", ".join(i["answers_asks"]) or "none matched", i["findings"]) for i in v["items"]], "Received items"))
+    dates = [(_stated(d), i["item_id"], d["quote"] or "not recorded") for i in v["items"] for d in i["stated_dates"]]
+    if dates:
+        out.append("<h3>Dates they give</h3>" + _table(("Date", "Item", "Read from this line"), dates, "Dates they give"))
     out.append("<h3>Release links (listed, not fetched)</h3>" + _table(
         ("Host", "Platform", "First seen", "Expiry", "Status"),
         [(l["host"], l["platform"], l["first_seen"], l["expiry"] or l["expiry_state"],
