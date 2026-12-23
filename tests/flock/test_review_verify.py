@@ -116,6 +116,31 @@ class FlockReviewVerifyTest(unittest.TestCase):
         (p["RUN"] / "VERIFY.csv").write_text("edited\n")  # the file that the f4 mark covers
         self.assertIn("\n26 f4 wait waiting openai/gpt-5.5 (changed since mark)\n", tool("status", config)[1])
 
+    def test_tool_change_after_f4_keeps_the_verdicts(self):  # an engine switch with new flock_verify.py bytes reruns f4-start
+        engine = self.tmp / "engine"
+        shutil.copytree(ROOT / "tools", engine / "tools")
+        (engine / "campaign_tool").symlink_to(ROOT / "campaign_tool", target_is_directory=True)
+        golden = engine / "tests/fixtures/flock/morrobay-golden.csv"
+        golden.parent.mkdir(parents=True)
+        shutil.copyfile(FIX / golden.name, golden)
+        with patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py"):
+            config, p, _, _ = self.reach_verify()
+            self.write_verify(p)
+            self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 3)
+            shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
+            self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 0)
+            verdicts = (p["RUN"] / "VERIFY.csv").read_bytes()
+            changed = engine / "tools/flock_verify.py"
+            changed.write_bytes(changed.read_bytes() + b"\n# later engine revision\n")
+            code, out = tool("run", config, full=True)
+            self.assertEqual((code, out.count("WAITING")), (0, 0), out)
+            self.assertIn("stage f4-start done rc=0", out)
+            self.assertEqual((p["RUN"] / "VERIFY.csv").read_bytes(), verdicts)
+            self.assertTrue(tool("status", config)[1].endswith(
+                "stages=28 done=26 stale=0 waiting=0 pending=0 failed=0 skip=2 next=- locked=no\n"))
+
     def test_cached_report_invalidates_when_inventory_becomes_analysis_only(self):
         config, p, code, out = self.reach_verify()
         self.assertEqual(code, 3, out)

@@ -94,12 +94,17 @@ def load(run):
     return errs, findings, facts, verify
 
 def start(run, provider, model):
-    errs = ["findings: " + e for e in compare.check(run)[0]] + (["VERIFY.csv already has rows"] if rows(run / "VERIFY.csv") else [])
+    identity = json.dumps({"schema": 1, "verifier_provider": provider.strip().lower(), "verifier_model": model}) + "\n"
+    # A repeated start by the same verifier keeps the verdicts: flock_review.py reruns f4-start when a tool's bytes change.
+    kept = bool(rows(run / "VERIFY.csv"))
+    same = (run / "VERIFY.json").is_file() and (run / "VERIFY.json").read_bytes() == identity.encode("utf-8")
+    errs = ["findings: " + e for e in compare.check(run)[0]] + (["VERIFY.csv already has rows"] if kept and not same else [])
     if errs:
         return print("\n".join(errs + ["start refused: errors=%d" % len(errs)])) or 1
-    write(run / "VERIFY.json", json.dumps({"schema": 1, "verifier_provider": provider.strip().lower(), "verifier_model": model}) + "\n")
-    write(run / "VERIFY.csv", ",".join(HEADER) + "\n")
-    return print("started verify run") or 0
+    write(run / "VERIFY.json", identity)
+    if not kept:
+        write(run / "VERIFY.csv", ",".join(HEADER) + "\n")
+    return print("verify run already started; rows kept" if kept else "started verify run") or 0
 
 def outputs(run, golden):  # (errs, PUBLIC-OK.csv text, QUESTIONS.md text, counts) that finish would write now
     errs, findings, facts, verify = load(run)
