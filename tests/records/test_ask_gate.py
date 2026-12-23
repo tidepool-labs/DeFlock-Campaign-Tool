@@ -530,7 +530,7 @@ class Review(unittest.TestCase):
         self.assertEqual(gate.check(self.data, later, self.receipt, self.now)["verdict"], "HOLD")
 
     def test_a_mail_check_that_ends_during_the_export_holds_no_letter(self):
-        # Live 12-23 03:05: the check ended 29 s after the export pinned its instant, and every letter read out of date.
+        # AGE-8221, live 12-23 03:05: the check ended 29 s after the export pinned its instant, and every letter read out of date.
         self.file()
         for late, ready in ((timedelta(0), True), (timedelta(hours=1), False)):  # an hour ahead of the clock: held
             with self.subTest(late=late):
