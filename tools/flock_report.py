@@ -40,6 +40,7 @@ KEY = ("Verdict key. Met: the cited text or records show the requirement is sati
        "out. A missing record does not prove something did not happen. N/a: a definition, a remedy, permissive or discretionary "
        "text, or a comparator row.")
 EMAIL, PHONE, PLATE, GROUP = privacy.EMAIL, privacy.PHONE, privacy.PLATE, re.compile(r"\[([^\[\]]*)\]")
+REF = re.compile(r"([a-z]+/[^#]+)#L(\d+)~")  # a file reference in other_refs: root/file#Lline~quoted text
 COUNTS = ("included", "verified_agree", "unchecked", "withheld_analysis_only", "withheld_verify", "sources")
 class Fail(Exception): pass
 def P(value): return Path(os.path.expanduser(value)).resolve() if isinstance(value, str) and value.strip() else None
@@ -173,6 +174,12 @@ def render(c, findings, plan, verify, facts, inventory, reqs, errs):
             for value, key in ((req["section"], "sections"), (req["page"], "pages")):
                 e[key] += [value] * bool(value and value not in e[key])
             items.setdefault(e["n"], []).append(clean("section " + req["section"] + (" page " + req["page"] if req["page"] else "")))
+        for ref in compare.ids(f["other_refs"]) if not items and not f["fact_ids"] and not f["req_id"] else ():
+            found = REF.match(ref)  # a claim or setting row may rest only on review files: cite file and line, never its text
+            if found:
+                e = source(("file", found[1]), kind="file", request=None, document_id=None, sha256=None,
+                           base="Review file %s" % clean(Path(found[1]).name))
+                items.setdefault(e["n"], []).append("line " + found[2])
         errs.extend("row %s: %s" % (fid, why) for why, bad in (("bullet has no cite", not items),
                                                                ("verdict has no report phrase", f["verdict"] not in PHRASE)) if bad)
         cite = "[%s]" % ", ".join("%d %s" % (k, " and ".join(dict.fromkeys(v))) for k, v in items.items())

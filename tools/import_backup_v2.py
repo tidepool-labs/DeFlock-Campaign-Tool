@@ -4,7 +4,7 @@
   import_backup_v2.py --into DIR --set DIR/set-<utc> --floor BYTES
 
 The old folder is only read. Its manifest must have the digest in DIR/backup-digests.jsonl, every file the hash in the
-manifest. Appends one row, marked "imported": BACKUP_IMPORTED, or BACKUP_GAPS when the old set was not whole. Writes DIR-alerts/outside.txt,
+manifest. Appends one row: BACKUP_IMPORTED, or BACKUP_GAPS when the old set was not whole. Writes DIR-alerts/outside.txt,
 the legacy folders, only when there is none.
 """
 import argparse
@@ -65,7 +65,7 @@ def main(argv=None):
     except Exception as error:  # noqa: BLE001 - codes only, as in daily.logged; no row in the log, which could lie in the project
         print(json.dumps({"code": "BACKUP_FAILED:" + daily.code_of(error)}))
         return 1
-    row = daily.logged(into, lambda state: bring(old, into, args.floor, manifest, state), project, imported=True)
+    row = daily.logged(into, lambda state: bring(old, into, args.floor, manifest, state), project)
     return int(row["code"] != "BACKUP_IMPORTED")
 
 

@@ -86,8 +86,10 @@ class PublicOriginTests(ServerCase):
             for hosts, origins, refused in (([HOST], [PUBLIC], False), ([loop], [PUBLIC], True),
                                             ([HOST], ["null"], True)):
                 with self.subTest(path=path, hosts=hosts, origins=origins):
+                    before = self.server.kept()
                     status = self.request("POST", path, hosts, origins, {"csrf_token": self.tok})[0]
                     self.assertEqual(status == 403, refused)
+                    self.assertEqual(self.server.kept() != before, status == 303)  # only a press that is taken writes
         records = Path(ap.__file__).parent
         for name in ("admin_panel.py", "console_oversight.py", "console_packets.py"):
             self.assertNotIn('http://127.0.0.1:%d', (records / name).read_text())
@@ -95,10 +97,12 @@ class PublicOriginTests(ServerCase):
 
     def test_refusals_do_not_echo_or_log(self):
         self.public_server()
+        before = self.server.kept()
         with mock.patch.object(ap.sys, "stderr") as err:
             response = self.request("POST", "/origin-marker", ["evil-marker.example.test"],
                                     ["https://origin-marker.example.test"])
         self.assertEqual(response[0], 403)
+        self.assertEqual(self.server.kept(), before)
         for marker in ("evil-marker", "origin-marker"):
             self.assertNotIn(marker, response[2])
         err.write.assert_not_called()

@@ -132,11 +132,13 @@ class RefusedReviewFormTests(ServerCase):
         self.assertEqual(self.server.kept(), before)
 
     def test_forms_of_other_pages_get_a_shared_layout_error(self):
+        before = self.server.kept()
         status, _, page = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": self.draft_row["id"],
                                                                "reason": " "})
         self.assertEqual(status, 400)
         self.assertEqual(page.count("<main"), 1)
         self.assertNotIn("role=\"alert\"", page)
+        self.assertEqual(self.server.kept(), before)
 
     def test_typed_text_is_echoed_escaped_in_the_reason_field(self):
         # whitespace-only reasons are refused; the refused field carries the typed whitespace back, escaped

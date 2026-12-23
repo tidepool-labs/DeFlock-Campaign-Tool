@@ -3,9 +3,9 @@
 ``backup-daily`` stops nothing. Files named by the hash of their content are stored once, in DIR/objects. All other files
 are copied, then looked at again until two looks are equal: then the copies belong to one moment, what a power cut would
 have left. SQLite opens the copies only. DIR/sets/set-<utc>.json is the private list of one set, DIR-alerts/ holds the
-digest log (one row of codes and counts per run), outside.txt, the legacy folders left out on purpose, and last-run, where
-the unit writes how its last run ended. Every file is in the set, or is named in the list by the rule that left it out, or
-is a gap. No code here deletes a set, writes into the project, or prints a path.
+digest log (one row of codes and counts per run) and outside.txt, the legacy folders left out on purpose. Every file is in
+the set, or is named in the list by the rule that left it out, or is a gap. No code here deletes a set, writes into the
+project, or prints a path.
 """
 import argparse
 import errno
@@ -423,9 +423,9 @@ def row_of(store, name, trusted):
             "new_kinds": len(body["new_kinds"]), "skipped": Counter(rule for rule, _ in body["skipped"].values())}
 
 
-def logged(into, work, project=None, **mark):
+def logged(into, work, project=None):
     """One run, one row, good or bad: ``work(DIR-alerts)`` runs under the lock of the digest log, its row is appended and
-    printed. Returns the row. ``mark`` goes into every row, so that the Health page can pass over those of the import."""
+    printed. Returns the row."""
     os.umask(0o077)
     state = into.with_name(into.name + "-alerts")
     try:
@@ -442,7 +442,7 @@ def logged(into, work, project=None, **mark):
             except Exception as error:  # noqa: BLE001 - a run always ends in a row, and no message is printed
                 row = {"code": "BACKUP_FAILED:" + code_of(error)}
             shutil.rmtree(into / "stage", ignore_errors=True)
-            row.update(mark, at=datetime.now(timezone.utc).isoformat())
+            row["at"] = datetime.now(timezone.utc).isoformat()
             log.seek(max(log.seek(0, os.SEEK_END) - 1, 0))
             cut = log.read(1) not in (b"", b"\n")  # a run that died inside its row: keep this row on a line of its own
             line = b"\n" * cut + json.dumps(row, sort_keys=True).encode() + b"\n"
@@ -450,7 +450,8 @@ def logged(into, work, project=None, **mark):
                 raise OSError(errno.ENOSPC, "")
             os.fsync(log)
     except (BackupError, OSError) as error:
-        row = {"code": "BACKUP_FAILED:" + ("" if isinstance(error, BackupError) else "log_") + code_of(error)}
+        row = {"code": "BACKUP_FAILED:" + ("" if isinstance(error, BackupError) else "log_") + code_of(error),
+               "at": datetime.now(timezone.utc).isoformat()}
     print(json.dumps(row, sort_keys=True))
     return row
 

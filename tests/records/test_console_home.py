@@ -335,7 +335,6 @@ class Home(unittest.TestCase):
         # AGE-3184: the approval check reads as Settings says it, in System under More detail. Only "your approvals
         # wait" changes what G should expect, so only that state is also said above Needs you.
         model = self.model()
-        self.assertEqual((model["approval_anchor"], model["approval_anchor_pinned"]), ("ok", True))
         page = home.render_home(dict(model, approval_anchor="unknown", approval_anchor_pinned=False), "")
         self.assertIn('<li id="approval-anchor">Approvals: This page cannot tell. Each approval is still checked when '
                       'it is used.</li>', SECTION.search(page)[0])

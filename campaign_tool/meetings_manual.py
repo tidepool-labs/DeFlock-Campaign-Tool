@@ -8,14 +8,16 @@ so a manual entry is never dropped by it or reported as removed. ``read_meetings
 import json
 import os
 import re
+import stat
 import unicodedata
 from datetime import date, datetime
 from pathlib import Path
 
 from .content import AGENCY_ID, SLUG, ContentError, _https, load_meeting
 from .kit import _kit_folder, _write_text
-from .records.console_calendar import MAX_BYTES, ManualMeetingError, _read_bytes
 
+# This, ManualMeetingError and _read_bytes stand in records/console_calendar.py too. Taken from there, every start of a command loads the whole console.
+MAX_BYTES = 4 * 1024 * 1024
 SCAN = "kit/meetings.json"
 MANUAL = "kit/meetings-manual.json"
 PREFIX = "manual-"
@@ -24,6 +26,10 @@ STARTS = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?
 FIELDS = ("id", "body", "agency_id", "starts_at", "agenda_url", "agenda_item", "source_url", "checked_on")
 ENTRY_KEYS = set(FIELDS) | {"source", "time_known", "status", "history"}
 HISTORY_KEYS = {"action", "on", "reason", "before"}
+
+
+class ManualMeetingError(ValueError):
+    pass
 
 
 def _text(value, name, limit):
@@ -129,6 +135,29 @@ def _stored_entry(raw, label, with_history=True):
         if before["id"] != raw["id"]:
             raise ManualMeetingError(f"{MANUAL}: {where} belongs to another meeting")
     return {**_entry(fields, raw["status"]), "history": history}
+
+
+def _read_bytes(path, label):
+    """Bytes of a regular, non-symlink file of at most 4 MiB; None when it does not exist."""
+    if os.path.islink(path):
+        raise ManualMeetingError(f"{label} must not be a symlink")
+    if not os.path.lexists(path):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise ManualMeetingError(f"{label} must be a regular file") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ManualMeetingError(f"{label} must be a regular file")
+        data = b""
+        while chunk := os.read(fd, 65536):
+            data += chunk
+            if len(data) > MAX_BYTES:
+                raise ManualMeetingError(f"{label}: larger than 4 MiB")
+    finally:
+        os.close(fd)
+    return data
 
 
 class _RepeatedKey(Exception):

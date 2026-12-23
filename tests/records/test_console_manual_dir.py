@@ -20,6 +20,7 @@ from tests.records.test_console_snapshot import RUN, Panel
 class ManualDirectory(unittest.TestCase):
     request = fixture.ManualEvents.request
     form = fixture.ManualEvents.form
+    refused = fixture.ManualEvents.refused
     close_server = fixture.ManualEvents.close_server
 
     def setUp(self):
@@ -36,10 +37,10 @@ class ManualDirectory(unittest.TestCase):
         self.thread.start()
         self.addCleanup(self.close_server)
         self.origin = "http://127.0.0.1:%d" % self.server.server_port
-        self.before = self.server.kept()
+        self.before = self.server.kept()[0]
 
     def tearDown(self):
-        self.assertEqual(self.server.kept(), self.before)  # a note goes into its own folder and nowhere else
+        self.assertEqual(self.server.kept()[0], self.before)  # a note goes into its own folder and nowhere else
 
     def test_record_duplicate_conflict_and_correction(self):
         fields = self.form()
@@ -58,8 +59,7 @@ class ManualDirectory(unittest.TestCase):
             self.assertEqual(len(original.splitlines()), 1)
             self.assertEqual(self.request("POST", "/manual-event", fields)[0], 200)
             self.assertEqual(self.journal.read_bytes(), original)
-            self.assertEqual(self.request("POST", "/manual-event", fields | {"summary": "changed"})[0], 409)
-            self.assertEqual(self.journal.read_bytes(), original)
+            self.refused(409, fields | {"summary": "changed"})
             correction = self.form() | {"corrects": fields["id"], "summary": "Correction"}
             self.assertEqual(self.request("POST", "/manual-event", correction)[0], 200)
             self.assertTrue(self.journal.read_bytes().startswith(original))
@@ -69,26 +69,27 @@ class ManualDirectory(unittest.TestCase):
 
     def test_unknown_correction_and_malformed_journal(self):
         fields = self.form()
-        self.assertEqual(self.request("POST", "/manual-event", fields | {"corrects": "absent"})[0], 409)
+        self.assertEqual(self.request("POST", "/manual-event", fields)[0], 200)  # so the notes and their lock are there
+        self.refused(409, self.form() | {"corrects": "absent"})
         for raw in (b'{}\n', b'{"partial":'):
             self.journal.write_bytes(raw)
             os.chmod(self.journal, 0o600)
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
-            self.assertEqual(self.journal.read_bytes(), raw)
+            self.refused(503, fields)
 
     def test_symlink_and_special_journal_or_lock_refused(self):
         fields = self.form()
+        self.assertEqual(self.request("POST", "/manual-event", fields)[0], 200)  # so the notes and their lock are there
         target = Path(self.tmp.name) / "untouched"
         target.write_bytes(b"unchanged")
         for name in ("manual-events.jsonl", "manual-events.lock"):
             path = self.directory / name
-            path.unlink(missing_ok=True)
+            path.unlink()
             path.symlink_to(target)
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
+            self.refused(503, fields)
             self.assertEqual(target.read_bytes(), b"unchanged")
             path.unlink()
             os.mkfifo(path, 0o600)
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
+            self.refused(503, fields)
             path.unlink()
 
     def test_invalid_directory_cli_and_builder(self):

@@ -165,11 +165,11 @@ class Routes(Console):
         self.token = {"csrf_token": self.server.csrf_token}
 
     def refused(self, expected, method, target, fields=None, **how):
-        """Asks, and holds the status and that nothing was saved."""
-        before = self.journal.read_bytes() if self.journal.exists() else None
+        """Asks, and holds the status and that nothing was written."""
+        before = self.kept()
         status, headers, page = self.ask(method, target, fields, **how)
         self.assertEqual((status, dict(headers).get("Location")), (expected, None), (method, target, fields, how))
-        self.assertEqual(self.journal.read_bytes() if self.journal.exists() else None, before, (target, fields, how))
+        self.assertEqual(self.kept(), before, (target, fields, how))
         return page
 
     def test_the_two_lists_are_what_is_served(self):
@@ -178,12 +178,13 @@ class Routes(Console):
         for source in Path(aq.__file__).parent.glob("*.py"):
             named.update(re.findall(r"""["']((?:/[a-z0-9._-]+)+)["'?]""", source.read_text(encoding="utf-8")))
         self.assertGreater(len(named), len(GET_PATHS + POST_PATHS))
+        before = self.kept()
         served = {method: {path for path in named if self.ask(method, path, fields)[0] != 404}
                   for method, fields in (("GET", None), ("POST", {}))}
         self.assertEqual(served, {"GET": {*GET_PATHS, *GONE}, "POST": {*POST_PATHS, "/manual-event"}})  # the last one: see REFUSED
         self.assertEqual({path for path, *_ in self.buttons()}, set(POST_PATHS))
         self.assertEqual(set(reads.GET_PATHS), set(GET_PATHS))  # the guard opens the same pages
-        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.kept(), before)
 
     def on_pages(self):
         """{page: its buttons in order}. The pages of targets() that are not in it show none."""

@@ -101,7 +101,9 @@ class Binding(unittest.TestCase):
             self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice=choice), 303)
             self.assertEqual(server.saved()[-1], ("approve", ident, 0, "operator-1", sig, choice))
             self.assertEqual(server.apply()[-1], ended)
+        before = server.kept()
         self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 409)
+        self.assertEqual(server.kept(), before)
         self.assertEqual([json.loads(line)["request_id"] for line in self.links.read_text().splitlines()], ["req-a"])
 
     def test_interrupted_approve_cannot_retarget_missing_link(self):

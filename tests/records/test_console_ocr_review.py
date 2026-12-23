@@ -612,11 +612,12 @@ class WithoutAPinnedExport(OcrBase):
         thread.start()
         self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), thread.join()))
         self.assertNotIn("<form", self.get("/ocr-review?id=" + self.id_a))
+        before = self.kept()
         for action in ("confirm", "reject"):
             status, page = self.request("POST", "/ocr-review/" + action, {"csrf_token": self.server.csrf_token, **self.fields()})
             self.assertEqual(status, 503, action)
             self.assertIn("read_only_export", page)
-        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.kept(), before)
 
     def test_no_export_installed_yet_refuses_the_post_and_journals_nothing(self):
         self.up()  # an export console and a journal, but no export has been installed
