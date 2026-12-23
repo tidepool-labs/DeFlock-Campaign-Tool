@@ -860,9 +860,9 @@ class Command(unittest.TestCase):
         sends.write_text("broken\n")
         self.assertIn("note: follow-up planned sends: unavailable (sends_unreadable)", self.said())
 
-    def test_it_waits_for_a_writer_that_makes_the_missing_lock_file(self):
-        """The writer makes and holds the lock just before the calendar opens its first file of the packets, and takes the
-        packet back while the calendar waits. Its deadline must not be listed."""
+    def test_it_waits_for_a_writer_where_the_lock_file_is_missing(self):
+        """The writer takes the lock just after the calendar's first open of a file of the packets, before the calendar holds
+        it, and takes the packet back while the calendar waits. Its deadline must not be listed."""
         lines = self.said()
         without = [line for line in lines if "Publication step" not in line]
         self.assertEqual(len(without), len(lines) - 1)
@@ -870,10 +870,12 @@ class Command(unittest.TestCase):
         writer, opened, real_open = public_packets._Locked(str(self.project)), [], os.open
 
         def first_open(path, *args, **kwargs):
-            if not opened and os.path.basename(path) in (public_packets.LOCK, public_packets.JOURNAL):
-                opened.append(path)
-                writer.__enter__()
-            return real_open(path, *args, **kwargs)
+            try:
+                return real_open(path, *args, **kwargs)
+            finally:  # also when the open says that the file is missing
+                if not opened and os.path.basename(path) in (public_packets.LOCK, public_packets.JOURNAL):
+                    opened.append(path)
+                    writer.__enter__()
 
         def while_it_waits(_seconds):
             writer.append("cancelled", NOW.timestamp(), id=self.packet["id"], revision=self.packet["revision"], actor="ada")
