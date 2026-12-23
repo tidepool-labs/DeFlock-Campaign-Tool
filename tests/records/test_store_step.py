@@ -313,5 +313,30 @@ class SharedFileTests(Case):
             self.assertEqual(con.execute("SELECT count(*) FROM occurrences WHERE original_sha256=?", (shared,)).fetchone()[0], 2)
 
 
+class AcceptedTests(Case):
+    def test_only_what_was_accepted_is_accepted_again(self):
+        """Also in a store that was moved since: its evidence names the old place, and no other one is taken."""
+        project = Project(self.base, "mail")
+        project.receive("one", mail("one", text("One."), pdf("A", "a.pdf")))
+        adopt(project, apply=True)
+        ledger, old = project.root / "ledger.sqlite", project.root / "intake"
+        row, new = occurrences(project, 1)["1.2"], old.rename(project.root / "moved")
+        with contextlib.closing(sqlite3.connect(ledger)) as con, con:
+            trigger = con.execute("SELECT sql FROM sqlite_master WHERE name='immutable_originals_update'").fetchone()[0]
+            con.execute("DROP TRIGGER immutable_originals_update")
+            con.execute("UPDATE originals SET storage_path=replace(storage_path,?,?)", (str(old), str(new)))
+            con.execute("UPDATE occurrences SET evidence=replace(evidence,?,?)", (str(old), str(new)))
+            con.execute(trigger)
+        step = Store(project.export, new, ledger)
+        with store.ledger(ledger, readonly=True) as con:
+            context = step._registered_evidence(con, store.effective_original(con, row["original_sha256"]))
+        self.assertTrue(step._validator(context))
+        forged = dict(context["preservation_evidence"], storage_ref="/synthetic/blobs/" + row["original_sha256"])
+        self.assertFalse(step._validator(dict(context, preservation_evidence=forged, content=json.dumps(forged).encode())))
+        with contextlib.closing(sqlite3.connect(ledger)) as con, con:
+            con.execute("UPDATE occurrences SET parent_occurrence_id=NULL WHERE id=?", (row["id"],))
+        self.assertFalse(step._validator(context))
+
+
 if __name__ == "__main__":
     unittest.main()

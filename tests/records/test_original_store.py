@@ -297,11 +297,14 @@ class BeforeASaveTests(Case):
                                "mail_wire_receipt_mismatch": 3, "mail_delta_io_or_ledger_error": 1, "source_hash_mismatch": 1})
 
     def test_a_reported_gap_keeps_its_code_when_the_mail_is_quarantined_too(self):
-        """An accepted gap must not start to block: the quarantine list is asked last."""
+        """An accepted gap must not start to block: a row that names its place and the quarantine list are asked later."""
         project = Project(self.directory, "both")
         receipt = project.receive("unresolved", mail("unresolved", text("Known.")))
         project.declare(receipt["original_eml"])
         project.quarantine(sha=receipt["original_eml"]["sha256"])
+        place = {name: receipt[key] for name, key in (("account", "account_id"), ("folder", "folder"), ("uidvalidity", "uidvalidity"), ("uid", "uid"))}
+        with contextlib.closing(sqlite3.connect(project.root / "ledger.sqlite")) as con, con:  # the old import names its place too
+            con.execute("INSERT INTO occurrences VALUES('old',?,'mail',?,NULL,NULL,'captured_legacy_mail','{}')", (receipt["original_eml"]["sha256"], json.dumps(place)))
         report = adopt(project)
         self.assertEqual((report["coded_gaps"], mail_adoption.blocking(report)), ({"original_scope_unresolved": 1}, False))
 

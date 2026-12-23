@@ -27,7 +27,8 @@ read-only: first the MIME check of a plain receipt (for example
 ``unsupported_rfc822_part``), then the declared originals (for example
 ``original_scope_unresolved`` when the EML is already declared as an
 unresolved legacy original; the store would raise
-``canonical_original_binding_conflict``), then everything else that the
+``canonical_original_binding_conflict``), then a row that names its place in the
+mailbox already (``canonical_occurrence_conflict``), then everything else that the
 store asks before it writes (``save_refusal``). Coded gaps are never passed to the
 store, so nothing of them is written.
 They are counted by stable code in every dry-run, apply and run summary and
