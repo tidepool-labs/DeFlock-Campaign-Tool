@@ -529,6 +529,20 @@ class Review(unittest.TestCase):
         self.assertEqual(gate.result(self.data, later, self.now)["verdict"], "HOLD")
         self.assertEqual(gate.check(self.data, later, self.receipt, self.now)["verdict"], "HOLD")
 
+    def test_a_mail_check_that_ends_during_the_export_holds_no_letter(self):
+        # AGE-8221, live 12-23 03:05: the check ended 29 s after the export pinned its instant, and every letter read out of date.
+        self.file()
+        for late, ready in ((timedelta(0), True), (timedelta(hours=1), False)):  # an hour ahead of the clock: held
+            with self.subTest(late=late):
+                self.sync["time_utc"] = (self.now + late).isoformat()
+                self.save()
+                dest = self.project.parent / ("export-%d" % ready)
+                dest.mkdir(mode=0o700)
+                pinned = self.now.timestamp() - 29
+                console_export.write_model(self.project, dest, pinned, {ledger.MODEL: ledger.model})
+                doc = console_snapshot.SnapshotSource(fixture.pin_model(dest, self.project, self.now)).ask_history()
+                self.assertIs(gate.eligible(doc, self.row), ready)
+
     def test_coverage_must_still_be_current_when_viewed(self):
         self.file()
         dest = self.project.parent / "export"
