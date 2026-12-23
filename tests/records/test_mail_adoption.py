@@ -322,11 +322,10 @@ class MailAdoptionTests(unittest.TestCase):
 
     def test_refused_attachment_rolls_the_whole_message_back(self):
         from campaign_tool.records.ledger import store
-        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-        from campaign_tool.records.runner.contracts import Folder
+        from campaign_tool.records.original_store import Store, load_item
         attachment, ledger = self.receipts[0]["attachments"][0], self.root / "ledger.sqlite"
         self.declare(attachment["sha256"], attachment["bytes"], "unresolved")
-        backend = CanonicalMailBackend(self.export, self.root / "intake", ledger)
+        backend = Store(self.export, self.root / "intake", ledger)
         backend.start_run(mail_adoption._identity(None))
 
         def dump():
@@ -335,7 +334,7 @@ class MailAdoptionTests(unittest.TestCase):
         before = dump()
         path = next(p for p in (self.export / "receipts").iterdir() if json.loads(p.read_bytes())["uid"] == 41)
         with self.assertRaisesRegex(ValueError, "^canonical_original_binding_conflict$"):
-            backend.preserve(path, "fixture-account", Folder("Records", 900), 41)
+            backend.save(load_item(path))
         self.assertEqual(dump(), before)
 
 

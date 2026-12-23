@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Mail and dropped documents are saved by one step (`records.original_store.Store`). New mail gets no rows in
+  `intake/intake.sqlite`, which keeps the quarantine list, and the folders `native-items` and `native-streams` are not
+  made any more. Rows, ids, receipts and stored files in the ledger and in `intake/blobs/` are the same as before.
 - A mailbox check that ends while the console export is being built no longer puts every draft on hold
   as "incomplete or out of date".
 - The console's System health and Oversight pages judge the update schedule from the same host

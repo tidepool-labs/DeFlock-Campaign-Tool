@@ -1,9 +1,9 @@
 # Mail-history adoption (`records adopt-mail`)
 
 `campaign_tool/records/mail_adoption.py` takes the receipts of a saved mail export into the canonical records
-ledger and tags each run `source=mail-history`. The rows are written by `runner.canonical_mail.CanonicalMailBackend`;
-this command decides which receipts it gets, and `original_store.py` holds the one check of saved mail. The command
-only reads the export folder: it never connects to a mailbox, runs an exporter, sends mail, or deletes or moves a file.
+ledger and tags each run `source=mail-history`. This command decides which receipts are saved. `original_store.py`
+holds the one check of saved mail, and `Store`, the one step that saves mail and dropped documents. The command only
+reads the export folder: it never connects to a mailbox, runs an exporter, sends mail, or deletes or moves a file.
 
 ## Run it
 
@@ -69,7 +69,7 @@ Nothing is repaired or rewritten. The first difference gives the code:
 | `identity_occurrence_mismatch` | the set of occurrence rows is not the expected one |
 | `identity_locator_changed` / `identity_parent_changed` | a row names another place in the message, or another parent |
 | `identity_verification_receipt_missing` / `identity_verification_receipt_changed` / `identity_verification_path_changed` | the stored receipt copy is gone, a symlink, changed or named elsewhere |
-| `identity_original_missing` / `identity_original_*` | an original has no declaration, or one the backend refuses |
+| `identity_original_missing` / `identity_original_*` | an original has no declaration, or one that a save refuses |
 | `identity_original_blob_missing` / `_unsafe` / `_changed` / `_unstable` / `_invalid` | the stored file is gone, not a plain file, has other bytes, changed while it was read, or its digest is malformed |
 | `identity_mail_row_changed` / `identity_mail_row_unverifiable` | the message row differs from its headers, or these cannot be read |
 
@@ -77,8 +77,23 @@ Only `export_receipt_path` may differ: the same receipt bytes may lie at another
 
 The positions of a plain receipt's attachments are read from the ledger's own rows, whose ids are made of them. The
 stored message is parsed only when something differs. So a row whose id and position were both rewritten to agree, or
-two attachments of one message whose files and evidence were exchanged, is not noticed here. The intake catalog is not asked about saved mail; it holds the quarantine list, and without it the
-run is refused (`intake_missing`).
+two attachments of one message whose files and evidence were exchanged, is not noticed here. The intake catalog
+(`intake/intake.sqlite`) is not asked about saved mail and gets no row of it. It holds the quarantine list, and without
+it the run is refused (`intake_missing`).
+
+## What a save does
+
+For each message, in this order; every step is on the disk before the next one starts:
+
+1. The quarantine list is asked. Nothing of a listed message is copied.
+2. The message and its attachments are copied from the export, hashed, compared with the receipt and with the parts of
+   the message, and put into `intake/blobs/` under their hash. `intake/writer.lock` is held until step 4 is done.
+3. A copy of the receipt goes to `intake/verification-receipts/`.
+4. All rows are written in one transaction, in which the check of saved mail must find exactly this message.
+5. Each original gets its preserve stage: evidence, claim, receipt.
+
+A run that was stopped leaves at most files without a row, or a message whose preserve stage is open (`incomplete`).
+The next apply takes both up where they are. A message that fails does not stop the others.
 
 A run that a dead process left `running` is reported as `unfinalized_runs`; apply marks it `interrupted`
 (`recovered_runs`). If that process held a preserve lease, the resume fails until the lease ends (300 s); a later apply
@@ -86,16 +101,16 @@ completes it.
 
 ## Coded gaps (G decision 2026-10-19)
 
-A `new` receipt that a save would refuse is a coded gap: it is never passed to the backend, starts no backup and no run,
+A `new` receipt that a save would refuse is a coded gap: it is never passed to `Store`, starts no backup and no run,
 leaves no file and no row, and is counted by code in every report. An unfinished message that a resume would refuse is
 counted the same way. In this order:
 
 1. The message file of a plain receipt: it is opened without symlinks, checked against its declared size and hash
-   (`source_unreadable`, `source_size_mismatch`, `source_hash_mismatch`) and parsed as the backend does
+   (`source_unreadable`, `source_size_mismatch`, `source_hash_mismatch`) and parsed as a save does
    (for example `unsupported_rfc822_part`).
 2. The originals: `original_scope_unresolved`, `original_scope_not_in_scope`, `original_bytes_conflict`,
    `original_storage_elsewhere`.
-3. What the backend asks before it writes: every file of the export against the receipt (`source_*`,
+3. What a save asks before it writes: every file of the export against the receipt (`source_*`,
    `mail_delta_io_or_ledger_error`), the receipt against the parts of the message (for example
    `unlisted_mime_attachment`, `rfc822_missing_receipt`, `mail_wire_receipt_mismatch`), the quarantine list
    (`quarantined_hash`, `quarantined_path`) and the size of the headers (`mail_header_bound`).

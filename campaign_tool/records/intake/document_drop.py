@@ -351,6 +351,17 @@ def capture(output, path, manifest, entry):
     return receipt, receipt_sha, str(directory / receipt_sha)
 
 
+MIME = {"pdf": "application/pdf", "csv": "text/csv",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+
+
+def occurrence_row(receipt, receipt_sha, receipt_path):
+    """((id, original, kind, source_ref, parent id, evidence), type): the one ledger row of a document."""
+    source, subject = receipt["source"], receipt["sha256"]
+    return ((folder.hid(folder.js(["document-drop-v1", source, subject])), subject, "local", encoded(source).decode(), None,
+             occurrence_evidence(receipt, receipt_sha, receipt_path)), MIME[receipt["form"]])
+
+
 def occurrence_evidence(receipt, receipt_sha, receipt_path):
     evidence = {"receipt_sha256": receipt_sha, "cas_sha256": receipt["sha256"],
                 "bytes": receipt["bytes"], "verification_receipt_path": receipt_path}
@@ -428,13 +439,13 @@ def _save_progress(database, key, manifest, cursor):
 
 
 def ingest(pipeline, path, expected, safety):
-    from ..runner.canonical_documents import CanonicalDocumentsBackend
+    from ..original_store import Store
     manifest = snapshot(path, expected=expected, readonly=True)
     progress_key, cursor = _progress(pipeline.root.ledger, pipeline.account, path, manifest, safety)
     report = {"cursor_start": cursor, "cursor_next": cursor, "input_mode": "documents", "manifest_sha256": manifest["sha256"],
               "messages": 0, "documents": manifest["documents"], "preserved": [],
               "replayed": [], "failures": [], "deferred": 0}
-    backend = CanonicalDocumentsBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+    backend = Store(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
     identity = pipeline._identity()
     identity["run_id"] = "document-" + pipeline.run_id
     backend.start_run(identity)
@@ -446,7 +457,7 @@ def ingest(pipeline, path, expected, safety):
                 report["deferred"] = manifest["documents"] - position
                 break
             try:
-                replay = backend.preserve_document(path, manifest, entry)
+                replay = backend.save_document(path, manifest, entry)
                 next_cursor = position + 1 if position + 1 < manifest["documents"] else 0
                 _save_progress(pipeline.root.ledger, progress_key, manifest, next_cursor)
                 safety.finish()

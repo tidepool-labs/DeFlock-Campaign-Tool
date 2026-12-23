@@ -63,7 +63,7 @@ The projection uses the existing authority rather than copying its schema:
 | Same schema, `joins` | Typed, hinted, or blocked agency/request links. This report checks evidence shape and consistent request/agency identity, but labels accepted links `recorded_typed_join_not_reverified`. A header thread does not replace a join. |
 | Same schema, `mail_messages` | Mail occurrence identity is `(account, folder, uidvalidity, uid)`, with original hash, headers, received time, and account provenance status. Message-ID alone is not that identity. |
 | Same schema, `portal_items` | Lists unresolved retrievals. Its `request_id` is an external portal reference without a foreign key to canonical `requests.id`; it must not be interpreted as an accepted request join. |
-| [`runner/canonical_mail.py`](../campaign_tool/records/runner/canonical_mail.py) | Produces bound header projections such as `verified-eml-headers-v1`, records missing/ambiguous Message-ID and exporter-declared received time, and preserves the account's provenance status. Parsing headers does not attest the provider. |
+| [`original_store.py`](../campaign_tool/records/original_store.py) | Produces bound header projections such as `verified-eml-headers-v1`, records missing/ambiguous Message-ID and exporter-declared received time, and preserves the account's provenance status. Parsing headers does not attest the provider. |
 | [`intake/folder.py`](../campaign_tool/records/intake/folder.py) | Legacy filesystem intake has `docs` and `(oid, sha)` occurrences. Unsupported as direct correspondence input; captured legacy declarations are not canonical acceptance. |
 
 The document receipt ledger of an old starter-kit folder and operational pipeline stores

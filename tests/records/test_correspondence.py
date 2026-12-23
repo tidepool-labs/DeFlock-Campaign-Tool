@@ -646,9 +646,8 @@ class CorrespondenceTests(unittest.TestCase):
 
     def test_actual_intake_projects_headers_duplicates_and_attachments(self):
         from campaign_tool.records.intake import eml_export
+        from campaign_tool.records.original_store import Store, load_item
         from campaign_tool.records.run import Pipeline
-        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-        from campaign_tool.records.runner.contracts import Folder
         from tests.records.mail_fixture import synthetic_email
 
         mail_root = self.base / "intake-root"
@@ -656,12 +655,12 @@ class CorrespondenceTests(unittest.TestCase):
         reply = b"In-Reply-To: <parent@synthetic.invalid>\r\n" + synthetic_email(
             message_id="<reply@synthetic.invalid>", attachment=None)
         pipeline = Pipeline(mail_root, account="synthetic-account")
-        backend = CanonicalMailBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+        backend = Store(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
         backend.start_run(pipeline._identity())
-        for folder, uid, raw in ((Folder("INBOX", 7), 1, parent), (Folder("INBOX", 7), 2, reply), (Folder("Archive", 3), 4, parent)):
+        for folder, validity, uid, raw in (("INBOX", 7, 1, parent), ("INBOX", 7, 2, reply), ("Archive", 3, 4, parent)):
             receipt = eml_export.export_message(raw, mail_root=pipeline.root.sub("mail"), account="synthetic-account",
-                                                mailbox=folder.name, uidvalidity=folder.uidvalidity, uid=uid)
-            backend.preserve(receipt, "synthetic-account", folder, uid)
+                                                mailbox=folder, uidvalidity=validity, uid=uid)
+            backend.save(load_item(receipt))
         self.path = mail_root / "ledger.sqlite"
         self.agency()
         self.request()
