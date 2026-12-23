@@ -444,23 +444,44 @@ class DailyBackup(unittest.TestCase):
         self.assertFalse(self.into.exists())
 
     @unittest.skipIf(os.geteuid() == 0, "root reads every file")
-    def test_a_link_an_unreadable_file_and_an_unreadable_folder_are_gaps(self):
-        os.symlink(self.project / "approvals/queue.jsonl", self.project / "link")
-        os.symlink(self.project / "approvals", self.project / "folder-link")
+    def test_a_link_out_of_the_project_an_unreadable_file_and_an_unreadable_folder_are_gaps(self):
+        os.symlink(self.base, self.project / "way-out")
+        os.symlink(self.project / "approvals/queue.jsonl", self.base / "way-in")
+        for name, target in (("link", "approvals/queue.jsonl"), ("folder-link", self.project / "approvals"), ("to-nothing", "approvals/gone")):
+            os.symlink(target, self.project / name)
         os.mkfifo(self.project / "pipe")
         locked = [self.write("locked/x", b"x").parent, self.write("closed.jsonl", b"never an empty copy"), self.write(daily.PORTAL + "-wal", b"w")]
         for path in locked:
             path.chmod(0)
         try:
-            row = self.run_daily("--also", self.base / "nowhere.jsonl", "--also", self.project)
+            row = self.run_daily("--also", self.base / "nowhere.jsonl", "--also", self.project, "--also", self.base / "way-in")
         finally:
             for path in locked:
                 path.chmod(0o700)
         self.assertEqual((row["code"], row["gaps"]), ("BACKUP_GAPS", 8))
-        self.assertEqual(self.body["gaps"], {"link": "not_a_file", "folder-link": "not_a_file", "pipe": "not_a_file", "locked/": "unreadable", "closed.jsonl": "unreadable",
-                                             daily.PORTAL + "-wal": "unreadable", str(self.base / "nowhere.jsonl"): "missing", str(self.project): "not_a_file"})
+        self.assertEqual(self.body["gaps"], {"way-out": "not_a_file", "pipe": "not_a_file", "locked/": "unreadable", "closed.jsonl": "unreadable",
+                                             daily.PORTAL + "-wal": "unreadable", str(self.base / "nowhere.jsonl"): "missing", str(self.project): "not_a_file",
+                                             str(self.base / "way-in"): "not_a_file"})
+        self.assertEqual(self.body["skipped"], {name: ["link", 1] for name in ("link", "folder-link", "to-nothing")})  # named, and nothing is lost
         self.assertFalse({"closed.jsonl", daily.PORTAL + "-wal"} & set(self.body["files"]))
         self.assertIn(daily.LEDGER, self.body["files"])
+
+    def test_a_place_outside_the_project_that_is_out_of_sight_is_no_gap_while_the_set_has_its_bytes(self):
+        """The daily unit mounts the project only. Rows of old imports name files elsewhere, which an imported set brought along."""
+        off, new = self.base / "old-home/a.pdf", self.base / "new"
+        off.parent.mkdir()
+        off.write_bytes(b"from elsewhere")
+        self.row("INSERT INTO originals VALUES(?, ?)", sha(b"from elsewhere"), str(off))
+        self.assertEqual(self.run_daily()["code"], "BACKUP_OK")
+        off.parent.rename(self.base / "out-of-sight")
+        row = self.run_daily()
+        self.assertEqual((row["code"], self.body["files"][str(off)][0], self.restore(row, new)), ("BACKUP_OK", sha(b"from elsewhere"), "RESTORE_OK"))
+        self.assertEqual(Path(str(new / "outside") + str(off)).read_bytes(), b"from elsewhere")
+        # Still a gap: a file there that no set has, and a file that the project itself has lost.
+        self.row("INSERT INTO originals VALUES(?, ?)", sha(b"never seen"), str(off.with_name("b.pdf")))
+        self.original.unlink()
+        self.assertEqual(self.run_daily()["code"], "BACKUP_GAPS")
+        self.assertEqual(self.body["gaps"], {str(off.with_name("b.pdf")): "missing", str(self.original.relative_to(self.project)): "missing"})
 
     def test_a_changed_original_keeps_the_right_bytes_of_an_earlier_day(self):
         self.assertEqual(self.run_daily()["code"], "BACKUP_OK")
