@@ -399,6 +399,7 @@ class HoldsView(Panel):
         self.assertEqual(order, sorted(order))
         for row in ROWS:
             self.assertIn("<td>%s</td>" % row[5], page)
+        self.assertEqual(self.tables(page), self.tables(console_holds.render(console_holds.model(self.live))))  # every column
         # A filter must not narrow the totals or leave unrelated detail tables.
         target = "/holds?outcome=EXTRACT_ERROR"
         filtered = self.get(target)
