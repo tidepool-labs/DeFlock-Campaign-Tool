@@ -145,12 +145,17 @@ def _check(project, packet, provenance, agency, cache):
     return _pages(project, packet, cache)
 
 
-def _seen(path):
+def _receipted(path):
     try:
         rows = [json.loads(x) for x in (pp._read(path, pp.MAX_JOURNAL) or b"").decode("utf-8").splitlines()]
-        return {(r["key"], r["source"]) for r in rows if isinstance(r, dict) and "key" in r and "source" in r}
+        return {(r["key"], r["source"], r["result"]) for r in rows if isinstance(r, dict)
+                and all(isinstance(r.get(k), str) for k in ("key", "source", "result"))}
     except (pp.PacketError, ValueError, UnicodeError):
         return set()
+
+
+def _accepted(result):
+    return result == "duplicate" or re.fullmatch(r"proposed r[0-9]+", result) is not None
 
 
 def main(argv=None):
@@ -165,12 +170,17 @@ def main(argv=None):
         print("IMPORT_INVALID project")
         return 1
     receipt, cache, counts, invalid = os.path.join(args.project, RECEIPT), {}, {}, 0
-    done = _seen(receipt)
+    receipted = _receipted(receipt)
+    done = {(key, source) for key, source, result in receipted if _accepted(result)}
+    refused = 0
     try:
         for name, data in _members(args):
             body = _body(name, data) if data is not None else None
-            invalid += body is None
-            for entry in (body or {}).get("packets", ()):
+            if body is None:
+                invalid += 1
+                print("IMPORT_INVALID", name[:40] if MEMBER.fullmatch(name) else "member")
+                continue
+            for entry in body["packets"]:
                 packet, source = entry["packet"], entry["packet"]["source"]
                 try:
                     result = "ALREADY" if (body["key"], source) in done else _check(args.project, packet, entry["provenance"], body["agency_id"], cache)
@@ -186,20 +196,26 @@ def main(argv=None):
                             print("journal_busy")
                             return 75
                         result = "REFUSED " + exc.code
-                if result != "ALREADY":
+                row = (body["key"], source, result)
+                if result != "ALREADY" and row not in receipted:
                     fd = os.open(receipt, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
                     with os.fdopen(fd, "w") as out:
                         out.write(json.dumps({"key": body["key"], "source": source, "result": result}, sort_keys=True) + "\n")
+                    receipted.add(row)
+                if _accepted(result):
                     done.add((body["key"], source))
+                elif result != "ALREADY":
+                    refused += 1
                 counts[result.split(" r")[0]] = counts.get(result.split(" r")[0], 0) + 1
                 print(body["key"][:12], result)
-            if body is None:
-                print("IMPORT_INVALID", name[:40] if MEMBER.fullmatch(name) else "member")
+
     except (tarfile.TarError, OSError, pp.PacketError):
         print("IMPORT_INVALID input")
         return 1
     print("analysis-packets-import: %s invalid=%d" % (" ".join("%s=%d" % kv for kv in sorted(counts.items())) or "nothing", invalid))
-    return 1 if invalid else 0
+    # The wrapper retires the batch on zero. A historical refusal is not a
+    # delivery receipt; retry the checks, but do not append identical failures.
+    return 1 if invalid or refused else 0
 
 
 if __name__ == "__main__":

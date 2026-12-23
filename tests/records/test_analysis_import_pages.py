@@ -72,11 +72,11 @@ class ImportPageTests(unittest.TestCase):
         return {str(p): p.read_bytes() for p in self.project.rglob("*") if p.is_file() and not p.is_symlink() and p not in skip}
 
     def refused(self, *cites, docs=None):
-        """Import this packet; it is receipted PACKET_PAGE_OUT_OF_RANGE, exit 0, and nothing is proposed or written to the journal."""
+        """Refuse with a receipt and a nonzero exit while leaving the proposal journal untouched."""
         before, seen = self.tree(), len(self.receipts())
         with patch.object(pp, "propose", side_effect=AssertionError("propose")):
             code, out = self.run_main(self.packet(cites, docs, source="fr-r%d" % seen))
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)
         self.assertIn(CODE + "=1", out)
         self.assertEqual([r["result"] for r in self.receipts()][seen:], [CODE])
         self.assertEqual((self.tree(), pp.pending(self.project)), (before, []))
@@ -204,18 +204,18 @@ class ImportPageTests(unittest.TestCase):
     def test_refusal_receipt_replay_and_independent_member(self):
         bad, good = self.packet([ref(self.one, 2)], [self.one], source="fr-bad"), self.packet([ref(self.one, 1)], [self.one], source="fr-good")
         code, out = self.run_main(bad, good)
-        self.assertEqual((code, CODE + "=1" in out, "proposed=1" in out), (0, True, True), out)
+        self.assertEqual((code, CODE + "=1" in out, "proposed=1" in out), (1, True, True), out)
         self.assertEqual(sorted(r["result"] for r in self.receipts()), [CODE, "proposed r0"])
         self.assertEqual(len(pp.pending(self.project)), 1)
         events, receipts = self.journal.read_bytes(), self.receipts()
-        code, out = self.run_main(bad, good)  # a resend is a no-op
-        self.assertEqual((code, "ALREADY=2" in out), (0, True), out)
+        code, out = self.run_main(bad, good)
+        self.assertEqual((code, "ALREADY=1" in out, CODE + "=1" in out), (1, True, True), out)
         self.assertEqual((self.journal.read_bytes(), self.receipts()), (events, receipts))
         forbidden = ("approve", "decide", "write_change", "enable", "turn_off", "init")
         with contextlib.ExitStack() as stack:
             for name in forbidden:
                 stack.enter_context(patch.object(pp, name, side_effect=AssertionError(name)))
-            self.assertEqual(self.run_main(bad, good)[0], 0)
+            self.assertEqual(self.run_main(bad, good)[0], 1)
         self.assertFalse((self.project / pp.OUT).exists() or (self.project / pp.SWITCH).exists())
 
 
