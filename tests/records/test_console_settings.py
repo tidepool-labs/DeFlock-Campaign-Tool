@@ -14,7 +14,6 @@ from tests.records.test_console_snapshot import Panel, RUN2, RUN3, RUN4, tree_st
 from tests.approval_signing import Signer
 
 
-
 class SettingsTests(Base):
     def setUp(self):
         super().setUp()

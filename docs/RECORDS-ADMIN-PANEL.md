@@ -687,7 +687,8 @@ Save edit and Approve share the draft textarea and its `expected_revision`.
 Approve is not Save: the server refuses unsaved words (`approve_unsaved_text`,
 409) or an older revision (409) before verifying or recording a signature.
 CRLF/LF-only differences are normalized; other text differences must be saved
-and reviewed first. The live writer rechecks both preconditions under its lock.
+and reviewed first. At apply the signature is checked
+under the queue's lock against the saved text and revision; if either changed it is refused (`SIGNATURE_REFUSED`).
 
 On a hosted export, **Your edit is saved and still being applied** replaces the signing payload
 and approval button while any same-item edit awaits application anywhere in the

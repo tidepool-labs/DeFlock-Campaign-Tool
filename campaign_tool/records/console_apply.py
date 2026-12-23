@@ -116,7 +116,7 @@ def _journal_actor(label):
     return text or "console"
 
 
-def _append_link(project, ident, link):  # as the console does after a message-link approve; the mail-draft placement hook is not run
+def _append_link(project, ident, link):  # the tie of an approved message, from the signed choice
     done = next(r for r in aq.load_queue(project) if r["id"] == ident)
     aq._need(done.get("status") == "approved" and done.get("approved_choice") == link[1], "approval_required")  # the signed choice only
     # a replacement names only the fingerprint inside its signed evidence, never one taken from the journal entry
