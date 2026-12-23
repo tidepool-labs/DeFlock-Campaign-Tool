@@ -2,7 +2,6 @@
 
 Synthetic throughout (temporary project, stand-in SSH verifier, real publish API). Each test names the bug it catches.
 """
-from datetime import datetime, timezone
 from contextlib import closing
 import json
 import os
