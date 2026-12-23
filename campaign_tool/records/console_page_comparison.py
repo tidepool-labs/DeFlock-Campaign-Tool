@@ -1,7 +1,7 @@
 """GET /comparison[?agency=ID&status=S]: the pinned run's documentary policy comparison (DF1117L-01).
 
 Read-only. Reads run-outputs/<pinned run>/comparison.json, written by outcomes/comparison.py, and from the same run's
-received items the line quoted from a cited page. Every row is a documentary screening that needs attorney review, never
+received items how a cited page begins. Every row is a documentary screening that needs attorney review, never
 a legal conclusion; an unreadable comparison is a diagnostic, never an empty table."""
 import os
 import re
@@ -273,8 +273,8 @@ def _row(r, why=True):
 
     why=False leaves out the Why line (_unknown_why() said it once above). A not-known check concludes nothing, so it
     has no attorney-review line: the page's purpose and About this data say a lawyer checks every row."""
-    evidence = "<br>".join("<code>%s</code> %s%s" % (esc(e["source_id"]), esc(e["locator"]), " “%s”" % esc(e["quote"])
-                                                    if e.get("quote") else "") for e in r["evidence"]) or "not supplied"
+    evidence = "<br>".join("<code>%s</code> %s%s" % (esc(e["source_id"]), esc(e["locator"]), ", which begins “%s”" % esc(e["begins"])
+                                                    if e.get("begins") else "") for e in r["evidence"]) or "not supplied"
     reason = REASONS.get(r["reason"]) or "No plain description yet (see Technical details)."
     plain = _rule(r)
     return ('<details class="cmp-row"><summary>%s: <strong class="st-%s">%s</strong></summary>'
@@ -420,7 +420,7 @@ def render(loaded, agency=None, status=None, names=None):
         "<p>Missing inventory tables: %s. As of %s.</p>%s</details>" % (
             esc(ABOUT), esc(doc["disclaimer"]), esc(input_status_text(doc["input_status"])),
             esc(", ".join(doc["inventory_gaps"]) or "none"), esc(doc["as_of"]),
-            "<p>Quoted lines: unavailable (%s).</p>" % esc(loaded["unread"]) if loaded.get("unread") else "")))
+            "<p>How the cited pages begin: unavailable (%s).</p>" % esc(loaded["unread"]) if loaded.get("unread") else "")))
     return "".join(out) + console_layout.END + "\n"
 
 
@@ -436,12 +436,12 @@ def serve(handler):
         from . import console_documents as cd
         from .console_page_facts import agency_names
         run = handler.options["project"], handler.options["run_id"]
-        if loaded["state"] == "ok":  # a finding quotes the same line of a page for every check that cites that page
+        if loaded["state"] == "ok":  # a finding quotes the first line of the page it cites, whatever it found (received_items._resolve_evidence)
             model = cd.load(*run, pages=False)
             loaded["unread"] = model["received"].get("code")
-            quotes = {(str(i.get("original_sha256")), "page %s" % f.get("page")): f.get("quote")
+            begins = {(str(i.get("original_sha256")), "page %s" % f.get("page")): f.get("quote")
                       for i in cd._items(model) for f in i.get("findings") or [] if isinstance(f, dict)}
             for e in (e for r in loaded["report"]["rows"] for e in r["evidence"]):
-                e["quote"] = quotes.get((e["source_id"].removeprefix("sha256:"), e["locator"]))
+                e["begins"] = begins.get((e["source_id"].removeprefix("sha256:"), e["locator"]))
         handler._send(200, render(loaded, *filters, names=agency_names(*run)))
     return True
