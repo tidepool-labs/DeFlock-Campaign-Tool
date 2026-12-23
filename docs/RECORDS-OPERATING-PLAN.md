@@ -32,11 +32,10 @@ that policy. An ambiguous evidence classification must not silently close a file
 ## Current implementation and acceptance boundaries
 
 The merged engine contains the portable intake implementation, review gates,
-synthetic tests, CI, catalog import/board generation and agency-reconciliation
-candidates. The top-level records CLI currently dispatches the four review gate
-commands. Separate modules provide intake and catalog operations. The integrated
-`run`, mail scheduler, complete detectors, semantic local-model catalog and
-publication flow are still work to complete.
+synthetic tests, CI and agency-reconciliation candidates. The top-level records CLI currently dispatches the four review gate
+commands. Separate modules provide intake operations. The integrated `run`, mail
+scheduler, complete detectors and publication flow are still work to complete. The
+catalog that later sections describe was built, had no reader, and left in 2026-12.
 
 A merged pull request establishes code delivery. A host execution receipt and
 its milestone checks establish operational completion. A catalog card or a

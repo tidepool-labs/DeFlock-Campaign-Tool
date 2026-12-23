@@ -11,7 +11,7 @@ proposal is never a legal conclusion.** The law package is a draft.
 | type | when | compared with |
 | --- | --- | --- |
 | `policy_gap` | a received-item finding is rated `gap` (copied, never re-rated) | the finding's own `rule_ref` and `policy_ref` |
-| `misuse_lead` | a `records` item has sharing or immigration wording (reuses `digest/detectors.py`) | Civ. Code 1798.90.55(b) / Gov. Code 7284.6 and the same agency's `sharing_limits` policy finding |
+| `misuse_lead` | a `records` item has sharing or immigration wording on one line (immigration only when the law package has a rule on it) | Civ. Code 1798.90.55(b) / Gov. Code 7284.6 and the same agency's `sharing_limits` policy finding |
 | `promised_not_received` | a stated date has passed and no later records or denial is in the inventory | Gov. Code 7922.535 |
 | `deadline_passed_no_answer` | a ledger request's recorded determination date passed with no determination or answer item | Gov. Code 7922.535 |
 | `exemption_without_citation` | a denial's text names no Public Records Act section or exemption | Gov. Code 7922.540 |

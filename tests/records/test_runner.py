@@ -6,7 +6,7 @@ import multiprocessing
 from pathlib import Path
 import sqlite3
 import unittest
-from campaign_tool.records.runner import core
+from campaign_tool.records.runner import attestation,core
 from campaign_tool.records.runner.adapters import LegacyIntakeBackend,OfflineExporter
 from campaign_tool.records.runner.contracts import Folder,StageReceipt,IntegrationGap
 from tests.records import test_mail_delta as fixtures
@@ -227,5 +227,45 @@ class RunnerTests(unittest.TestCase):
         self.invoke(backend=LegacyIntakeBackend(self.delta.root,self.delta.out))
         self.profile['stages']=['extract'];self.write_profile();self.time+=2
         self.invoke(hooks={});self.assertEqual(self.query("SELECT count(*) FROM runner_work WHERE stage='catalog' AND state='blocked'"),[(2,)])
+    def attested(self,body):
+        raw=json.dumps({'image_digest':self.runtime['image_digest'],'code_sha256':self.runtime['code_sha256'],**body}).encode()
+        path=self.root/'image-proof.json';path.write_bytes(raw);path.chmod(0o600)
+        self.profile['image_attestation']={'path':str(path),'sha256':hashlib.sha256(raw).hexdigest(),'verifier_id':'fixture-host-attestor-v1'}
+        # Synthetic equality checker only; never supplied to production.
+        return path,lambda observed,runtime,verifier_id:observed==raw and runtime==self.runtime and verifier_id=='fixture-host-attestor-v1'
+    def test_missing_independent_attestation_and_export_proof_explicit(self):
+        result=self.invoke();self.assertEqual(result['image_attestation'],'declared_only')
+        self.assertEqual(result['release_blockers'],['independent_image_attestation_missing_or_unverified',
+            'canonical_pipeline_not_verified','durable_export_proof_missing'])
+        self.assertEqual(result['mode'],'fixture');self.assertFalse(result['release_ready'])
+    def test_release_mode_without_attestation_refused(self):
+        self.profile['mode']='release';self.write_profile()
+        with self.assertRaisesRegex(ValueError,'attestation_blocked'):self.invoke()
+    def test_release_mode_without_export_proof_refused(self):
+        _,checker=self.attested({});self.profile['mode']='release';self.write_profile()
+        with self.assertRaisesRegex(ValueError,'runner_failed_redacted'):
+            core.run(self.root,self.profile_path,Transcript(self.scopes,self.uids,self.receipt),self.backend,{},
+                     runtime_provider=lambda:self.runtime,clock=lambda:self.time,attestation_verifier=checker)
+        self.assertEqual(self.query('SELECT status FROM runner_runs'),[('failed',)])
+        self.assertEqual(self.query('SELECT count(*) FROM runner_messages'),[(0,)])
+    def test_record_boolean_is_not_independent_attestation(self):
+        self.attested({'verified':True})
+        self.assertEqual(attestation.assess(self.profile,self.runtime)['state'],'unverified')
+    def test_trusted_verifier_must_match_exact_artifact_and_runtime(self):
+        path,checker=self.attested({})
+        self.assertEqual(attestation.assess(self.profile,self.runtime,checker)['state'],'independently_verified')
+        for field in ('code_sha256','image_digest'):
+            self.assertEqual(attestation.assess(self.profile,{**self.runtime,field:'0'*64},lambda *a:True)['state'],'unverified')
+        path.write_bytes(path.read_bytes()+b' ')
+        for verifier in (checker,lambda *a:True):
+            self.assertEqual(attestation.assess(self.profile,self.runtime,verifier)['state'],'unverified')
+    def test_scheduler_templates_are_explicit_preparation_only(self):
+        directory=Path(core.__file__).parent/'templates'
+        timer=(directory/'records.timer.in').read_text();service=(directory/'records.service.in').read_text()
+        for time in ('07:00:00','15:00:00'):
+            self.assertIn('OnCalendar=Mon..Fri *-*-* '+time+' America/Los_Angeles',timer)
+        self.assertEqual(timer.count('OnCalendar='),2)
+        self.assertIn('PREPARATION ONLY',timer);self.assertIn('@INSTALLED_TRUSTED_LAUNCHER@',service)
+        self.assertIn('@OWNER_ONLY_MAIL_ENV@',service)
 
 if __name__=='__main__':unittest.main()

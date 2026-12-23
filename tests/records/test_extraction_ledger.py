@@ -1,5 +1,4 @@
 """Small synthetic WP4 -> actual WP1 overlay tests; no corpus promotions."""
-import hashlib
 import importlib
 import importlib.util
 import json
@@ -8,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
-from campaign_tool.records import extraction_routes as routes
-from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter,ExtractionBindingError,canonical,sha,MAX_UNITS
+from campaign_tool.records import extraction_ledger as reader, extraction_routes as routes
+from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter,ExtractionBindingError,sha
 from tests.records import ocr_fixtures
 
 
@@ -352,6 +351,98 @@ class ExtractionLedgerTests(unittest.TestCase):
     def test_no_blanket_stage_validator(self):
         with self.assertRaisesRegex(ExtractionBindingError,'trusted_extraction_stage_adapter_unconfigured'):
             self.adapter.validate_and_promote({},'fixture-run')
+
+
+class ReadFileTests(unittest.TestCase):
+    """The one reader of private derived files: unsafe, changing or swapped files are refused and no descriptor stays open."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="read-file-")
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name).resolve() / "outer" / "inner"
+        self.folder.mkdir(parents=True, mode=0o700)
+        self.path = self.folder / "unit.json"
+        self.path.write_bytes(b"synthetic")
+        self.path.chmod(0o600)
+        self.opened, self.closed = [], []
+
+    def refused(self, code=None, limit=100):
+        real_open, real_close = os.open, os.close
+
+        def opening(name, flags, *args, **kwargs):
+            self.assertTrue(flags & os.O_NOFOLLOW)
+            self.assertTrue(flags & os.O_NONBLOCK)
+            self.opened.append(real_open(name, flags, *args, **kwargs))
+            return self.opened[-1]
+
+        def closing(fd):
+            self.closed.append(fd)
+            return real_close(fd)
+        with patch.object(reader.os, "open", side_effect=opening), patch.object(reader.os, "close", side_effect=closing):
+            with self.assertRaises((reader.ExtractionBindingError, OSError)) as caught:
+                reader.read_file(self.path, limit)
+        self.assertEqual(sorted(self.closed), sorted(self.opened))
+        if code:
+            self.assertEqual(str(caught.exception), code)
+
+    def test_private_file_up_to_the_limit_is_read(self):
+        for mode in (0o400, 0o600):
+            self.path.chmod(mode)
+            self.assertEqual(reader.read_file(self.path, 9), b"synthetic")
+        self.refused(code="artifact_permission_or_size", limit=8)
+
+    def test_file_open_to_others_or_of_another_owner_is_refused(self):
+        for mode in (0o640, 0o604):
+            self.path.chmod(mode)
+            self.refused(code="artifact_permission_or_size")
+        self.path.chmod(0o600)
+        with patch.object(reader.os, "geteuid", return_value=os.geteuid() + 1):
+            self.refused(code="artifact_permission_or_size")
+
+    def test_link_directory_and_pipe_are_refused_without_waiting(self):
+        saved = self.path.rename(self.folder / "saved")
+        self.refused()
+        self.path.symlink_to(saved)
+        self.refused(code="symlink_path")
+        self.path.unlink()
+        self.path.mkdir(mode=0o700)
+        self.refused(code="artifact_permission_or_size")
+        self.path.rmdir()
+        os.mkfifo(self.path, 0o600)
+        self.refused(code="artifact_permission_or_size")
+
+    def test_file_that_changes_or_grows_while_read_is_refused(self):
+        real_read = os.read
+        for extra, code in ((b"x", "artifact_changed"), (b"x" * 100, "artifact_size_limit")):
+            with self.subTest(code=code):
+                self.path.write_bytes(b"synthetic")
+                more = [extra]
+
+                def reading(fd, count):
+                    if more:
+                        with self.path.open("ab") as stream:
+                            stream.write(more.pop())
+                    return real_read(fd, count)
+                with patch.object(reader.os, "read", side_effect=reading):
+                    self.refused(code=code)
+
+    def test_name_swapped_for_a_link_after_the_check_is_refused(self):
+        check = reader.checked_path
+        for moved in (self.path, self.folder, self.folder.parent):
+            with self.subTest(moved=moved.name):
+                saved = moved.with_name(moved.name + ".saved")
+
+                def swapping(value):
+                    result = check(value)
+                    moved.rename(saved)
+                    moved.symlink_to(saved, target_is_directory=saved.is_dir())
+                    return result
+                with patch.object(reader, "checked_path", side_effect=swapping):
+                    self.refused()
+                self.assertTrue(moved.is_symlink())
+                moved.unlink()
+                saved.rename(moved)
+
 
 
 if __name__=='__main__':unittest.main()

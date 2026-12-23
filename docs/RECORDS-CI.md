@@ -17,14 +17,14 @@ python3 -B tools/ci_affected.py --self-test
 | Owner/workflow | Test set |
 |---|---|
 | records.yml / offline | All modules not assigned below; full discovery is not repeated in intake, release or shell workflows |
-| records-wp5.yml | catalog_stage, catalog_stage_drift, ledger_catalog, pipeline_composition; existing 66+4 launcher and source-origin guards |
-| records-queue.yml runner step | mail_delta, runner, export_proof, runner_wp1_overlay, runner_reliability |
+| records-wp5.yml | no tests: the public-tree scan and the enforced detect-secrets scan |
+| records-queue.yml runner step | mail_delta, runner, runner_wp1_overlay, runner_reliability |
 | records-extraction.yml | extraction_routes, extraction_ledger, extraction_validation, ocr_closed_cas, workbook_policy, extraction_inherited_budget, reconciliation_crash_composition |
 | records-queue.yml detectors step | detectors, detector_persistence |
 | records-imap.yml | imap_config_sources, imap_failure_codes |
 | records-native-msg.yml | mail_wire_intake, native_completion, rfc822_consumer; native dependency contract remains required |
 | records-queue.yml portal step | eight portal modules listed in SOURCE_OWNERS, including six top-level test_records_portal modules |
-| records-run.yml | the runtime, publish, context and extraction modules listed in OWNERS |
+| records-run.yml | the runtime, publish and extraction modules listed in OWNERS |
 | offline.yml | ruff on changed files and the credential scan; no Python discovery |
 
 Names without a package prefix in records-owner rows mean
@@ -33,10 +33,8 @@ module names, not an independently maintained duplicate list.
 
 The full-tier records integration owners retain their existing parser installs,
 zero-skip checks, exact composition counts, pinned dependency identities and
-source-origin validation. PR execution delegates their ordinary source modules
-to the affected shards, except WP5, whose special launcher remains
-its only owner. Its integration environment is not replaced by a green
-ordinary unittest run.
+source-origin validation. PR execution delegates their source modules
+to the affected shards.
 
 ## Fast tier: PR and merge group
 
@@ -89,7 +87,7 @@ opened. A connection the running test opened itself, or one opened outside any
 test (import, a class or module fixture), is printed where Python prints it, so
 a test that captures stderr around its own leak still fails on 3.13.
 
-WP5 source checks run for unknown paths too. The required
+The required
 package check names still report on PRs, but artifact steps do not run.
 There are no PR wheel builds, Docker image builds or rootless daemon rehearsals.
 The Python rootless driver regressions remain ordinary affected source tests.
@@ -129,11 +127,10 @@ rehearsals remain synthetic disposable-container work, never a live host swap.
 
 Public-tree, pattern, Node secret and detect-secrets scans are security gates,
 not substitutes for source tests. Existing per-workflow security scans remain
-in place, including their deliberately separate scanner implementations, with
-one exception: in `records-wp5.yml` the detect-secrets scan of the tracked tree
-runs on the 3.12 leg only (AGE-4166). `wp5 (3.12)` is the check branch
-protection enforces; the 3.11 and 3.13 legs ran the same two commands on the
-same tree. `records-intake.yml` keeps its copy, but `intake (3.12)` is only
+in place, including their deliberately separate scanner implementations.
+`wp5 (3.12)` in `records-wp5.yml` scans the tracked tree with detect-secrets and
+is the check branch protection enforces; its name is all that is left of the
+catalog tests it once ran. `records-intake.yml` keeps its copy, but `intake (3.12)` is only
 declared in `.github/required-checks.json`, not enforced
 (`tools/check_required_checks.py` prints the difference), so it does not stop
 a merge and must not become the only scan.

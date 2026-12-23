@@ -1,4 +1,4 @@
-name: WP5 pinned catalog composition
+name: Credential scan of the whole tree
 on:
   schedule:
     - cron: '17 7 * * *'
@@ -14,135 +14,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
-env:
-  # Reviewed public source commit identities only, not credential exceptions.
-  WP1_REVISION: '4a356f8dd7e4a2ea64fa271ab07e1e48cce6ebe3' # pragma: allowlist secret
-  WP2_REVISION: '3d7ce8b9932061e25bf0099cbad99d6dc29269b9' # pragma: allowlist secret
-  PR19_REVISION: '543c5eaee5022409e66df7a9f7c81fd9d9bfbf57' # pragma: allowlist secret
-  # Reviewed WP4 public commit from PR21; no moving-reference fallback.
-  WP4_REVISION: '853ba723af29492b2c836e2f9c8f86f53577eb7a' # pragma: allowlist secret
-  # PR path scope (git glob pathspecs). "wp5 (3.12)" is listed in
-  # .github/required-checks.json, so it always starts and reports; on a PR that
-  # touches none of these paths the composition steps are skipped, while both
-  # whole-tree credential scans still run.
-  PR_SCOPE: |
-    **
-    campaign_tool/**
-    tests/__init__.py
-    tests/records/**
-    tests/fixtures/**
-    tools/**
-    pyproject.toml
-    setup.py
-    requirements*.txt
-    constraints*.txt
-    *.lock
-    .github/workflows/records-wp5.yml
 jobs:
+  # `wp5 (3.12)` is a check branch protection enforces (docs/RECORDS-CI.md). The job and its one-value matrix make
+  # that name; the catalog tests it is named after left with the catalog step.
   wp5:
     if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
-      fail-fast: false
       matrix:
-        python: ['3.11', '3.12', '3.13']
+        python: ['3.12']
     steps:
-      - name: Checkout WP5 candidate
+      - name: Checkout this commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pragma: allowlist secret
         with:
           path: engine
           persist-credentials: false
           fetch-depth: 1
-      - name: Require the reviewed WP4 public commit
-        shell: bash
-        run: |
-          if [[ ! "$WP4_REVISION" =~ ^[0-9a-f]{40}$ ]]; then
-            printf '%s\n' 'WP4_REVISION is pending. Parent must supply its exact public commit before this workflow can pass.' >&2
-            exit 1
-          fi
-      # The four pinned checkouts below are used only for a dependency the engine
-      # lacks; the select step further down takes each in-tree copy first (same
-      # marker files, tools/run_wp5_ci.py IN_TREE_MARKERS). A pin is fetched
-      # exactly when its marker is absent.
-      - name: Checkout pinned WP1
-        if: ${{ hashFiles('engine/campaign_tool/records/ledger/store.py') == '' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pragma: allowlist secret
-        with:
-          repository: Grahammmm/DeFlock-Campaign-Tool
-          ref: '${{ env.WP1_REVISION }}'
-          path: dependencies/wp1
-          persist-credentials: false
-      - name: Checkout pinned WP2
-        if: ${{ hashFiles('engine/campaign_tool/records/runner/canonical_mail.py') == '' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pragma: allowlist secret
-        with:
-          repository: Grahammmm/DeFlock-Campaign-Tool
-          ref: '${{ env.WP2_REVISION }}'
-          path: dependencies/wp2
-          persist-credentials: false
-      - name: Checkout pinned PR19
-        if: ${{ hashFiles('engine/campaign_tool/records/catalog_links.py') == '' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pragma: allowlist secret
-        with:
-          repository: Grahammmm/DeFlock-Campaign-Tool
-          ref: '${{ env.PR19_REVISION }}'
-          path: dependencies/pr19
-          persist-credentials: false
-      - name: Checkout pinned WP4
-        if: ${{ hashFiles('engine/campaign_tool/records/extraction_ledger.py') == '' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pragma: allowlist secret
-        with:
-          repository: Grahammmm/DeFlock-Campaign-Tool
-          ref: '${{ env.WP4_REVISION }}'
-          path: dependencies/wp4
-          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # pragma: allowlist secret
         with:
           python-version: '${{ matrix.python }}'
-      - name: Install parsers and scanner in disposable CI only
+      - name: Install the scanner in disposable CI only
         working-directory: engine
         run: python -m pip install -r requirements-records-test.txt
-      - name: File launcher guards
-        working-directory: engine
-        run: python -B tools/run_wp5_ci.py --self-test
-      - name: Select in-tree or pinned dependency roots
-        working-directory: engine
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Explicit file-based detection: a dependency present in the engine
-          # checkout is taken from it; otherwise its pinned checkout is used.
-          select_root() {
-            if [[ -f "$2" ]]; then
-              printf '%s in tree (%s); using the engine checkout\n' "$1" "$2"
-              printf '%s_ROOT=%s\n' "${1^^}" "$GITHUB_WORKSPACE/engine" >> "$GITHUB_ENV"
-            else
-              printf '%s_ROOT=%s\n' "${1^^}" "$GITHUB_WORKSPACE/dependencies/$1" >> "$GITHUB_ENV"
-            fi
-          }
-          select_root wp1 campaign_tool/records/ledger/store.py
-          select_root wp2 campaign_tool/records/runner/canonical_mail.py
-          select_root wp4 campaign_tool/records/extraction_ledger.py
-          select_root pr19 campaign_tool/records/catalog_links.py
-      - name: Exact 67 catalog and 4 composition tests; no skips
-        working-directory: engine
-        run: |
-          python -B tools/run_wp5_ci.py \
-            --wp1 "$WP1_ROOT" \
-            --wp2 "$WP2_ROOT" \
-            --wp4 "$WP4_ROOT" \
-            --pr19 "$PR19_ROOT" \
-            --output-parent "$RUNNER_TEMP"
       - name: Public-tree credential and private-path scan
         if: ${{ !cancelled() }}
         working-directory: engine
         run: python -B tools/check_public_tree.py
       - name: Credential scan without network verification
         # Use the default Git-tracked scope, not a generated-directory denylist.
-        # One leg only: `wp5 (3.12)` is the check branch protection enforces; the 3.11 and 3.13
-        # legs ran the same two commands on the same tree (AGE-4166).
-        if: ${{ !cancelled() && matrix.python == '3.12' }}
+        if: ${{ !cancelled() }}
         working-directory: engine
         run: |
           detect-secrets scan --no-verify > "$RUNNER_TEMP/wp5-secret-scan.json"

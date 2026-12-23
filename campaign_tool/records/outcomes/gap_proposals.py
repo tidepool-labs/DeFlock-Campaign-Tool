@@ -20,7 +20,6 @@ import sqlite3
 import stat
 from datetime import date, datetime, timezone
 
-from ...digest import detectors
 from . import received_items as ri
 from .comparison import citation
 
@@ -39,6 +38,11 @@ EXEMPT_CITE = re.compile(r"(?i)(?:\b79[2-3]\d\.\d{2,3}\b|\b6254(?:\.\d+)?\b|\b62
                          r"|\b(?:code|section|§)\s*[^.]{0,40}\b(?:exempt|7927|7928|7929|7930)\w*)")
 FEE_BASIS = re.compile(r"(?i)\b(staff time|labor|hourly|per hour|search(?:ing)? time|review time|redact\w*|"
                        r"administrative (?:cost|fee)s?)\b")
+# The words of a misuse lead, one line of text at a time, and of an audit log on the same page.
+SHARING = re.compile(r"(?i)\b(out[- ]of[- ]state|other states?|federal(?:\s+agenc\w+)?|nationwide|national\s+(?:lookup|search|network)|ICE|Immigration and Customs|Customs and Border|CBP|DHS|FBI|Homeland Security|U\.?S\.? Marshals?)\b")
+IMMIGRATION = re.compile(r"(?i)\b(immigration|ICE|Immigration and Customs|CBP|Customs and Border)\b")
+AUDIT = re.compile(r"(?i)\b(audit(?:s|ed|ing)?|audit\s+log|access\s+log|query\s+log|search\s+log|record\s+of\s+(?:each\s+)?access|log\s+of\s+(?:each\s+)?(?:access|query|search))\b")
+MAX_LEAD_QUOTE = 240
 SECTION = {"sharing": "1798.90.55(b)", "immigration": "7284.6"}
 DISCLAIMER = ri.DISCLAIMER
 LIMITS = ("Fixed rules decide every confidence; a model score only moves an item to the review list.",
@@ -76,6 +80,16 @@ def _lines(units):
         for line in unit["text"].splitlines():
             if line.strip():
                 yield unit["page"], line.strip()
+
+
+def _leads(units, package):
+    """(name, page, line) for each line with sharing or immigration words; immigration only when the package has a rule on it."""
+    immigration = any("7284" in rule.get("citation", "") for rule in (package or {}).get("rules", []))
+    for page, line in _lines(units):
+        if SHARING.search(line):
+            yield "sharing", page, line
+        if immigration and IMMIGRATION.search(line):
+            yield "immigration", page, line
 
 
 def _day(value):
@@ -146,16 +160,14 @@ def propose(received, page_text, package, *, run_id, requests=(), now=None, scor
                     finding.get("comparison_reason") or "The comparison rated this point as a gap.", unreviewed=unreviewed)
             kind = item.get("kind")
             if kind == "records":
-                seen, audit_pages = set(), {p for p, l in _lines(units) if detectors.AUDIT.search(l)}
-                for hit in detectors.detect_sharing(({"locator": {"page": u["page"]}, "text": u["text"]} for u in units), package):
-                    name = "immigration" if hit["detector"] == "immigration_enforcement_mention" else "sharing"
-                    page = hit["locator"].get("page")
+                seen, audit_pages = set(), {p for p, l in _lines(units) if AUDIT.search(l)}
+                for name, page, line in _leads(units, package):
                     if (name, page) in seen:
                         continue
                     seen.add((name, page))
                     rule = citation(SECTION[name], law="GOV" if name == "immigration" else "CIV")
                     medium = page in audit_pages
-                    add(item, "misuse_lead", name, page, hit["excerpt"], rule, sharing_policy, "medium" if medium else "low",
+                    add(item, "misuse_lead", name, page, line[:MAX_LEAD_QUOTE], rule, sharing_policy, "medium" if medium else "low",
                         ["sharing_or_immigration_keyword"] + (["audit_log_on_same_page"] if medium else []),
                         NOTICE + ": the text names a party or term the policy limits; this only asks whether the policy was followed.",
                         unreviewed=unreviewed)

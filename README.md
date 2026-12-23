@@ -22,9 +22,9 @@ An offline test suite (synthetic fixtures only, no network) runs in GitHub Actio
 
 `jurisdictions/us-ca/package.json` encodes California's Public Records Act deadlines and the SB 34 ALPR statute (Civ. Code § 1798.90.5 et seq.) as data, with a primary source and effective date on every rule. It ships with `status: draft` until an independent reviewer marks it `reviewed`. Preview a package with `python3 -m campaign_tool.law show us-ca`. See [jurisdictions/README.md](jurisdictions/README.md) and [docs/LAW-PACKAGES.md](docs/LAW-PACKAGES.md).
 
-## Digest and outbox (tested offline)
+## Outbox (tested offline)
 
-`campaign_tool/digest` does deterministic redaction with stable placeholders, versioned detectors with exact locators and an optional model over redacted text only (`strict_local` refuses non-local model hosts); no command calls the model part; every conclusion without a model is `needs_attorney_review`. `campaign_tool/outbox.py` is the only code that sends records requests: a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/CONTRACTS.md](docs/CONTRACTS.md#privacy-tiers) and [docs/OUTBOX.md](docs/OUTBOX.md). No live send has been made.
+`campaign_tool/outbox.py` is the only code that sends records requests: a journal with idempotent keys, approval and identity requirements, per-agency daily and fee caps, MuckRock 402 → blocked, and ambiguous failures that block resends until reconciled. See [docs/OUTBOX.md](docs/OUTBOX.md). No live send has been made.
 
 ## Run the records pipeline
 

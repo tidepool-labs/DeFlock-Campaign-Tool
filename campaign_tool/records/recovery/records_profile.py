@@ -164,8 +164,8 @@ def _rule(rel):
             return True, (role,), ""
     if re.fullmatch(r"processing-v1/captured-inputs/[0-9a-f]{64}\.sqlite", rel):  # ledger.store.import_legacy input
         return True, ("derived_resume",), ""
-    # Catalog cards: run.py writes artifacts/<subject>-card.json and catalog_stage.preserve_card keeps the exact bytes
-    # its stage receipt binds in artifacts/catalog-card-artifacts/<card sha>.json. Exact names only.
+    # Catalog cards of engines up to 2026-12: artifacts/<subject>-card.json, and the exact bytes a stage receipt binds in
+    # artifacts/catalog-card-artifacts/<card sha>.json. No code writes them any more. Exact names only.
     if CATALOG_CARD.fullmatch(rel):
         return True, ("derived_resume",), ""
     if rel in ("processing-v1/.adoption-disabled-v1.json", ".adoption-config-live-v1.json"):  # mail_adoption controls

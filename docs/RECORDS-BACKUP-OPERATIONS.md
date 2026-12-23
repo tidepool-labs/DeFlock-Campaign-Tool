@@ -105,7 +105,7 @@ by another user, mode 0750; the four declared roots are the caller's, 0700.
 | `approvals/{queue,decisions-applied,message-links,mail-drafts}.jsonl`, `public-packets.jsonl`, `ocr-review-v1/{reviews,corrections}.jsonl`, `analysis-packets-imported.jsonl` | review_bundle |
 | `public-packets.json`, `site-changes/**`, `processing-v1/proposals/**`, `processing-v1/site-staging/**` | publication_store |
 | `processing-v1/awaiting-ocr.jsonl`, `processing-v1/outbox/**` | queue_store |
-| `processing-v1/mail/**`, `ocr/**` (page receipts, `current.json`, `indexes/`), `artifacts/evidence/*`, `context-v1/**`, `captured-inputs/<sha>.sqlite`, catalog cards `artifacts/<sha>-card.json` and `artifacts/catalog-card-artifacts/<sha>.json` | derived_resume |
+| `processing-v1/mail/**`, `ocr/**` (page receipts, `current.json`, `indexes/`), `artifacts/evidence/*`, `context-v1/**`, `captured-inputs/<sha>.sqlite`, catalog cards of earlier engines `artifacts/<sha>-card.json` and `artifacts/catalog-card-artifacts/<sha>.json` | derived_resume |
 | `processing-v1/.activation-intent-v1.json`, `.bound-trial-v1.json`, `portal-queue-v1/.canonical-binding-v1.json` | derived_resume (no writer in this package; kept by the include-unless-provably-not-needed rule) |
 | `processing-v1/.adoption-disabled-v1.json`, `.adoption-config-live-v1.json` | configuration (mail adoption controls) |
 | `processing-v1/backups/<run>/{ledger,intake}.sqlite[-wal,-shm,-journal]`, `manifest.json` | excluded: prior_backup (older per-run copies of the two included databases, written by `run_stages.backup_adoption_dbs`) |

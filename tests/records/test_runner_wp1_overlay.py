@@ -67,21 +67,18 @@ class WP1OverlayTests(unittest.TestCase):
         with self.store.ledger(self.db,readonly=True) as c:
             paths={json.loads(r[0])['export_receipt_path'] for r in c.execute('SELECT evidence FROM occurrences')}
         self.assertEqual(paths,{str(first.absolute())})
-    def test_controlled_export_proof_to_canonical_preservation_and_catalog_gap(self):
-        from tests.records.test_export_proof import ExportProofTests
-        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-        sample=ExportProofTests();sample.setUp();self.addCleanup(sample.doCleanups)
-        database=sample.fixture.delta.base/'proof-canonical'/'ledger.sqlite';self.store.initialize(database)
-        backend=CanonicalMailBackend(sample.root,sample.fixture.delta.out,database)
-        result=sample.fixture.invoke(provider=sample.wrapper(),backend=backend)
-        self.assertEqual(result['messages_preserved'],1)
-        self.assertEqual(result['stage_promotions'],0)
-        self.assertEqual(result['stage_failures'],2)
-        with self.store.ledger(database,readonly=True) as c:
-            self.assertEqual(c.execute("SELECT count(*) FROM stage_state WHERE stage='preserve' AND status='done'").fetchone()[0],2)
-            self.assertEqual(c.execute('SELECT count(*) FROM stage_validation_authority WHERE test_only=0').fetchone()[0],2)
-        self.assertEqual(self.stages.query_counts(database)['end_to_end_complete'],0)
-        self.assertFalse(result['release_ready']);self.assertIn('verified_mail_cutoff',result)
+    def test_run_saved_with_an_export_proof_keeps_its_binding(self):
+        # No engine makes such a proof any more; a run that an earlier one left open is still closed by its own identity.
+        proof={'cutoff':'2026-01-05T12:00:00+00:00','coverage_verified':True,'proof_sha256':'d'*64}
+        identity={'run_id':'synthetic-earlier-run','runtime':self.fixture.runtime,'config_sha256':'c'*64,'export_proof':proof}
+        self.backend.start_run(identity);self.backend.start_run(identity)
+        with self.store.ledger(self.db,readonly=True) as c:
+            row=c.execute('SELECT coverage_cutoff,summary FROM runs').fetchone()
+        self.assertEqual((row[0],json.loads(row[1])['runner_binding']['export_proof_sha256']),(proof['cutoff'],proof['proof_sha256']))
+        for other in ({**proof,'coverage_verified':False},{**proof,'proof_sha256':'e'*64}):
+            with self.assertRaisesRegex(ValueError,'canonical_run_binding_conflict'):
+                self.backend.recover_run({**identity,'export_proof':other})
+        self.assertEqual(self.backend.recover_run(identity),'finalized')
     def test_installed_domain_adapter_accepts_only_actual_preservation(self):
         from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
         backend=CanonicalMailBackend(self.fixture.delta.root,self.fixture.delta.out,self.db)

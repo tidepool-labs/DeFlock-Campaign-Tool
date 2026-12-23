@@ -262,7 +262,7 @@ class Isolation(Fixture):
 
     def test_scoped_boundary_restores_peer_process_state(self):
         previous = (os.environ["TMPDIR"], tempfile.tempdir, sys.dont_write_bytecode,
-                    __import__("socket").create_connection, sys.getprofile())
+                    __import__("socket").create_connection)
         nested = self.base / "nested"
         guard = Boundary(nested)
         with guard.enter():
@@ -271,6 +271,6 @@ class Isolation(Fixture):
             self.assertEqual(tempfile.gettempdir(), str(nested / "tmp"))
             self.assertTrue(sys.dont_write_bytecode)
         self.assertEqual((os.environ["TMPDIR"], tempfile.tempdir, sys.dont_write_bytecode,
-                          __import__("socket").create_connection, sys.getprofile()), previous)
+                          __import__("socket").create_connection), previous)
         self.assertEqual(guard.events, [])
         self.assertEqual(self.boundary.events, [])

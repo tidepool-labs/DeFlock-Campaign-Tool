@@ -4,7 +4,6 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from campaign_tool.records import context_revision as cr, context_runtime, runner_coverage
 from campaign_tool.records.detectors.core import DETECTORS
 from campaign_tool.records.detectors.pipeline import canonical_joins, evaluate_structured, ContractError
 from campaign_tool.records.ledger import store
@@ -25,9 +24,9 @@ class StructuredContextBoundaryTests(unittest.TestCase):
         (self.inbox / "synthetic.eml").write_bytes(synthetic_email(attachment=self.original))
         self.pipeline = Pipeline(self.base / "root")
         process(self.pipeline, self.inbox)
-        units, self.inventory, self.extraction = self.pipeline._unit_view(self.subject)
-        self.sources = [{"unit_id": unit["unit_id"], "original_sha256": self.subject,
-                         "artifact_sha256": unit["artifact_sha256"], "locator": unit["locator"]} for unit in units]
+        self.sources = [{"unit_id": unit["id"], "original_sha256": self.subject,
+                         "artifact_sha256": json.loads(unit["provenance_json"])["payload_sha256"], "locator": json.loads(unit["locator"])}
+                        for unit in self.pipeline._query("SELECT * FROM units WHERE original_sha256=? ORDER BY legacy_ordinal", (self.subject,))]
         self.assertTrue(self.sources)
 
     def join(self, *, wrong_request=False):
@@ -52,18 +51,6 @@ class StructuredContextBoundaryTests(unittest.TestCase):
             self.assertEqual(con.total_changes, before)
         self.assertEqual(json.loads(joined.rows_json),
                          [{"original_sha256": self.subject, "status": "typed", "agency_id": "synthetic-a"}])
-        self.assertEqual({s["unit_id"] for s in self.sources},
-                         {u["unit_id"] for u in self.inventory})
-
-    def test_join_changes_invalidate_context_without_duplicate_originals(self):
-        before = context_runtime.snapshot(self.pipeline, self.subject)
-        self.join()
-        after = context_runtime.snapshot(self.pipeline, self.subject)
-        plan = cr.invalidation_plan(before["revision"], after["revision"])
-        self.assertEqual(plan["stages"], ["catalog", "detect", "review", "compare", "privacy"])
-        self.assertTrue(plan["revoke_approval"])
-        with store.ledger(self.pipeline.root.ledger, readonly=True) as con:
-            self.assertEqual(con.execute("SELECT count(*) FROM originals WHERE sha256=?", (self.subject,)).fetchone()[0], 1)
 
     def test_wrong_request_agency_is_not_repaired_or_guessed(self):
         self.join(wrong_request=True)
@@ -83,18 +70,6 @@ class StructuredContextBoundaryTests(unittest.TestCase):
         self.assertFalse(output["publication_ready"])
         self.assertEqual(output["stage_promotions"], 0)
 
-    def test_current_context_never_translates_draft_law_or_mail_date_into_detector_policy(self):
-        current = context_runtime.snapshot(self.pipeline, self.subject)
-        self.assertEqual(current["applicability"]["status"], "blocked")
-        self.assertEqual(current["applicability_bases"], [])
-        self.assertEqual(current["context"]["dates"]["conduct"], [])
-        self.assertNotIn("version_verified", current["context"]["evidence_context"])
-        self.assertNotIn("normalized", current)
-
-    def test_capped_selection_cannot_be_declared_complete_detector_support(self):
-        selected, inventory, extraction = runner_coverage.unit_view(self.pipeline, self.subject, 0)
-        self.assertEqual(selected, [])
-        self.assertGreater(len(inventory), 0)
-        self.assertEqual(extraction["manifest_sha256"], self.extraction["manifest_sha256"])
+    def test_no_source_cannot_be_declared_complete_detector_support(self):
         output = evaluate_structured(subject_sha256=self.subject, source_bindings=[], normalized=None)
         self.assertTrue(all(e["status"] == "blocked" for e in output["structured"].values()))

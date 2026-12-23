@@ -1,5 +1,5 @@
 """The private records root, its writer lock, and the pipeline object that the extract step
-(``native_extract``) and the catalog step (``catalog_new``) of the daily run drive.
+(``native_extract``) of the daily run drives.
 
 Nothing here publishes, sends, or contacts a provider.
 """
@@ -17,11 +17,8 @@ import sys
 import uuid
 
 from campaign_tool import __version__
-from campaign_tool.law import load_package
-from . import extraction_routes
-from . import stage_adapters
-from .catalog_stage import catalog_run_factory
-from .extraction_ledger import ExtractionLedgerAdapter
+from . import extraction_routes, repository_preflight
+from .extraction_ledger import ExtractionLedgerAdapter, private_dir
 from .extraction_validation import ExtractionStageAdapter, install_extraction_validator
 from .intake import eml_export, folder as intake_folder
 from .ledger import stages, store
@@ -30,10 +27,6 @@ from .runner.contracts import Folder
 
 ENGINE = "records-run-v1"
 OWNER = "records-run"
-MAX_UNITS_PER_RECORD = 2000
-DOC_TYPE_HINTS = (("policy", "policy"), ("agreement", "contract"), ("contract", "contract"),
-                  ("invoice", "invoice"), ("audit", "audit"), ("retention", "retention-setting"),
-                  ("denial", "denial-or-extension"), ("extension", "denial-or-extension"))
 
 
 def sha(data):
@@ -185,15 +178,11 @@ class Pipeline:
     # partially constructed pipelines (tests, subclasses) on the unbudgeted path.
     ocr_page_timeout = ocr_vision_timeout = document_budget = None
 
-    def __init__(self, root, *, jurisdiction="us-ca", account="local", model=None, challenge=None,
-                 redaction_allowlist=(), redaction_denylist=(), event_date=None,
+    def __init__(self, root, *, account="local",
                  ocr_tools=None, ocr_tool_signature=None, extraction_timeout=180, native_workbook_policy=None,
-                 ocr_vision=None, ocr_page_timeout=None, ocr_vision_timeout=None, run_id=None):
+                 ocr_vision=None, ocr_page_timeout=None, ocr_vision_timeout=None):
         self.root = Root(root).prepare()
-        self.jurisdiction, self.account = jurisdiction, account
-        self.model, self.challenge = model, challenge
-        self.allowlist, self.denylist = tuple(redaction_allowlist), tuple(redaction_denylist)
-        self.event_date = event_date
+        self.account = account
         self.ocr_tools, self.ocr_tool_signature = ocr_tools, ocr_tool_signature
         if ocr_vision is not None and not ocr_tools:
             raise ValueError("ocr_vision_requires_ocr_tools")
@@ -201,15 +190,7 @@ class Pipeline:
         self.extraction_timeout = extraction_timeout
         self.ocr_page_timeout, self.ocr_vision_timeout = ocr_page_timeout, ocr_vision_timeout
         self.native_workbook_policy = native_workbook_policy
-        self.package = load_package(jurisdiction)
-        self.config = {"engine": ENGINE, "version": __version__, "jurisdiction": jurisdiction,
-                       "law_package_sha256": sha(encoded(self.package)),
-                       "event_date_declaration": event_date.isoformat() if event_date else None,
-                       "detector_code_sha256": store.file_hash(__import__("campaign_tool.digest.detectors", fromlist=[""]).__file__),
-                       "prompt_code_sha256": store.file_hash(__import__("campaign_tool.digest.model", fromlist=[""]).__file__),
-                       "model_id": model.model_id if model else None,
-                       "challenge_model_id": challenge.model.model_id if challenge else None,
-                       "ocr": bool(ocr_tools)}
+        self.config = {"engine": ENGINE, "version": __version__, "ocr": bool(ocr_tools)}
         if ocr_vision is not None:
             self.config["ocr_vision"] = {key: ocr_vision[key] for key in ("engine", "model", "signature")}
         if native_workbook_policy is not None:
@@ -218,12 +199,7 @@ class Pipeline:
                 raise ValueError("trusted_workbook_policy_required")
             self.config["native_workbook_policy"] = native_workbook_policy.binding
         self.config_sha256 = sha(encoded(self.config))
-        # ``run_id`` binds the stage runner to an orchestrator report run (catalog_new only);
-        # every other caller keeps a fresh private stage-runner id.
-        if run_id is not None and (not isinstance(run_id, str)
-                                   or re.fullmatch(r"run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}", run_id) is None):
-            raise RunError("invalid_run_id")
-        self.run_id = run_id or "run-" + uuid.uuid4().hex
+        self.run_id = "run-" + uuid.uuid4().hex
         self._stage = None
 
     # ----- intake -------------------------------------------------------------------------
@@ -271,25 +247,28 @@ class Pipeline:
     def _open_stage_run(self):
         if self._stage is not None:
             return self._stage
-        database = self.root.ledger
+        database, artifacts = self.root.ledger, private_dir(self.root.sub("artifacts"))
+        # The wrapper asks this before a daily run; a stage command started by hand has only this check.
+        try:
+            marker = repository_preflight.find_marker(artifacts)
+        except repository_preflight.PreflightError:
+            raise ValueError("private_root_repository_check_failed") from None
+        if marker is not None:
+            raise ValueError("private_root_inside_repository")
         with store.ledger(database) as con:
             con.execute("INSERT INTO runs(run_id,kind,started_at,engine_version,image_digest,config_sha256,status,summary) "
                         "VALUES(?,?,?,?,?,?,?,?)", (self.run_id, "stage-runner", now(), ENGINE, "local",
                                                    self.config_sha256, "running", "{}"))
             con.commit()
-        artifacts = self.root.sub("artifacts")
         evidence, blobs = artifacts / "evidence", self.root.intake / "blobs"
-        validators = {"extract": install_extraction_validator(database=database, evidence_root=evidence, original_root=blobs, native_workbook_policy=self.native_workbook_policy)}
-        validators.update(stage_adapters.install_validators(database))
+        validator = install_extraction_validator(database=database, evidence_root=evidence, original_root=blobs, native_workbook_policy=self.native_workbook_policy)
         profile = "records-run:" + sha(encoded({"db": str(database), "config": self.config_sha256}))[:32]
-        catalog = catalog_run_factory(database, artifacts, run_id=self.run_id, owner=OWNER, profile_id=profile,
-                                      engine_version=ENGINE, config_sha256=self.config_sha256,
-                                      additional_adapters=validators)
+        stages.configure_installed_profile(profile, engine_version=ENGINE, config_sha256=self.config_sha256,
+                                           validators={"extract": validator})
         extraction = ExtractionStageAdapter(database=database, evidence_root=evidence, original_root=blobs,
                                             run_id=self.run_id, owner=OWNER, profile_id=profile, native_workbook_policy=self.native_workbook_policy)
         enrollment = ExtractionLedgerAdapter(database=database, evidence_root=evidence)
-        self._stage = {"catalog": catalog, "runner": catalog.runner, "extraction": extraction,
-                       "enrollment": enrollment, "profile": profile}
+        self._stage = {"extraction": extraction, "enrollment": enrollment}
         return self._stage
 
     def _close_stage_run(self, summary):
@@ -303,9 +282,6 @@ class Pipeline:
     def _query(self, sql, values=()):
         with store.ledger(self.root.ledger, readonly=True) as con:
             return [dict(row) for row in con.execute(sql, values)]
-
-    def _states(self, subject):
-        return stage_adapters.current_states(self.root.ledger, subject)
 
     def _alert(self, key, *, owner):
         """Keyed, deduplicated alert in the ledger: one row per key, counted on repeat."""
@@ -375,21 +351,6 @@ class Pipeline:
         # their bytes rather than 'unknown', which extraction can never decode.
         return (sniff_unnamed(head) or form) if form == "unknown" else form
 
-    def _unit_view(self, subject):
-        from .runner_coverage import unit_view
-        return unit_view(self, subject, MAX_UNITS_PER_RECORD)
-
-    def _headers(self, subject):
-        rows = self._query("SELECT headers FROM mail_messages WHERE eml_sha256=?", (subject,))
-        if not rows:
-            parent = self._query("SELECT m.headers FROM occurrences o JOIN occurrences p ON o.parent_occurrence_id=p.id "
-                                 "JOIN mail_messages m ON m.id=p.id WHERE o.original_sha256=?", (subject,))
-            rows = parent
-        if not rows:
-            return {}
-        fields = json.loads(rows[0]["headers"]).get("fields", [])
-        return {name.lower(): value for name, value in fields}
-
     # ----- stages ----------------------------------------------------------------------
     def stage_extract(self, subject, stage):
         original = self._original(subject)
@@ -431,69 +392,6 @@ class Pipeline:
         accepted = stage["extraction"].accept(enrolled["import_id"])
         return {"status": accepted.get("status"), "import_id": enrolled["import_id"], "form": form,
                 "units": enrolled.get("units")}
-
-    def stage_catalog(self, subject, stage):
-        units = [u for u in self._unit_view(subject)[0] if u["text"].strip()]
-        if not units:
-            # A card needs evidence, so an empty record cannot be cataloged.
-            return {"status": "blocked", "reason": "no_text_units"}
-        headers = self._headers(subject)
-        original = self._original(subject)
-        is_mail = original.get("mime_detected") == "message/rfc822"
-        first = next((u for u in units if u["unit_type"] == "email_body"), units[0])
-        quote = first["text"].strip()[:400]
-        type_match = None if is_mail else next(
-            ((u, match.start(), kind) for key, kind in DOC_TYPE_HINTS for u in units[:50]
-             if (match := re.search(re.escape(key), u["text"], flags=re.IGNORECASE | re.ASCII))), None)
-        doc_type = "correspondence" if is_mail else type_match[2] if type_match else "other"
-        title = headers.get("subject") if is_mail else None
-        title_unit = next((u for u in units if title and title in u["text"]), None)
-        if title_unit is None:
-            title = quote.splitlines()[0][:120] if quote else None
-            title_unit = first
-        event = None  # Source-date adapter unavailable; never copy a mail date.
-        metadata = {"title": title, "doc_type": doc_type, "summary": quote[:300] or None,
-                    "date_from": event, "date_to": event}
-        metadata = {k: v for k, v in metadata.items() if v not in (None, "")}
-        field_units = {"title": title_unit, "summary": first,
-                       "doc_type": type_match[0] if type_match else first}
-        field_support = {k: [field_units[k]["unit_id"]] for k in metadata}
-        supports = {}
-        for field in ("summary", "title", "doc_type"):
-            if field not in metadata:
-                continue
-            unit = field_units[field]
-            if field == "doc_type" and not type_match and unit["unit_id"] in supports:
-                continue
-            text = unit["text"]
-            # Keep an exact source substring near the evidence used for this
-            # field, including type hints beyond the first display excerpt.
-            start = type_match[1] if field == "doc_type" and type_match else (
-                text.find(title) if field == "title" else 0)
-            supports[unit["unit_id"]] = {
-                "unit_id": unit["unit_id"], "source_sha256": subject,
-                "locator": unit["locator_text"], "artifact_sha256": unit["artifact_sha256"],
-                "quote": text[max(0, start):max(0, start) + 400]}
-        metadata["evidence"] = [{"source_sha256": subject, "locator": p["locator"]}
-                                for p in supports.values()]
-        card = {"schema": "catalog-card-evidence-v1", "subject_sha256": subject, "metadata": metadata,
-                "supports": list(supports.values()), "field_support": field_support}
-        path = self.root.sub("artifacts") / (subject + "-card.json")
-        raw = encoded(card)
-        if not path.exists() or path.read_bytes() != raw:
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(raw)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        result = stage["catalog"].process(path, sha(raw), author_id="records-cataloger")
-        return {"status": result["status"], "doc_type": doc_type}
-
-    def _content(self, subject, name):
-        rows = self._query("SELECT a.payload FROM stage_content c JOIN stage_artifacts a ON a.sha256=c.content_sha256 "
-                           "WHERE c.subject_sha256=? AND c.stage=? ORDER BY c.revision DESC LIMIT 1", (subject, name))
-        if not rows:
-            raise RunError("stage_content_missing:" + name)
-        return json.loads(bytes(rows[0]["payload"]))
 
     # ----- recovery --------------------------------------------------------------------
     def recover(self):

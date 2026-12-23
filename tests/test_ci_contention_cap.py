@@ -300,8 +300,8 @@ class WorkflowContract(unittest.TestCase):
         # not approve. That job is one of the frozen branch-protection contexts pinned above. The copy in
         # records-intake.yml is not: `intake (3.12)` is declared in .github/required-checks.json and not
         # enforced (tools/check_required_checks.py prints the difference), so it cannot stop a merge.
-        # Bug caught: the scan is dropped from wp5 as a repeat of intake's, moves off the 3.12 leg, depends
-        # on the event, may fail without failing the job, or scans less.
+        # Bug caught: the scan is dropped from wp5 as a repeat of intake's, depends on the event, may fail
+        # without failing the job, or scans less; or the job runs on another Python, which renames the check.
         import yaml  # Installed by detect-secrets in requirements-records-test.txt.
 
         text = (ci_affected.ROOT / '.github/workflows/records-wp5.yml').read_text()
@@ -311,7 +311,7 @@ class WorkflowContract(unittest.TestCase):
         job = workflow['jobs']['wp5']
         self.assertEqual(job['if'].removeprefix('${{').removesuffix('}}').strip(), self.DRAFT_GUARD)
         self.assertNotIn('continue-on-error', job)
-        self.assertIn('3.12', job['strategy']['matrix']['python'])
+        self.assertEqual(job['strategy']['matrix'], {'python': ['3.12']})
         checkout = job['steps'][0]  # the event's own commit, in engine/
         self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
         self.assertEqual((checkout['with']['path'], {'ref', 'repository'} & set(checkout['with'])), ('engine', set()))
@@ -320,8 +320,10 @@ class WorkflowContract(unittest.TestCase):
         (scan,) = [step for step in job['steps'] if step.get('run') == command]
         self.assertEqual(set(scan), {'name', 'if', 'working-directory', 'run'})  # no continue-on-error, no shell
         self.assertEqual(scan['working-directory'], 'engine')
-        # On the 3.12 leg whatever the earlier steps did; running it on every leg again is allowed too.
-        self.assertIn(scan['if'], ("${{ !cancelled() && matrix.python == '3.12' }}", '${{ !cancelled() }}'))
+        self.assertEqual(scan['if'], '${{ !cancelled() }}')  # whatever the earlier steps did
+        (tree,) = [step for step in job['steps'] if step.get('run') == 'python -B tools/check_public_tree.py']
+        self.assertEqual({key: tree[key] for key in tree if key != 'name'},
+                         {'if': '${{ !cancelled() }}', 'working-directory': 'engine', 'run': tree['run']})
 
     def test_bounded_matrices_coverage_and_gates(self):
         text = (ci_affected.ROOT / '.github/workflows/records.yml').read_text()

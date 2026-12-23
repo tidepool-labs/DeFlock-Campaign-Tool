@@ -103,10 +103,10 @@ class Behavior(Fixture):
 class Isolation(unittest.TestCase):
     def test_shared_process_boundary_is_reversible(self):
         root = fresh(tempfile.gettempdir(), "reversible-")
-        before = (dict(os.environ), sys.getprofile(), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
+        before = (dict(os.environ), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
         with Boundary(root):
             modules()
-        after = (dict(os.environ), sys.getprofile(), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
+        after = (dict(os.environ), sys.dont_write_bytecode, tempfile.tempdir, open, subprocess.Popen)
         self.assertEqual(before, after)
 
 

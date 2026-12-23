@@ -3,8 +3,7 @@
 Base: `39b9242d7f19f3acbb87cae4e021c6be810eb836`.
 This change adds an offline adapter and synthetic regressions. It does not wire
 or enable the main pipeline. The single integrator owns `run.py`, stage-content
-validation, contextual invalidation and extraction coverage. The unapplied
-[wiring proposal](integration/ARCH10-stage-detect.patch) targets that exact base.
+validation, contextual invalidation and extraction coverage.
 
 `detectors.pipeline.evaluate_structured` calls all seven existing WP6 detectors.
 Each entry is `evaluated` (including zero hits), `blocked`, or `inapplicable`.

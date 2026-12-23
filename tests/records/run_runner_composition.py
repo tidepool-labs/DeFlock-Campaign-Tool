@@ -20,7 +20,6 @@ sys.path.insert(0, str(REPOSITORY))
 TEST_MODULES = (
     'tests.records.test_mail_delta',
     'tests.records.test_runner',
-    'tests.records.test_export_proof',
     'tests.records.test_runner_wp1_overlay',
     'tests.records.test_runner_reliability',
 )
