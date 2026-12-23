@@ -1099,7 +1099,7 @@ MODULE_FUNCTIONS = {
     'records.catalog': ('capture_file', 'import_catalog',),
     'records.catalog_links': ('_lock', '_write_new', 'run',),
     'records.catalog_stage': ('CatalogAdapter.preserve_card',),
-    'records.e2e_proof': ('replay', 'replay.console', 'replay.telegram_text', '_apply_seed', '_seed_file', '_followup_files', '_private_file',),  # replay writes only under a new --out proof dir (OUT_EXISTS refuses reuse); _apply_seed writes only the replay sandbox ledger and its fact-sheets file (SEED_NOT_SANDBOX refuses any other project); _private_file (--with-adoption, called only by _prepare_adoption after the sandbox-marker guard: ADOPTION_NOT_SANDBOX refuses any other project) writes only the generated synthetic .example.invalid mail export and owner adoption config as new 0600 files under the replay sandbox, or accepts byte-identical existing ones; sends and publishes nothing
+    'records.e2e_proof': ('replay', '_read_pages', 'replay.telegram_text', '_apply_seed', '_seed_file', '_followup_files', '_private_file',),  # replay writes only under a new --out proof dir (OUT_EXISTS refuses reuse), and _read_pages saves the console pages it read there; _apply_seed writes only the replay sandbox ledger and its fact-sheets file (SEED_NOT_SANDBOX refuses any other project); _private_file (--with-adoption, called only by _prepare_adoption after the sandbox-marker guard: ADOPTION_NOT_SANDBOX refuses any other project) writes only the generated synthetic .example.invalid mail export and owner adoption config as new 0600 files under the replay sandbox, or accepts byte-identical existing ones; sends and publishes nothing
     'records.export_clearance': ('clearance',),
     'records.project_init': ('_write', '_starters', 'init_project',),  # one new private records project: campaign.json, .campaign-root, empty records root and queue, plus disabled starters (followup-settings.json, header-only agency-retention.csv, README-only agency-asks/ and followup-coverage/); refuses an existing root; sends nothing
     'records.first_request': ('main',),  # prints a draft to stdout; --queue appends only via the approval journal
@@ -1129,7 +1129,7 @@ MODULE_FUNCTIONS = {
     'records.intake.local_capture': ('_store', 'capture',),
     'records.intake.mail_delta': ('import_receipt', 'stage_source',),
     'records.intake.mail_wire': ('store',),
-    'records.admin_panel': ('_Handler._send', 'main',),  # loopback panel: response bytes, owner-only; sends nothing
+    'records.admin_panel': ('_Handler._send', '_load_disk',),  # loopback panel: response bytes, owner-only; _load_disk only asks how much space is free, which this check counts with every shutil call; sends nothing
     'records.approval_queue': ('_append_atomic', '_open_file', 'main',),  # approvals/queue.jsonl drafts and mail-drafts.jsonl placements (records.mail_drafts writes only through it): temp file + rename, whole or nothing; sends nothing
     'records.model_advice': ('_write', 'main', 'write_run_model_advice',),  # private shadow advice files; no item text
     'records.intake.repair_intake': ('run',),

@@ -291,6 +291,27 @@ class ScreenC(unittest.TestCase):
         self.assertIn("<li>Denial, received Sep 30, 2026 · 5 like this.</li>", plain)
         self.assertNotIn("Open:", plain)
 
+    def test_each_date_a_document_gives_stands_on_its_line_with_or_without_a_request(self):
+        """Contract: a received item's dates are on this page, in the list G reads. Bug caught: a date in a message
+        that is under no request, or one we could not read as a date, is on no page at all."""
+        from tests.records.test_console_copy import banned_words, visible_text
+        build(self.project)
+
+        def stated(text, day, inferred=False):
+            return {"date_text": text, "date": day, "year_inferred": inferred, "page": 1, "quote": "x"}
+        first = stated("December 20, 2026", "2026-12-20")
+        self.edit("outcomes/received-items.json", lambda doc: (
+            doc["items"][0].update(deadlines=[first, dict(first, quote="y"), stated("February 31 <b>", None)]),
+            doc["items"].append({"item_id": "i-c", "original_sha256": "3" * 64, "agency_id": None, "request_id": None,
+                                 "received_at": "2026-12-20T20:00:00Z", "kind": "other", "findings": [],
+                                 "deadlines": [stated("January 15", "2026-01-15", True)]})))
+        page = cd.render(self.model(), NOW, detail_links=True, request_numbers={"beta-so": {"R-2": 1, "R-3": 2}})
+        self.assertIn('<li><a href="/document?id=222222222222">Denial, received Sep 30, 2026</a> · for request 1 · gives the '
+                      'date Dec 20, 2026 · gives the date “February 31 &lt;b&gt;”</li>', page)
+        self.assertIn('<li><a href="/document?id=333333333333">Document, received Dec 20, 2026</a> · gives the date Jan 15</li>',
+                      page.split("<strong>Not linked to an office</strong>", 1)[1])  # no year: the document gives none
+        self.assertEqual((visible_text(page).count("gives the date"), banned_words(page)), (3, []))
+
     def test_task_box_never_claims_clear_from_a_missing_or_unknown_source(self):
         """Terra RETURN at 0c29f8ab: an unread list is not an empty or checked one.
 
@@ -468,6 +489,8 @@ class ScreenC(unittest.TestCase):
     def test_malformed_scalar_fields_isolate_one_source(self):
         cases = [
             ("received-items.json", lambda d: d["items"][0].__setitem__("findings", 1), "received"),
+            ("received-items.json", lambda d: d["items"][0].__setitem__("deadlines", 1), "received"),
+            ("received-items.json", lambda d: d["items"][0].__setitem__("deadlines", [{"date": None}]), "received"),
             ("received-items.json", lambda d: d["items"][0].__setitem__("original_sha256", []), "received"),
             ("received-items.json", lambda d: d["items"][0].__setitem__("item_id", []), "received"),
             ("gap-proposals.json", lambda d: d["agencies"][0]["requests"][0]["proposals"][0].__setitem__("confidence", []),

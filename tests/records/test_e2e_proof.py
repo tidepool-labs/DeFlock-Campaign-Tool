@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool import law
-from campaign_tool.records import approval_queue, e2e_proof, native_extract, notify_text, run_stages
+from campaign_tool.records import approval_queue, console_documents, e2e_proof, native_extract, notify_text, run_stages
 from tests.records.mail_fixture import synthetic_email
 
 
@@ -276,11 +276,11 @@ class SeededReplayTests(unittest.TestCase):
         detail = next(s for s in report["stages"] if s["stage"] == "console")["detail"]
         self.assertEqual(detail["items"], {"inbox": 1, "documents": 1, "run_health": 8, "findings": 2, "deadlines": 1,
                                            "drafts": 4, "next_steps": 3})
-        self.assertEqual((detail["dates_on_no_page"], detail["pages"]), (0, sorted(e2e_proof.PAGES)))
+        self.assertEqual(detail["pages"], sorted(e2e_proof.PAGES))
         project = self.tmp / "out" / "items" / "project"
         outcomes = project / "run-outputs" / report["run_id"] / "outcomes"
         queue, run = project / "approvals" / "queue.jsonl", project / "run-report.json"
-        items, _ = e2e_proof._items(project, report["run_id"], raw, run)
+        items = e2e_proof._items(project, report["run_id"], raw, run)
         server = e2e_proof._build_server(project, report["run_id"], str(run), None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -326,13 +326,18 @@ class SeededReplayTests(unittest.TestCase):
                     path.write_bytes(data)
 
     @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
-    def test_a_stated_date_without_a_request_is_named_as_shown_nowhere(self):
-        self.message.write_bytes(pdf_email().replace(b"The responsive policy is attached.",
-                                                     b"We will provide the remaining records by January 29, 2027."))
-        report = e2e_proof.replay(self.message, self.tmp / "out", self.campaign, label="loose")
-        console = next(s for s in report["stages"] if s["stage"] == "console")
-        self.assertEqual((console["status"], console["code"], console["detail"]["dates_on_no_page"], console["detail"]["items"]["deadlines"]),
-                         ("warn", "STATED_DATE_ON_NO_PAGE", 1, 0))
+    def test_each_stated_date_of_a_message_without_a_request_is_asked_for_too(self):
+        # Three kinds: a day, a day without its year, and words that are no date. Each one lost alone turns the stage red.
+        self.message.write_bytes(pdf_email().replace(b"The responsive policy is attached.", b"We will provide the first records by "
+                                                     b"January 29, 2027, more by October 30 and the rest by February 31, 2027."))
+        real = console_documents._stated
+        for lost in (None, "January 29, 2027", "October 30", "February 31, 2027"):
+            with self.subTest(lost=lost), mock.patch.object(
+                    console_documents, "_stated", lambda d: "" if d["date_text"] == lost else real(d)):
+                report = e2e_proof.replay(self.message, self.tmp / "out", self.campaign, label="loose-%s" % lost)
+                console = next(s for s in report["stages"] if s["stage"] == "console")
+                self.assertEqual((console["status"], console["code"], console["detail"].get("items", {}).get("deadlines")),
+                                 ("fail", "CONSOLE_DEADLINES_NOT_SHOWN", None) if lost else ("ok", None, 3))
 
     def test_seed_naming_an_unknown_request_fails_and_inserts_nothing(self):
         doc = json.loads(self.seed.read_text())

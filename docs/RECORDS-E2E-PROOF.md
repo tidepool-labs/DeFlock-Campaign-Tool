@@ -146,13 +146,11 @@ heading does not count: it stands on its page without the item too.
 | each attachment | its link on `/documents` | `CONSOLE_DOCUMENTS_NOT_SHOWN` |
 | each step of the run and its status | `/automation` | `CONSOLE_RUN_HEALTH_NOT_SHOWN` |
 | each finding: the count of its item, and the words quoted for a gap | `/documents` | `CONSOLE_FINDINGS_NOT_SHOWN` |
-| each date the agency states | the agency's page `/agency` | `CONSOLE_DEADLINES_NOT_SHOWN` |
+| each date a document gives, with or without a request, or its words when they were not read as a date | its line on `/documents` | `CONSOLE_DEADLINES_NOT_SHOWN` |
 | each draft, whole | its own page `/review` | `CONSOLE_DRAFTS_NOT_SHOWN` |
 | each social post, website update and follow-up probe, whole, with Approve and Deny | `/next-steps` | `CONSOLE_NEXT_STEPS_NOT_SHOWN` |
 
-A page that does not open is `CONSOLE_<ITEM>_PAGE_<status>`. A stated date is shown with its request, so a date in a
-message that is not under a request yet is on no page: the stage then warns `STATED_DATE_ON_NO_PAGE` and counts it in
-`dates_on_no_page`. Approve and Deny only write the decision file.
+A page that does not open is `CONSOLE_<ITEM>_PAGE_<status>`. Approve and Deny only write the decision file.
 
 ## Fixes found by the replay
 
