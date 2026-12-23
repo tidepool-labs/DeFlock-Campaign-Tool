@@ -72,6 +72,14 @@ malformed or unknown content-type declaration holds as `workbook_content_types_u
 limits match the reader's: 80 MiB for worksheet XML, 16 MiB for any other part,
 96 MiB in total. It also stops parsing a part at 6,000,000 XML elements.
 
+It also accepts the print setup Excel saves beside a sheet
+(`xl/printerSettings/printerSettings<N>.bin`, a binary printer blob that is
+never parsed) and a sheet's `.rels` that links to nothing but such a part. A
+printer part declared as any other content type holds as
+`workbook_content_types_unqualified`; a sheet link to anything else (a web
+link, drawing, comment or missing part) holds as
+`workbook_package_part_unqualified`, as every other unknown part does.
+
 Hidden/veryHidden states and the complete structural accounting remain in the
 content envelope. Boolean false review flags mean no approval granted. Native
 qualification never grants semantic, visual, legal or independent approval.
