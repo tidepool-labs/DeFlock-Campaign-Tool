@@ -1,4 +1,4 @@
-import argparse, contextlib, csv, importlib.util, io, json, os, random, shutil, stat, subprocess, sys, tempfile, unittest
+import argparse, contextlib, csv, hashlib, importlib.util, io, json, os, random, shutil, stat, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -7,6 +7,7 @@ from tests.flock.test_review import FIX, ROOT, WAITS, make_review, mark_all, too
 
 VERIFY = ROOT / "tools" / "flock_review_verify.py"
 REASON = "private-reason-text"
+SAID, OTHER = b"The sample search log has no search-purpose field.", b"The sample search log names no search purpose."  # the same finding in other words
 HEAD = "row_id,result,reason,page_cite\n"
 COUNTS = "included=5 verified_agree=5 unchecked=6 withheld_analysis_only=1 withheld_verify=0 sources=3 errors=0"  # report.log
 BAD_LOG = ('if "verify-recount" in a[1]:\n    Path(a[1]).mkdir(parents=True, exist_ok=True)\n'
@@ -115,6 +116,118 @@ class FlockReviewVerifyTest(unittest.TestCase):
         self.assertTrue(tool("status", config)[1].endswith("stages=28 done=26 stale=0 waiting=0 pending=0 failed=0 skip=2 next=- locked=no\n"))
         (p["RUN"] / "VERIFY.csv").write_text("edited\n")  # the file that the f4 mark covers
         self.assertIn("\n26 f4 wait waiting openai/gpt-5.5 (changed since mark)\n", tool("status", config)[1])
+
+    def test_changed_tool_bytes_keep_a_marked_verification(self):  # an engine switch brings another flock_verify.py
+        engine = self.tmp / "engine"
+        shutil.copytree(ROOT / "tools", engine / "tools")
+        (engine / "campaign_tool").symlink_to(ROOT / "campaign_tool", target_is_directory=True)
+        golden, changed = engine / "tests/fixtures/flock/morrobay-golden.csv", engine / "tools/flock_verify.py"
+        golden.parent.mkdir(parents=True)
+        shutil.copyfile(FIX / golden.name, golden)
+
+        def switch():
+            changed.write_bytes(changed.read_bytes() + b"\n# later engine revision\n")
+            return tool("run", config, full=True)
+
+        with patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py"):
+            config, p, _, _ = self.reach_verify()
+            self.write_verify(p)
+            self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 3)
+            table, findings, state = p["RUN"] / "VERIFY.csv", p["RUN"] / "FINDINGS.csv", p["out"] / "REVIEW-STATE.json"
+            shutil.copy(FIX / "verify-sample.csv", table)
+            self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 0)
+            verdicts, reviewed = table.read_bytes(), findings.read_bytes()
+
+            code, out = switch()
+            self.assertEqual((code, out.count("WAITING")), (0, 0), out)
+            self.assertIn("stage f4-start cached\nstage f4 done\nstage f4-finish done rc=0", out)
+
+            # what a switch before this rule left behind: a mark without the hash of its findings, and a failed start
+            old = json.loads(state.read_text())
+            del old["stages"]["f4"]["mark"]["findings"]
+            old["stages"]["f4-start"].update(status="failed", fp="0", outputs={}, rc=1)
+            state.write_text(json.dumps(old))
+            code, out = switch()
+            self.assertEqual((code, table.read_bytes()), (0, verdicts), out)
+            self.assertTrue(tool("status", config)[1].endswith(
+                "stages=28 done=26 stale=0 waiting=0 pending=0 failed=0 skip=2 next=- locked=no\n"))
+
+            # such a mark counts only while the findings are older than it
+            old["stages"]["f4"]["mark"]["at"] = "2026-01-01T00:00:00Z"
+            state.write_text(json.dumps(old))
+            code, out = switch()
+            self.assertEqual((code, table.read_bytes()), (1, verdicts), out)
+            self.assertIn("stage f4-start failed rc=1", out)
+
+            # other findings with the verdicts written again after them: f3-write puts back the ones that were verified
+            self.assertEqual(mark_all(config, {"f4": "openai"}), [1])  # no mark over a failed start
+            old["stages"]["f4"]["mark"]["findings"] = hashlib.sha256(reviewed).hexdigest()
+            state.write_text(json.dumps(old))
+            findings.write_bytes(reviewed.replace(SAID, OTHER))
+            self.assertNotEqual(findings.read_bytes(), reviewed)
+            table.write_bytes(verdicts)
+            code, out = switch()
+            self.assertEqual((code, findings.read_bytes(), table.read_bytes()), (0, reviewed, verdicts), out)
+
+            # a verdict file that changed after its mark waits for a new mark
+            kept = state.read_bytes()
+            table.write_bytes(verdicts + b"\n")
+            code, out = switch()
+            self.assertEqual(code, 3, out)
+            self.assertIn("stage f4 WAITING (changed since mark)", out)
+            table.write_bytes(verdicts)
+
+            # another verifier starts again, and the old verdicts move aside
+            self.assertEqual(mark_all(config, {"verify": "google"}), [0])
+            code, out = switch()
+            self.assertEqual((code, len(table.read_text().splitlines())), (3, 1), out)
+            self.assertEqual([path.read_bytes() for path in (p["out"] / ".review/superseded").glob("f4-start-*/VERIFY.csv")], [verdicts])
+
+            # findings that the method now writes differently: the verdicts are not about them
+            state.write_bytes(kept)
+            table.write_bytes(verdicts)
+            (p["RUN"] / "VERIFY.json").write_text(json.dumps({"schema": 1, "verifier_provider": "openai", "verifier_model": "gpt-5.5"}) + "\n")
+            write_stub(p["method"], "f3_from_yaml", "(Path(a[1]) / 'FINDINGS.csv').write_text((FIX / 'findings-sample.csv').read_text().replace(%r, %r))\nsys.exit(0)"
+                       % (SAID.decode(), OTHER.decode()))
+            code, out = switch()
+            self.assertEqual((code, table.read_bytes()), (1, verdicts), out)
+            self.assertIn("stage f4-start failed rc=1", out)
+
+    def test_another_writer_between_the_f4_mark_and_finish_writes_nothing(self):
+        engine = self.tmp / "engine"
+        shutil.copytree(ROOT / "tools", engine / "tools")
+        (engine / "campaign_tool").symlink_to(ROOT / "campaign_tool", target_is_directory=True)
+        golden, tool_copy = engine / "tests/fixtures/flock/morrobay-golden.csv", engine / "tools/flock_verify.py"
+        golden.parent.mkdir(parents=True)
+        shutil.copyfile(FIX / golden.name, golden)
+        source, main = tool_copy.read_text(), 'if __name__ == "__main__":'
+        with patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py"):
+            config, p, _, _ = self.reach_verify()
+            self.write_verify(p)
+            self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 3)
+            shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
+            self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+            kept = (p["out"] / "REVIEW-STATE.json").read_bytes()
+            for name, old, new in (("FINDINGS.csv", SAID, OTHER), ("VERIFY.csv", b"\n", b"\r\n")):
+                with self.subTest(name):  # the writer strikes after the runner's last look, as finish's --check step runs
+                    table = p["RUN"] / name
+                    before = table.read_bytes()
+                    hook = ("if sys.argv[1:2] == ['--check']:\n    other = Path(sys.argv[2]) / %r\n"
+                            "    other.write_bytes(other.read_bytes().replace(%r, %r))\n") % (name, old, new)
+                    tool_copy.write_text(source.replace(main, hook + main))
+                    code, out = tool("run", config, full=True)
+                    self.assertIn("stage f4-finish failed rc=1", out)
+                    self.assertNotEqual(table.read_bytes(), before)
+                    self.assertIn("%s is not what F4 was marked on" % name, (p["out"] / ".review/logs/f4-finish.log").read_text())
+                    self.assertEqual([(p["RUN"] / n).exists() for n in ("PUBLIC-OK.csv", "QUESTIONS.md")], [False, False])
+                    table.write_bytes(before)
+                    (p["out"] / "REVIEW-STATE.json").write_bytes(kept)
+            tool_copy.write_text(source)
+            self.assertEqual(tool("run", config, full=True)[0], 0)
+            self.assertTrue((p["RUN"] / "PUBLIC-OK.csv").is_file())
 
     def test_cached_report_invalidates_when_inventory_becomes_analysis_only(self):
         config, p, code, out = self.reach_verify()

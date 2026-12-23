@@ -158,9 +158,11 @@ def plan(c, sid, state):  # -> (steps, stdout capture); a step is ("run", argv) 
     if sid == "f4-start":
         who = (mk.get("provider", ""), mk.get("model", ""))
         return [("identity", RUN / "VERIFY.json", *who), t("flock_verify.py", "start", RUN, "--provider", who[0], "--model", who[1])], None
-    if sid == "f4-finish":
+    if sid == "f4-finish":  # finish takes only the findings and verdicts the f4 mark rests on, whoever writes in between
+        f4 = (state["stages"].get("f4") or {}).get("mark") or {}
+        marked = (f4.get("findings") or wrote(c, state), f4.get("files", {}).get(str(RUN / "VERIFY.csv"), ""))
         return [("aside", RUN / "PUBLIC-OK.csv"), ("aside", RUN / "QUESTIONS.md"), t("flock_verify.py", "--check", RUN),
-                t("flock_verify.py", "finish", RUN, *golden)], None
+                t("flock_verify.py", "finish", RUN, *golden, "--marked", *marked)], None
     return {"inventory": ([m("inventory.py", cfg, FO)], None), "logs": ([m("log_summary.py", cfg, FO)], None),
             "roster": ([m("roster_summary.py", cfg, FO, c["roster"])], None), "ocr-logs": ([m("ocr_log_counts.py", cfg, FO, *c["ocr"])], None),
             "facts-build": ([m("facts_build.py", cfg, FO, TOOLS / "flock_facts.py", *sorted(FO.glob("drafts/*.yaml")))], None),
@@ -211,6 +213,17 @@ def out_ok(c, i, rel, h):  # an output holds if its bytes are as recorded; a fac
     path = root(c, i) / rel
     return fhash(path) == h or (IDS[i] == "facts-import" and re.fullmatch(r"store/agencies/[^/]+/FACTS\.csv", rel) is not None and facts_tool.projection_sha256(path) == h)
 def txn_pending(c, sid): return sid == "facts-import" and any(c["FO"].glob("store/agencies/*/.FACTS-TXN.json"))
+def wrote(c, state):  # FINDINGS.csv as f3-write recorded it; "" when it has no such record
+    return ((state["stages"].get("f3-write") or {}).get("outputs") or {}).get(str((c["RUN"] / "FINDINGS.csv").relative_to(c["CO"])), "")
+def f4_stands(c, state):  # F4 is marked for these findings and by this verifier: other tool bytes do not start it again; stage f4 asks about VERIFY.csv
+    done, run = state["stages"], c["RUN"]
+    mark, who = ((done.get(sid) or {}).get("mark") for sid in ("f4", "verify"))
+    if not (mark and who): return False
+    try: verifier = json.loads((run / "VERIFY.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError): return False
+    # an older mark has no findings hash; mark() took it only while FINDINGS.csv was as f3-write had recorded it
+    same = mark["findings"] == fhash(run / "FINDINGS.csv") if "findings" in mark else done["f3-write"]["at"] <= mark["at"]
+    return same and verifier == {"schema": 1, "verifier_provider": who["provider"], "verifier_model": who["model"]}
 def evaluate(c, state, dig, i):  # -> (state, reason, fp); dig gains the stage's output digest when done or skip
     sid, kind, deps = STAGES[i]
     if sid in c["skip"]: return dig.update({sid: SKIP}) or ("skip", None, None)
@@ -221,6 +234,8 @@ def evaluate(c, state, dig, i):  # -> (state, reason, fp); dig gains the stage's
         why = "not marked" if not mark else "changed since mark" if {str(p): fhash(p) for p in wait_files(c, sid)} != mark["files"] \
             else "upstream changed" if mark["fp"] != fp else None
         return ("waiting", why, fp) if why else dig.update({sid: digest(mark["files"])}) or ("done", None, fp)
+    if sid == "f4-start" and f4_stands(c, state):
+        return dig.update({sid: digest({str((c["RUN"] / "VERIFY.json").relative_to(c["CO"])): fhash(c["RUN"] / "VERIFY.json")})}) or ("done", None, fp)
     later = later_outputs(c, state, i)
     if txn_pending(c, sid): return ("stale" if rec else "pending"), "review transaction pending", fp
     if rec.get("status") == "done" and rec.get("fp") == fp \
@@ -373,6 +388,8 @@ def mark(c, sid, provider, model):
     fp, files, at = fingerprint(c, i, dig, state), {str(p): fhash(p) for p in files}, now()
     state["stages"][sid] = {"status": "marked", "fp": fp, "outputs": files, "rc": None, "at": at,
                             "mark": {"provider": provider, "model": model, "family": provider, "files": files, "fp": fp, "at": at}}
+    if sid == "f4":  # what these verdicts are about: f3-write's recorded bytes, not a second read another writer could change
+        state["stages"][sid]["mark"]["findings"] = wrote(c, state)
     save(c, state)
     print("marked %s files=%d" % (sid, len(files)))
     return 0
