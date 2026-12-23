@@ -100,23 +100,25 @@ class ManualDirectory(unittest.TestCase):
         broad.chmod(0o750)
         private_parent = Path(self.tmp.name)
         private_parent.chmod(0o700)
-        cases = [link, broad, self.project, self.project / "run-outputs", private_parent,
+        root = private_parent / "export-root"
+        (root / "exports").mkdir(mode=0o700, parents=True)
+        root.chmod(0o700)
+        cases = [link, broad, root, root / "exports", private_parent,
                  Path("relative"), private_parent / "missing", private_parent / "file"]
         cases[-1].write_text("not a directory")
         for directory in cases:
             with self.subTest(directory=directory):
                 with self.assertRaisesRegex(ap.PanelError, "manual_events_dir_invalid"):
-                    ap.build_server(self.project, fixture.RUN, actor="operator", manual_events_dir=directory)
+                    ap.build_server(str(root), "auto", actor="operator", manual_events_dir=directory)
                 output = io.StringIO()
                 with contextlib.redirect_stderr(output):
-                    result = ap.main(["--project", str(self.project), "--run-id", fixture.RUN,
+                    result = ap.main(["--export-root", str(root), "--run-id", "auto",
                                       "--actor", "operator", "--manual-events", str(directory)])
                 self.assertEqual(result, 2)
                 self.assertEqual(output.getvalue().strip(), "manual_events_dir_invalid")
         info = self.directory.stat()
-        with patch.object(cm.os, "geteuid", return_value=info.st_uid + 1):
-            with self.assertRaisesRegex(ap.PanelError, "manual_events_dir_invalid"):
-                ap.build_server(self.project, fixture.RUN, actor="operator", manual_events_dir=self.directory)
+        with patch.object(cm.os, "geteuid", return_value=info.st_uid + 1), self.assertRaisesRegex(ValueError, "manual_events_dir_invalid"):
+            cm.check_manual_events_dir(self.directory, root)
 
 
 class PinnedExport(Panel):

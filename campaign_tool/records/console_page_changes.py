@@ -1,9 +1,8 @@
 """GET /changes: what is new in the selected run since the previous one (DF1117L-14).
 
-Read-only. The comparison is DF1117L-13's outcomes.changes.diff (no second implementation). Hosted: the pinned export against
-the newest older installed export under DIR/exports, chosen by install name. Live: the selected run against the previous
-settled run-outputs directory. Identities only (ids, codes, 12-hex prefixes); never record text. A section the diff cannot
-read says "unavailable", never zero.
+Read-only. The comparison is DF1117L-13's outcomes.changes.diff (no second implementation): the pinned export against
+the newest older installed export under DIR/exports, chosen by install name.
+Identities only (ids, codes, 12-hex prefixes); never record text. A section the diff cannot read says "unavailable", never zero.
 """
 import os
 import urllib.parse
@@ -11,20 +10,16 @@ from datetime import datetime, timezone
 
 from . import approval_queue as aq, console_documents, console_export as ce, console_layout, console_snapshot as snap
 from .console_data_age import _pacific
-from .outcomes import analysis_ready, changes
+from .outcomes import changes
 from .outcomes.reading import esc
 
 PATHS = ("/changes",)
 NAV = ("Changes", 40)
 SCAN_CAP = 2000
 FIRST = "first export: nothing to compare"
-FIRST_LIVE = "first run: nothing to compare"
 DIAG = {"history_unavailable": "The installed exports could not be listed safely.",
         "previous_export_invalid": "The nearest older export is not valid, so nothing is compared.",
         "run_not_chronological": "This run's id or install time does not say when it started, so no earlier run can be named.",
-        "run_unavailable": "The selected run folder cannot be read.",
-        "run_unsettled": "The selected run has not finished writing its outputs yet.",
-        "runs_unavailable": "The run folders could not be listed safely.",
         "run_directory_unavailable": "A run folder of the pair cannot be read.",
         "run_order_invalid": "The two runs are not in start order."}
 
@@ -99,48 +94,6 @@ def _hosted(handler):
     return sides
 
 
-def _settled(root_fd, run):
-    fd = ce._open_chain(root_fd, ["run-outputs", run, "outcomes"])
-    if fd is None:
-        return False
-    try:
-        raw = snap._read_file(fd, "analysis-ready.json", analysis_ready.MAX_BYTES)
-        doc = None if raw is None else aq._strict_load(raw, "invalid")
-    finally:
-        os.close(fd)
-    return type(doc) is dict and doc.get("schema") == analysis_ready.SCHEMA and doc.get("run_id") == run
-
-
-def _live(handler):
-    project, run = handler.options.get("project"), handler.options.get("run_id")
-    started = changes.run_start(run)
-    if started is None or not project:
-        raise _Unavailable("run_not_chronological")
-    project, root_fd = os.path.abspath(project), None
-    try:
-        root_fd = aq._open_chain(project)
-        found = {name: changes.run_start(name) for name, is_dir in _names(root_fd, ["run-outputs"])
-                 if is_dir and ce.RUN_ID.fullmatch(name)}
-        found = {name: begun for name, begun in found.items() if begun is not None}
-        if run not in found:
-            raise _Unavailable("run_unavailable")
-        if (started, run) == max((begun, name) for name, begun in found.items()) and not _settled(root_fd, run):
-            raise _Unavailable("run_unsettled")
-    except _Unavailable as error:
-        raise _Unavailable("runs_unavailable" if error.code == "history_unavailable" else error.code) from None
-    except (OSError, snap.SnapshotError, aq.ApprovalQueueError, ce.ExportError):
-        raise _Unavailable("runs_unavailable") from None
-    finally:
-        if root_fd is not None:
-            os.close(root_fd)
-    older = [(begun, name) for name, begun in found.items() if begun < started]
-    if not older:
-        return None
-    before = max(older)[1]
-    return tuple((os.path.join(project, "run-outputs", name), name, "started " + _pacific(found[name]) + "; live run, not exported")
-                 for name in (before, run))
-
-
 def _link(path, agency, text):
     return '<a href="%s?agency=%s">%s</a>' % (path, esc(urllib.parse.quote(agency, safe="")), esc(text))
 
@@ -185,9 +138,6 @@ DIAG_WORDS = {"history_unavailable": "The earlier records updates could not be l
               "previous_export_invalid": "The previous records update could not be read, so nothing is compared.",
               "run_not_chronological": "We cannot tell when this records update started, so there is nothing to compare "
                                        "it with.",
-              "run_unavailable": "This records update could not be read.",
-              "run_unsettled": "This records update is still being written. Check again in a few minutes.",
-              "runs_unavailable": "The records updates could not be listed.",
               "run_directory_unavailable": "One of the two records updates could not be read.",
               "run_order_invalid": "The two records updates are out of order, so nothing is compared."}
 STYLE = """
@@ -334,10 +284,10 @@ def _not_compared(sentence, technical):
 def build(handler):
     """(status, body html) for the page; never raises."""
     try:
-        sides = _hosted(handler) if handler.pin is not None else _live(handler)
+        sides = _hosted(handler)
         if sides is None:
             return 200, _not_compared("This is the first records update, so there is nothing to compare yet.",
-                                      (FIRST if handler.pin is not None else FIRST_LIVE) + ".")
+                                      FIRST + ".")
         try:
             result = changes.diff(sides[0][0], sides[1][0])
         except changes.ChangesError as error:

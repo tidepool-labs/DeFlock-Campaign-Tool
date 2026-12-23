@@ -119,7 +119,7 @@ class CopyImportTests(Base):
             self.assertIn(row["kind"], dt.NON_MAIL_KINDS)
             self.assertNotIn(row["kind"], dt.NEXT_STEP_KINDS)
             self.assertEqual(cr.approval_label(row), "Approve this copy. Nothing is posted, sent or published.")
-            self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, row))
+            self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(row, None))
             with mock.patch.object(md, "_thread_for", side_effect=AssertionError("mail lookup")):
                 self.assertIsNone(mail_preview.preview(self.project, row)["to"])
             with self.assertRaisesRegex(public_packets.PacketError, "queue_row_invalid"):
@@ -176,4 +176,4 @@ class CopyReviewTests(ServerCase):
         self.assertIn("Approved. Nothing is posted, sent or published.", page)
         self.assertNotIn('href="/send', page)
         self.assertEqual(cr.approval_label(self.draft_row), "Approve this copy. Nothing is posted, sent or published.")
-        self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.project, self.row()))
+        self.assertIn("Approved. Nothing is posted, sent or published.", cr.approval_status(self.row(), None))

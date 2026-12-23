@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import console_board as cb, console_oversight as co, console_outstanding, console_standing, public_packets
 from .outcomes.reading import esc
-from . import approval_anchor_status, console_calendar, console_layout, console_not_working, console_snapshot, followup_clock, site_prs
+from . import approval_anchor_status, console_calendar, console_layout, console_not_working, followup_clock, site_prs
 
 GROUPS = ("request", "follow-up", "send", "site-update", "social-post", "status-line", "packet")
 LABELS = ("Requests", "Follow-ups", "Sends", "Site updates", "Social posts", "Public updates", "Packets")
@@ -78,11 +78,9 @@ HOME_STYLE = """
 """
 
 
-def load(project, run_id, run_report_path=None, now=None, *, meetings_dir=None, source=None):
-    source = source or console_snapshot.LiveSource(project)
+def load(project, run_id, run_report_path=None, now=None, *, meetings_dir=None, source):
     model = co.load(project, run_id, run_report_path, now, source=source)
     model["approval_anchor"] = approval_anchor_status.from_source(source)  # exported observation, read-only
-    model["approval_anchor_pinned"] = approval_anchor_status.pinned(source)
     calendar = {}
     try:
         calendar = console_calendar.load(project, run_id, model["now"], meetings_dir=meetings_dir, source=source)
@@ -583,8 +581,6 @@ def _pending_drafts(queue):
 def approval_words(model):
     """The approval check in the words Settings uses (AGE-3184); never the internal anchor or export wording."""
     from . import console_settings
-    if not model.get("approval_anchor_pinned", True):
-        return console_settings._UNPINNED
     return console_settings._APPROVALS.get(model.get("approval_anchor"),
                                            console_settings._APPROVALS[approval_anchor_status.UNKNOWN])
 
@@ -750,7 +746,7 @@ def render_home(model, token):
     out.append(mail_coverage.banner(mail, show_clear=False) if mail_now else "")
     if missing:
         out.append(console_layout.sources_banner(console_layout.plain(missing)))
-    if model.get("approval_anchor_pinned", True) and model.get("approval_anchor") == approval_anchor_status.UNAVAILABLE:
+    if model.get("approval_anchor") == approval_anchor_status.UNAVAILABLE:
         # Only a state that changes what G should expect is said up here; More detail > System always says it.
         out.append('<p role="status" class="approval-wait">%s</p>' % esc(approval_words(model)))
     out += ['<p role="status">%s</p>' % esc(_status_line(decision_count, week_count, overdue,

@@ -588,7 +588,7 @@ class ReviewTests(ServerCase):
         self.assertIn("An older copy is still in your Drafts folder", page)
         self.assertIn("Revise; clears approval", page)
         for method in ("send_results", "mail_drafts"):
-            with mock.patch.object(review.console_snapshot.SnapshotSource, method, side_effect=OSError("unavailable")):
+            with mock.patch.object(console_snapshot.SnapshotSource, method, side_effect=OSError("unavailable")):
                 self.assertEqual(self.get()[0], 503)
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [])
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": None}])
@@ -636,11 +636,11 @@ class RefusalReview(ServerCase):
         row = {"kind": "followup-playbook", "agency_id": "alpha-pd", "request_id": "r1", "id": "q1", "body": "reply"}
         for code in ("denial_log_source_missing", "denial_log_invalid_source"):
             with mock.patch.object(review.denial_log, "load", return_value={"state": "unavailable", "code": code}):
-                self.assertIn('context unavailable', review.refusal_panel(self.project, row, RUN))
+                self.assertIn('context unavailable', review.refusal_panel(self.project, row, RUN, None))
         entry = {"agency_key": "beta-pd", "request_id": "r1"}
         with mock.patch.object(review.denial_log, "load", return_value={"state": "available", "entries": [entry]}), \
                 mock.patch.object(review.followup_clock, "read_register", return_value=None):
-            self.assertEqual(review.refusal_panel(self.project, row, RUN), "")
+            self.assertEqual(review.refusal_panel(self.project, row, RUN, None), "")
 
     def test_followup_advisories_render_beside_full_body_without_refusal_context(self):
         from campaign_tool.records import followup_advisories

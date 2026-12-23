@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import console_calendar as cc
-from campaign_tool.records import approval_queue, followup_clock as fc, mail_send, public_packets
+from campaign_tool.records import approval_queue, console_snapshot, followup_clock as fc, mail_send, public_packets
 from campaign_tool.records.outcomes import timeline as tl
 from tests.records.export_console import exported, serve_export
 from tests.records.test_console_copy import banned_words, visible_text
@@ -652,10 +652,10 @@ class Calendar(unittest.TestCase):
 
     def test_engine_send_source_loading_and_fail_closed(self):
         self.model([])
-        with mock.patch.object(cc.console_snapshot.SnapshotSource, "send_results", return_value=[]) as results:
+        with mock.patch.object(console_snapshot.SnapshotSource, "send_results", return_value=[]) as results:
             cc.load(**exported(self, self.project, RUN, NOW))
             results.assert_called_with()
-        with mock.patch.object(cc.console_snapshot.SnapshotSource, "send_results", side_effect=cc.mail_send.MailSendError("send_io")):
+        with mock.patch.object(console_snapshot.SnapshotSource, "send_results", side_effect=cc.mail_send.MailSendError("send_io")):
             self.assertEqual(cc.load(**exported(self, self.project, RUN, NOW))["sends"], {"state": "unavailable", "code": "send_io"})
         copied = mock.Mock(snapshot=True)
         copied.send_results.return_value = [{"queue_id": "q", "revision": 1, "state": "sent"}]
@@ -816,7 +816,7 @@ class Calendar(unittest.TestCase):
         self.assertIn("On the agenda: %s." % SENTINEL, pages["/calendar?month=2026-11"][1])
         self.assertNotIn(SENTINEL, pages["/calendar.ics"][1])
         with mock.patch.object(admin_panel, "build_server", side_effect=OSError) as build_server:
-            self.assertEqual(admin_panel.main(["--project", str(self.project), "--run-id", RUN,
+            self.assertEqual(admin_panel.main(["--export-root", str(self.project), "--run-id", "auto",
                                               "--actor", "operator", "--meetings-dir", str(campaign)]), 1)
             self.assertEqual(build_server.call_args.kwargs["meetings_dir"], str(campaign))
 

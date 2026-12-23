@@ -9,7 +9,7 @@ from .outcomes.reading import esc
 from . import draft_residue, draft_templates, mail_drafts
 
 
-def preview(project, row, drafts_config_path=None):
+def preview(project, row):
     """Inspect a queue row using placement's thread and header rules.
 
     Attachments are evidence metadata only: build_message sends a plain-text letter.
@@ -38,12 +38,6 @@ def preview(project, row, drafts_config_path=None):
         to_note += (": placement will refuse until thread provenance is resolved"
                     if reason.startswith("thread_provenance_")
                     else ": placement will be unthreaded")
-    from_addr, from_note = None, "set by the Drafts mailbox config"
-    if drafts_config_path is not None:
-        try:
-            from_addr = mail_drafts.load_config(drafts_config_path)["from_addr"]
-        except mail_drafts.MailDraftError as error:
-            from_note = error.code
     evidence = row.get("evidence") or {}
     attachments = evidence.get("attachments") if isinstance(evidence, dict) else None
     if not (isinstance(attachments, list) and all(
@@ -58,7 +52,7 @@ def preview(project, row, drafts_config_path=None):
         subject = envelope["subject"] if envelope else None
     return {
         "to": to,
-        "to_note": to_note, "from": from_addr, "from_note": from_note,
+        "to_note": to_note, "from": None, "from_note": "set by the Drafts mailbox config",
         "subject": subject,
         "threaded": thread is not None,
         "attachments": [{key: item[key] for key in ("name", "sha256") if key in item}

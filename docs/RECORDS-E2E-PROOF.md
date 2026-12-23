@@ -137,7 +137,8 @@ Reports: `proof-report.json` and `proof-report.md` (stage table, seconds per sta
 
 ## Console screens
 
-The proof asks the console (`records panel`, localhost or Tailscale only) for each thing the replayed message made. A
+The proof exports the sandbox as a records run does and asks the console (`records panel`, localhost or Tailscale only)
+on that copy for each thing the replayed message made. A
 heading does not count: it stands on its page without the item too.
 
 | Item | Page that must show it | When it does not |
@@ -150,7 +151,8 @@ heading does not count: it stands on its page without the item too.
 | each draft, whole | its own page `/review` | `CONSOLE_DRAFTS_NOT_SHOWN` |
 | each social post, website update and follow-up probe, whole, with Approve and Deny | `/next-steps` | `CONSOLE_NEXT_STEPS_NOT_SHOWN` |
 
-A page that does not open is `CONSOLE_<ITEM>_PAGE_<status>`. Approve and Deny only write the decision file.
+A page that does not open is `CONSOLE_<ITEM>_PAGE_<status>`. Deny is saved in the console's journal, and
+`decisions-apply` then puts it into the sandbox's queue.
 
 ## Fixes found by the replay
 
