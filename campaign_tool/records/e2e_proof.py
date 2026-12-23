@@ -7,8 +7,8 @@ posted or published, and no credential or environment file is read. The stages r
   arrival_trigger -> [adoption_setup -> delta -> adoption, with --with-adoption] -> save_mail -> extract ->
   digest_gates -> outputs (inventory, classify, policy comparison,
   gap proposals, follow-up drafts, next steps) -> next_steps check -> telegram_text (a file, never sent) ->
-  console pages (Inbox, Documents, Findings, Deadlines, Drafts, Next Steps, Run health) -> deny one next step
-  through the real panel POST (writes the decision to the queue journal and sends nothing).
+  console pages (each must show this replay's own message, documents, step states, findings, stated dates and drafts)
+  -> deny one next step through the real panel POST (writes the decision to the queue journal and sends nothing).
 
 The report lists every stage's output file, every manual step the run needed (there should be none) and the originals
 extract did not read (``unread``: hash prefix, kind, outcome code). Output is
@@ -31,17 +31,18 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from . import approval_queue, arrival, arrival_summary, draft_templates, followup_clock, followup_route, native_extract
 from . import notify_text, run_orchestrator, run_stages
-from .outcomes import received_items
+from .outcomes import gap_proposals, received_items
+from .outcomes.reading import esc
 
 SCHEMA = "records-e2e-proof-v1"
 MARKER = run_stages.SANDBOX_MARKER
-PAGES = (("inbox", "/dashboard", "Inbox: mail received"), ("documents", "/documents", "Documents"),
-         ("run_health", "/dashboard", "Stage status and run health"), ("findings", "/dashboard", "Findings"),
-         ("deadlines", "/dashboard", "Deadlines"), ("drafts", "/dashboard", "Drafts"), ("next_steps", "/next-steps", "Next steps"))
+# The page asked for each kind of item even when the replay has none of it; _items says what must stand on which page.
+PAGES = {"inbox": "/documents", "documents": "/documents", "run_health": "/automation", "findings": "/documents",
+         "deadlines": "/timeline", "drafts": "/drafts", "next_steps": "/next-steps"}
 NEXT_KINDS = ("next-social-post", "next-site-update", "next-followup-probe")
 ARRIVAL_DONE = ("sync", "delta", "adoption", "portal")  # the live mailbox-side stages; a replay starts after them
 # Extract outcomes that leave an original unread because of THIS host/pipeline (a missing parser, decoder or
@@ -505,6 +506,56 @@ def _followup_check(project, run_id, target):
     return ("ok" if status in ("queued", "no_route") else "warn"), code, detail
 
 
+def _items(project, run_id, raw, report_path):
+    """({key of PAGES: [(page, pattern)]}, stated dates that stand on no page). One row per item of this replay: the
+    console page that shows it and words that are there only because of it. A heading proves nothing: it stands on its
+    page without the item too. A date the agency states is shown with its request, so a date in a message that is not
+    under a request yet, or one that could not be read as a date, is on no page; it is counted, never passed over."""
+    project = Path(project)
+    with contextlib.closing(sqlite3.connect("file:%s?mode=ro" % (project / "processing-v1" / "ledger.sqlite"), uri=True)) as db:
+        originals = [r[0] for r in db.execute("SELECT sha256 FROM originals ORDER BY sha256")]
+    received = json.loads((project / "run-outputs" / run_id / "outcomes" / "received-items.json").read_bytes())["items"]
+    stages = json.loads(Path(report_path).read_bytes())["stages"]
+    queue = approval_queue.load_queue(str(project))
+    message = hashlib.sha256(raw).hexdigest()
+    findings, dates, nowhere = [], [], 0
+    for item in received:
+        if item["findings"]:  # the item's row in the table of received items ends with how many it has
+            findings.append(("/documents", "<td>%s</td>(?:<td>[^<]*</td>)*<td>%d</td></tr>" % (item["item_id"], len(item["findings"]))))
+        findings += [("/documents", "“%s”" % re.escape(esc(f["quote"][:gap_proposals.MAX_QUOTE])))
+                     for f in item["findings"] if f["rating"] == "gap" and f["quote"] and type(f["page"]) is int]
+        for stated in item["deadlines"]:
+            if not (stated["date"] and item["agency_id"] and item["request_id"]):
+                nowhere += 1
+                continue
+            words = ("Extension date from the notice or register: [^<]*%s" if item["kind"] == "extension" else
+                     "<li>%s · promised date: date stated by the agency") % stated["date"]
+            dates.append(("/agency?agency=" + quote(item["agency_id"], safe=""), words))
+    return {"inbox": [("/document?id=" + message[:12], "<p>Document %s</p>" % message[:12])],
+            "documents": [("/documents", re.escape('href="/document?id=%s"' % sha[:12])) for sha in originals if sha != message],
+            "run_health": [("/automation", r"<tr><td>%s</td><td>%s\b" % (s["name"], s["status"])) for s in stages],
+            "findings": findings, "deadlines": dates,
+            "drafts": [("/review?id=" + q["id"], re.escape(esc(q["body"]))) for q in queue],
+            "next_steps": [("/next-steps", re.escape("<pre>%s</pre>" % esc(q["body"]))) for q in queue
+                           if q["kind"] in NEXT_KINDS]}, nowhere
+
+
+def _read_pages(port, items, folder):
+    """{page: text} of every page of PAGES and of _items, kept in folder; stops at the first that does not open or does
+    not show its item."""
+    bodies = {}
+    for key, page in PAGES.items():
+        for path, words in ((page, ""), *items[key]):
+            if path not in bodies:
+                status, bodies[path] = _get(port, path)
+                if status != 200:
+                    raise ProofError("CONSOLE_%s_PAGE_%d" % (key.upper(), status))
+                (folder / (re.sub(r"\W+", "_", path.strip("/")) + ".html")).write_text(bodies[path], encoding="utf-8")
+            if not re.search(words, bodies[path]):
+                raise ProofError("CONSOLE_%s_NOT_SHOWN" % key.upper())
+    return bodies
+
+
 def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None, ocr=False, seed=None,
            with_adoption=False):
     """Replay one message; return the proof report dict. ``out/label`` must not exist yet.
@@ -606,24 +657,13 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
         return "ok", None, {"lines": len(text.splitlines()), "sent": False}
 
     def console():
+        items, nowhere = _items(project, run_id, raw, state["report"])
         server = _build_server(project, run_id, state["report"], as_of)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         port = server.server_address[1]
         try:
-            fetched, missing, bodies = {}, [], {}
-            for key, path, heading in PAGES:
-                if path not in bodies:
-                    status, bodies[path] = _get(port, path)
-                    if status != 200:
-                        raise ProofError("CONSOLE_PAGE_%d" % status)
-                    (base / "console" / (re.sub(r"\W+", "_", path.strip("/")) or "dashboard")).with_suffix(".html") \
-                        .write_text(bodies[path], encoding="utf-8")
-                if heading not in bodies[path]:
-                    missing.append(key)
-                fetched[key] = path
-            if missing:
-                raise ProofError("CONSOLE_SECTION_MISSING")
+            bodies = _read_pages(port, items, base / "console")
             decision = {"denied": None}
             rows = state.get("next_rows") or []
             if rows:
@@ -637,7 +677,9 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
                 if code != 303 or after.get(ident) != "rejected":
                     raise ProofError("CONSOLE_DENY_FAILED")
                 decision["denied"] = 1
-            return "ok", None, {"pages": sorted(fetched), "decision": decision, "sent": False}
+            detail = {"pages": sorted(PAGES), "items": {key: len(rows) for key, rows in items.items()},
+                      "dates_on_no_page": nowhere, "decision": decision, "sent": False}
+            return ("warn", "STATED_DATE_ON_NO_PAGE", detail) if nowhere else ("ok", None, detail)
         finally:
             server.shutdown()
             server.server_close()
@@ -790,7 +832,7 @@ def main(argv=None):
     parser.add_argument("--campaign-root", required=True)
     parser.add_argument("--out", required=True, help="private directory for the sandbox and proof files")
     parser.add_argument("--label", default="replay-1")
-    parser.add_argument("--as-of", help="YYYY-MM-DD clock for the deadline and health views")
+    parser.add_argument("--as-of", help="YYYY-MM-DD clock of the console that is asked")
     parser.add_argument("--seed", help="records-e2e-seed-v1 JSON: synthetic agency, request and typed joins for the sandbox ONLY")
     parser.add_argument("--ocr", action="store_true", help="run extract with local OCR (stage 600 s, document budget fits one page)")
     parser.add_argument("--with-adoption", action="store_true", help="rehearse the real delta and adoption stages on a "

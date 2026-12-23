@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import struct
 import tempfile
+import threading
 import unittest
 import zlib
 from email.message import EmailMessage
@@ -262,6 +263,76 @@ class SeededReplayTests(unittest.TestCase):
         timeline = self.outcome("seeded", "outcomes/timeline.json")
         self.assertEqual((timeline["request_count"], sum(timeline["unmatched"].values())), (1, 0), timeline["unmatched"])
         self.assertNotIn("Audit log", stdout.getvalue())
+
+    @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+    def test_the_console_stage_asks_for_each_item_itself(self):
+        # Contract: a page counts only when the item stands on it. Bug caught: the headings the stage used to look for
+        # stand on their pages with no message, finding, date or draft at all. Each item is taken out of the project's
+        # own files after the pages were told to show it, one at a time.
+        raw = pdf_email().replace(b"The responsive policy is attached.", b"We will provide the remaining records by January 29, 2027.")
+        self.message.write_bytes(raw)
+        report = self.replay("items")
+        self.assertEqual((report["result"], report["manual_steps"]), ("PASS", []), report["stages"])
+        detail = next(s for s in report["stages"] if s["stage"] == "console")["detail"]
+        self.assertEqual(detail["items"], {"inbox": 1, "documents": 1, "run_health": 8, "findings": 2, "deadlines": 1,
+                                           "drafts": 4, "next_steps": 3})
+        self.assertEqual((detail["dates_on_no_page"], detail["pages"]), (0, sorted(e2e_proof.PAGES)))
+        project = self.tmp / "out" / "items" / "project"
+        outcomes = project / "run-outputs" / report["run_id"] / "outcomes"
+        queue, run = project / "approvals" / "queue.jsonl", project / "run-report.json"
+        items, _ = e2e_proof._items(project, report["run_id"], raw, run)
+        server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def change(path, edit):
+            doc = json.loads(path.read_text())
+            edit(doc)
+            path.write_text(json.dumps(doc))
+
+        def without(original):  # the run's list of received items is where both pages find a message and an attachment
+            sha = hashlib.sha256(original).hexdigest()
+            change(received, lambda d: d.update(items=[i for i in d["items"] if i["original_sha256"] != sha]))
+
+        def another_day():
+            for path in outcomes.glob("*.json"):
+                path.write_text(path.read_text().replace("2027-01-29", "2027-02-26"))
+
+        def undrafted(kind):
+            gone = next(r["id"] for r in approval_queue.load_queue(str(project)) if (r["kind"] in e2e_proof.NEXT_KINDS) == kind)
+            queue.write_text("".join(line for line in queue.read_text().splitlines(True) if gone not in line))
+        received, proposals = outcomes / "received-items.json", outcomes / "gap-proposals.json"
+        unread = {key: [] if key != "drafts" else items[key] for key in items}
+        for code, wanted, take in (
+                ("CONSOLE_INBOX_PAGE_404", items, lambda: without(raw)),
+                ("CONSOLE_DOCUMENTS_NOT_SHOWN", items, lambda: without(text_pdf())),
+                ("CONSOLE_RUN_HEALTH_NOT_SHOWN", items, lambda: change(run, lambda d: d["stages"].pop(3))),
+                ("CONSOLE_FINDINGS_NOT_SHOWN", items, lambda: change(received, lambda d: [i.update(findings=[]) for i in d["items"]])),
+                ("CONSOLE_FINDINGS_NOT_SHOWN", items, lambda: change(proposals, lambda d: d.update(agencies=[]))),
+                ("CONSOLE_DEADLINES_NOT_SHOWN", items, another_day),
+                ("CONSOLE_DRAFTS_PAGE_404", unread, lambda: undrafted(False)),
+                ("CONSOLE_NEXT_STEPS_NOT_SHOWN", {**items, "drafts": []}, lambda: undrafted(True))):
+            with self.subTest(code=code):
+                files = [queue, run, *outcomes.glob("*.json")]
+                kept = {path: path.read_bytes() for path in files}
+                e2e_proof._read_pages(server.server_address[1], items, self.tmp)
+                take()
+                with self.assertRaises(e2e_proof.ProofError) as caught:
+                    e2e_proof._read_pages(server.server_address[1], wanted, self.tmp)
+                self.assertEqual(caught.exception.code, code)
+                for path, data in kept.items():
+                    path.write_bytes(data)
+
+    @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+    def test_a_stated_date_without_a_request_is_named_as_shown_nowhere(self):
+        self.message.write_bytes(pdf_email().replace(b"The responsive policy is attached.",
+                                                     b"We will provide the remaining records by January 29, 2027."))
+        report = e2e_proof.replay(self.message, self.tmp / "out", self.campaign, label="loose")
+        console = next(s for s in report["stages"] if s["stage"] == "console")
+        self.assertEqual((console["status"], console["code"], console["detail"]["dates_on_no_page"], console["detail"]["items"]["deadlines"]),
+                         ("warn", "STATED_DATE_ON_NO_PAGE", 1, 0))
 
     def test_seed_naming_an_unknown_request_fails_and_inserts_nothing(self):
         doc = json.loads(self.seed.read_text())

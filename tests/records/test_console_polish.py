@@ -131,7 +131,7 @@ class RefusedReviewFormTests(ServerCase):
         self.assertNotIn("&lt;b&gt;typed", page)
         self.assertEqual(self.server.kept(), before)
 
-    def test_dashboard_forms_still_get_a_shared_layout_error(self):
+    def test_forms_of_other_pages_get_a_shared_layout_error(self):
         status, _, page = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": self.draft_row["id"],
                                                                "reason": " "})
         self.assertEqual(status, 400)
@@ -152,7 +152,7 @@ class LandmarkAndNavTests(ServerCase):
         return self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
 
     def test_banner_is_inside_header_and_skip_link_is_first(self):
-        for path in ("/", "/settings", "/dashboard", "/nope"):
+        for path in ("/", "/settings", "/next-steps", "/nope"):
             _, _, page = self.get(path)
             body = page.split("<body>", 1)[1]
             self.assertTrue(body.startswith('<a class="skip" href="#content">Skip to content</a><header>'), path)
@@ -171,13 +171,13 @@ class LandmarkAndNavTests(ServerCase):
         self.assertIn("<main", page)
         self.assertIn('aria-label="Sections"', page)
 
-    def test_phone_nav_targets_are_44px_and_dashboard_tables_scroll(self):
+    def test_phone_nav_targets_are_44px_and_tables_scroll(self):
         _, _, page = self.get("/")
         self.assertIn('.tabs>a,.tabs summary{display:flex;align-items:center;justify-content:center;min-height:64px', page)
-        _, _, dash = self.get("/dashboard")
-        self.assertIn(".scroll{overflow-x:auto", dash)
-        self.assertRegex(dash, r'<div class="scroll"[^>]*><table>')
-        self.assertEqual(dash.count("<table"), dash.count('<div class="scroll"'))
+        _, _, page = self.get("/automation")
+        self.assertIn(".scroll{overflow-x:auto", page)
+        self.assertRegex(page, r'<div class="scroll"[^>]*><table>')
+        self.assertEqual(page.count("<table"), page.count('<div class="scroll"'))
 
     def test_unknown_agency_is_404(self):
         status, _, page = self.get("/documents?agency=nope")

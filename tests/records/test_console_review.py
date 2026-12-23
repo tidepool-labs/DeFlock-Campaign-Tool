@@ -50,7 +50,6 @@ class ReviewTests(ServerCase):
         self.assertNotIn("<script>", page)
         self.assertEqual(page.count('name="return" value="review"'), 2)
         self.assertEqual(self.server.kept(), before)
-        self.assertIn('>Review</a>', self.get("/dashboard")[2])
 
     def test_the_reason_and_limits_are_said_once(self):
         # AGE-3184 (G 12-12: cut text that does not help G act). "Who it goes to and what it is based on" gives the
@@ -357,14 +356,6 @@ class ReviewTests(ServerCase):
         self.assertIn(" readonly", page)
         self.assertEqual(self.post("reject", reason="late")[0], 409)
         self.assertEqual(self.server.kept(), before)
-
-    def test_static_render_unchanged(self):
-        model = self.load()
-        before = ap.render_dashboard(model)
-        self.get()
-        self.assertEqual(ap.render_dashboard(model), before)
-        self.assertNotIn('href="/review?', before)
-        self.assertNotIn("<form", before)
 
     def test_attachment_names_and_unthreaded_unknown_headers(self):
         row = aq.add_draft(self.project, item_id="a" * 64, kind="reply-extension", agency_id="alpha-pd",

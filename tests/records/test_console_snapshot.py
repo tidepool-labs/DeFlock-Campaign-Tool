@@ -19,7 +19,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import console_calendar, console_export, console_holds, console_home, console_layout
-from campaign_tool.records import console_manual_events, console_review, console_snapshot
+from campaign_tool.records import console_manual_events, console_page_approve, console_review, console_snapshot
 from campaign_tool.records import mail_send
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
@@ -144,11 +144,11 @@ class ServedExport(Panel):
             self.assertNotIn("<form", packets)
             for row in pp.pending(self.live):
                 self.assertIn(row["id"], packets)
-            for path in ("/dashboard", "/next-steps", "/oversight", "/public-updates", "/settings", "/calendar",
+            for path in ("/next-steps", "/oversight", "/public-updates", "/settings", "/calendar",
                          "/board", "/documents"):
                 page = self.get(path)
                 self.assertNotIn("<form", page, path)
-            self.assertIn(self.pending_id[:12], self.get("/dashboard"))
+            self.assertIn("/review?id=" + self.pending_id, self.get("/drafts"))
             self.get("/next-steps")
         self.assertGreater(spy.opened, 20)  # the wrapper saw the model reads, so an empty write list means something
         self.assertEqual(spy.writes, [])
@@ -198,7 +198,7 @@ class ServedExport(Panel):
         self.assertIn(console_layout.reason("console_model_missing"), home)
         self.assertNotIn("console_model_missing", home)
         self.assertNotIn("0 waiting", home)
-        self.assertIn("console_model_missing", self.get("/dashboard"))  # the retired page's old view, folded
+        self.assertIn("Approval queue: unavailable (console_model_missing)", self.get("/next-steps"))  # the code, folded
         self.get("/review?id=" + self.pending_id, 503)
         self.make_export(RUN4, self.foreign_queue)
         mismatch = self.get("/")
@@ -681,41 +681,56 @@ class SentLetters(Panel):
         return pin.path, pin.run_id, console_snapshot.SnapshotSource(pin)
 
     def shown(self, project, run, source):
-        """The follow-up's calendar labels, the calendar's notes, then the words on Calendar, Home and the old dashboard."""
+        """The follow-up's calendar labels, the calendar's notes, then the words on Calendar and Home and the letter's own line."""
         today = self.now.date()
         model = console_calendar.load(project, run, self.now, source=source)
         items, notes = console_calendar.build(model, today)
         pages = (console_calendar.render(model, today, today.replace(day=1)),
                  console_home.render_home(console_home.load(project, run, now=self.now, source=source), ""),
-                 ap.render_dashboard(ap.load_dashboard(project, run, system=False, source=source)))
+                 self.line(project, source))
         return ([e["label"] for e in items if e["kind"] == "followup_planned_send"], notes,
                 *(" ".join(html.unescape(page).split()) for page in pages))
+
+    def line(self, project, source):
+        """What the letter's own page and the page Approve say about where it is."""
+        (row,) = [r for r in source.queue_rows() if r["id"] == self.ident]
+        try:
+            status = console_review.approval_status(project, row, source=source)
+        except mail_send.MailSendError as error:
+            status = "refused: " + error.code
+        return status + " | " + console_page_approve.receipt(source, row)
 
     def test_each_result_live_and_in_a_copy(self):
         unresolved = "partial follow-up: approved; sending is yours (delivery unresolved; reconcile in the outbox before any retry)"
         plain = "partial follow-up: approved; sending is yours (send not tracked)"
-        for name, data, label, sentence, dashboard in (
-                ("sent", self.log("attempt", "sent"), [], None, "Sent 2026-11-10T15:00:00Z"),
-                ("attempt", self.log("attempt"), [unresolved], self.WARNING, console_review.UNRESOLVED),
-                ("unknown", self.log("attempt", "unknown"), [unresolved], self.WARNING, console_review.UNRESOLVED),
-                ("refused", self.log("refused"), [plain], self.PLAIN, "Send refused: kill_switch"),
-                ("other-version", self.log("sent", version=1), [plain], self.PLAIN, None),
-                ("no-log", None, [plain], self.PLAIN, None)):
+        unseen = ("Approved, not sent. We have not seen a copy in your Drafts folder yet. | Approved. We do not know yet whether it "
+                  "is in your mail Drafts. Look there before you save or send another copy.")
+        unknown = console_review.UNRESOLVED + (" | We do not know yet whether this letter was sent. Check Draft history before "
+                                               "sending it.")
+        for name, data, label, sentence, line in (
+                ("sent", self.log("attempt", "sent"), [], None,
+                 "Approved and sent on Nov 10, 2026, 7:00 AM. | This letter, or an earlier version of it, was already sent. "
+                 "Check Draft history before sending again."),
+                ("attempt", self.log("attempt"), [unresolved], self.WARNING, unknown),
+                ("unknown", self.log("attempt", "unknown"), [unresolved], self.WARNING, unknown),
+                ("refused", self.log("refused"), [plain], self.PLAIN, unseen),
+                ("other-version", self.log("sent", version=1), [plain], self.PLAIN,
+                 unseen.partition(" | ")[0] + " | This letter, or an earlier version of it, was already sent. Check Draft history "
+                 "before sending again."),
+                ("no-log", None, [plain], self.PLAIN, unseen)):
             self.send_journal().unlink(missing_ok=True)
             if data is not None:
                 self.write_sends(data)
             where = self.copy(name)
             with self.subTest(result=name):
-                labels, notes, calendar, home, old = self.shown(*where)
+                labels, notes, calendar, home, own = self.shown(*where)
                 self.assertEqual(labels, label)
                 self.assertFalse([n for n in notes if "planned sends" in n])
                 for text in (self.PLAIN, self.WARNING):
                     self.assertEqual(text in calendar, text == sentence, text)
                     self.assertEqual(text in home, text == sentence, text)  # its list of the next 7 days
                 self.assertEqual(console_home.UNCLEAR_SEND in home, sentence == self.WARNING)
-                self.assertEqual("<dt>Send</dt><dd>%s" % dashboard in old, dashboard is not None)
-                self.assertEqual("<dt>Send</dt>" in old, dashboard is not None)
-                self.assertEqual(old.count("Nothing has been sent."), 1 + (data is None))  # 1: the project's other letter
+                self.assertEqual(own, line)
 
     def test_a_log_that_cannot_be_read_lists_nothing_to_send_and_says_so(self):
         sent = self.log("sent")
@@ -725,14 +740,13 @@ class SentLetters(Panel):
             self.write_sends(data, mode)
             where = self.copy(name)
             with self.subTest(log=name):
-                labels, notes, calendar, home, old = self.shown(*where)
+                labels, notes, calendar, home, own = self.shown(*where)
                 self.assertEqual(labels, [])
                 self.assertIn("follow-up planned sends: unavailable (sends_unreadable)", notes)
                 self.assertIn(console_layout.unavailable_note("follow-up planned sends", "sends_unreadable"), calendar)
                 self.assertRegex(calendar, "We could not load the [^.]*sent emails")
                 self.assertIn("the record of sent letters: unavailable. " + console_layout.reason(code), home)
-                self.assertIn("Record of sent letters unavailable: " + code, old)
-                self.assertNotIn("Nothing has been sent.", old)
+                self.assertEqual(own, "refused: %s | Approved. We could not check whether it is in your mail Drafts." % code)
                 for text in (self.PLAIN, self.WARNING):
                     self.assertNotIn(text, calendar + home)
 
@@ -765,7 +779,6 @@ class StartRefusals(Panel):
         base = ["--run-id", "auto", "--actor", "operator", "--port", "1"]
         for args in (["--project", str(self.live), "--export-root", str(self.root)] + base,
                      ["--export-root", str(self.root), "--run-id", RUN],
-                     ["--export-root", str(self.root), "--render", str(self.tmp / "out.html")] + base,
                      ["--export-root", str(self.root), "--mail-drafts-config", "/x"] + base,
                      ["--run-id", "auto"]):
             with redirect_stderr(io.StringIO()) as err:

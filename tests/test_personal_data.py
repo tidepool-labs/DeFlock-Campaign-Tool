@@ -1129,7 +1129,7 @@ MODULE_FUNCTIONS = {
     'records.intake.local_capture': ('_store', 'capture',),
     'records.intake.mail_delta': ('import_receipt', 'stage_source',),
     'records.intake.mail_wire': ('store',),
-    'records.admin_panel': ('_Handler._send', '_load_system', 'main', 'write_snapshot',),  # loopback panel: snapshot file + response bytes, owner-only; sends nothing
+    'records.admin_panel': ('_Handler._send', 'main',),  # loopback panel: response bytes, owner-only; sends nothing
     'records.approval_queue': ('_append_atomic', '_open_file', 'main',),  # approvals/queue.jsonl drafts and mail-drafts.jsonl placements (records.mail_drafts writes only through it): temp file + rename, whole or nothing; sends nothing
     'records.model_advice': ('_write', 'main', 'write_run_model_advice',),  # private shadow advice files; no item text
     'records.intake.repair_intake': ('run',),

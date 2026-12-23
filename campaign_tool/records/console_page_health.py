@@ -158,7 +158,7 @@ def _disk(label, path):
 
     if path is None:
         return f"<li>{label}: unavailable: no runtime is configured.</li>"
-    usage = admin_panel._load_system(path, timers=())["disk"]  # dashboard's disk reader, with no timer probes
+    usage = admin_panel._load_disk(path)
     if usage is None:
         return f"<li>{label}: unavailable: free space could not be read.</li>"
     return f"<li>{label}: {usage['free'] / health.GIB:.1f} GiB free of {usage['total'] / health.GIB:.1f} GiB</li>"
@@ -482,7 +482,7 @@ def _plain_space(system, places):
         return "Storage is not checked on this console."
     parts = []
     for label, path in places:
-        usage = admin_panel._load_system(path, timers=())["disk"] if path is not None else None
+        usage = admin_panel._load_disk(path) if path is not None else None
         parts.append("%s: %s." % (label, "%d%% free" % round(100 * usage["free"] / usage["total"])
                                   if usage and usage.get("total") else "could not be read"))
     return " ".join(parts)

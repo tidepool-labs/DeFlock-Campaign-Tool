@@ -7,13 +7,11 @@ side is tests.records.test_finding_review_apply.
 import csv
 import html
 import http.client
-import io
 import json
 import os
 import re
 import unittest
 import urllib.parse
-from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap
@@ -22,7 +20,6 @@ from tests.records import test_analysis_packet_outbox as to, test_analysis_tick 
 from tests.records.test_console_apply import Apply
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_export import tree_state
-from tests.records.test_console_model import RUN
 from tests.records.test_console_phone_journey import WIDTH, Phone, find_browser, submit_of
 from tests.records.test_console_snapshot import Panel
 
@@ -282,40 +279,17 @@ class FindingPost(FindingConsole):
         self.make_export()
         Panel.up(self, analysis_root=str(self.ar))  # a pinned export without a journal
         page = self.get("/findings/review")
-        self.assertNotIn("<form", page)
         self.assertIn("View only", page)
+        self.assertEqual(html.unescape(re.search(r"<pre>(.*?)</pre>", page, re.S).group(1)), self.frow()["payload"])
+        for want in (CLAIM, self.o.digest[:12], "1 finding waiting"):
+            self.assertIn(want, html.unescape(page))
+        for banned in ("<form", "<textarea", "csrf", "/findings/review/approve", "/findings/review/reject"):
+            self.assertNotIn(banned, page)
         before = tree_state(self.ar)
         self.assertEqual(self.decide("/findings/review/reject", agency=self.slug, finding_id="N1",
                                      finding_sha256=self.frow()["finding_sha256"], reason="x")[0], 503)
         self.assertEqual(tree_state(self.ar), before)
         self.assertFalse(self.journal.exists())
-
-
-class FindingSnapshot(FindingConsole):
-    def render(self, out, root=None):
-        err = io.StringIO()
-        with redirect_stdout(io.StringIO()), redirect_stderr(err):
-            code = ap.main(["--project", str(self.live), "--run-id", RUN, "--no-system", "--analysis-root", str(root or self.ar),
-                            "--render", str(out)])
-        return code, err.getvalue()
-
-    def test_the_snapshot_lists_the_finding_and_exact_text_without_any_form(self):
-        out, before = self.tmp / "snap.html", tree_state(self.ar)
-        self.assertEqual(self.render(out), (0, ""))
-        text = out.read_text()
-        self.assertEqual(html.unescape(re.search(r'id="finding-review".*?<pre>(.*?)</pre>', text, re.S).group(1)), self.frow()["payload"])
-        for want in (CLAIM, self.o.digest[:12], "1 finding waiting"):
-            self.assertIn(want, html.unescape(text))
-        for banned in ("<form", "<textarea", "csrf", "/findings/review/approve", "/findings/review/reject"):
-            self.assertNotIn(banned, text)
-        self.assertEqual(tree_state(self.ar), before)
-
-    def test_the_snapshot_never_lands_inside_the_analysis_root(self):
-        inside = self.ar / "snap.html"
-        before = tree_state(self.ar)
-        code, err = self.render(inside)
-        self.assertEqual((code, "output_collides_with_source" in err), (1, True))
-        self.assertEqual(tree_state(self.ar), before)
 
 
 @unittest.skipUnless(find_browser(), "no Chrome or Chromium on PATH (set DEFLOCK_TEST_CHROME)")

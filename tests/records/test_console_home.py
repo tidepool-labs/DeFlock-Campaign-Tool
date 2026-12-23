@@ -1321,7 +1321,7 @@ class Waiting(unittest.TestCase):
 
 
 class Routes(panel.ServerCase):
-    def test_home_dashboard_and_reject_return(self):
+    def test_home_and_reject_return(self):
         get = lambda path: self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
         status, _, page = get("/")
         self.assertEqual(status, 200)
@@ -1333,10 +1333,6 @@ class Routes(panel.ServerCase):
         self.assertRegex(page, r'<a class="decision-action" href="' + re.escape(link)
                          + r'" aria-describedby="decision-context-\d+">Review and approve</a>')
         self.assertEqual(get(link)[0], 200)
-        self.assertIn(self.draft_row["id"], get("/dashboard")[2])
-        with mock.patch.object(panel.ap, "load_dashboard", return_value={"synthetic": True}):
-            with mock.patch.object(panel.ap, "render_dashboard", return_value="old dashboard bytes"):
-                self.assertEqual(get("/dashboard")[2], "old dashboard bytes")
         status, headers, _ = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": self.draft_row["id"], "reason": "not needed"})
         self.assertEqual((status, headers["location"]), (303, "/"))
         self.assertEqual(self.server.saved(), [("reject", self.draft_row["id"], 0, "operator-1", "not needed")])

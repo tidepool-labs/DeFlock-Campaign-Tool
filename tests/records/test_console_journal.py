@@ -143,10 +143,9 @@ class Decisions(Journal):
                           "operator", self.pid, RUN))
         self.assertEqual(stat.S_IMODE(os.stat(self.j / console_journal.FILE).st_mode), 0o600)
         name = self.make_export(RUN2)  # the next refresh: a new run, the journal is untouched
-        for path in ("/review?id=" + self.pending_id, "/dashboard"):
-            page = self.get(path)
-            self.assertIn("pending apply: reject", page, path)
-            self.assertIn(name, page)
+        page = self.get("/review?id=" + self.pending_id)
+        self.assertIn("pending apply: reject", page)
+        self.assertIn(name, page)
         approved = self.get("/review?id=" + self.approved_id)
         self.assertIn("The signature was checked.", approved)
         self.assertNotIn("pending apply", approved)
@@ -258,7 +257,7 @@ class Decisions(Journal):
             self.addCleanup(patch.stop)
         spy = OpenSpy(self.root)
         with mock.patch.object(os, "open", spy):
-            for path in ("/", "/dashboard", "/next-steps", "/review?id=" + self.pending_id, "/packets", "/oversight",
+            for path in ("/", "/next-steps", "/review?id=" + self.pending_id, "/packets", "/oversight",
                          "/public-updates"):
                 self.get(path)
             self.get("/send?id=" + self.approved_id, 404)
@@ -371,12 +370,12 @@ class Decisions(Journal):
         # AGE-3184 RETURN at 9da85cbd: apply can defer a saved choice with no refusal (an unreadable store), so after
         # that records update it is still shown as waiting, with no reason. The waiting words on update packets,
         # public updates and next steps must never promise what the next update does or that the page says why.
-        from campaign_tool.records import console_oversight, console_packets
+        from campaign_tool.records import console_oversight, console_packets, console_page_next_steps
         self.make_export()
         console_journal.append(str(self.j), console_snapshot.Pinner(str(self.root)).pin(), "operator",
                                "/approvals/edit", "edit", self.approved_id, 0, "new words")
         entry = self.lines()[0]["entry_id"]
-        words = (console_packets._saved, console_oversight._saved_note, ap._step_saved)
+        words = (console_packets._saved, console_oversight._saved_note, console_page_next_steps._step_saved)
         for run, outcomes in ((None, None), (RUN2, {entry: {"outcome": "DEFERRED"}})):
             if run:
                 self.make_export(run, set_manifest(apply_outcomes=outcomes))
@@ -399,7 +398,8 @@ class Decisions(Journal):
         # why." Contract: for each refusal code console_apply writes, every page that shows the saved note gives the
         # reason in words, never the code; an unknown code still points at Technical details. Fails if a known
         # reason is dropped, the code is shown, or an off/kill note's tail hides the reason.
-        from campaign_tool.records import console_layout, console_ocr, console_oversight, console_packets, console_review
+        from campaign_tool.records import (console_layout, console_ocr, console_oversight, console_packets, console_page_next_steps,
+                                           console_review)
         self.make_export()
         self.up()
         console_journal.append(str(self.j), console_snapshot.Pinner(str(self.root)).pin(), "operator",
@@ -410,7 +410,7 @@ class Decisions(Journal):
         note = console_journal.overlay(str(self.j), console_snapshot.Pinner(str(self.root)).pin())[self.approved_id]
         self.assertEqual(note, "not applied: STALE_REVISION")
         why = "It changed after you decided. Decide again if you still want it."
-        self.assertEqual([say(note) for say in (ap._step_saved, console_oversight._saved_note, console_packets._saved)],
+        self.assertEqual([say(note) for say in (console_page_next_steps._step_saved, console_oversight._saved_note, console_packets._saved)],
                          ["Your last choice here could not be used. " + why] * 2 +
                          ["Your last decision could not be used. " + why])
         self.assertEqual(html.unescape(console_review.saved_status({"pending_apply": note}, "Waiting for you.")),

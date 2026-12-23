@@ -131,16 +131,28 @@ owner approval or the wrapper deployment, reads no live config, and does not mak
 | outputs | inventory, classification, policy comparison, gap proposals, follow-up drafts, next steps | `project/run-outputs/<run>/outcomes/*.json`, `project/approvals` |
 | next_steps | social post, website diff and follow-up probe are queued (warns, not fails, if the message has no gap) | `project/approvals` |
 | telegram_text | summary text written to a file, never sent | `telegram-summary.txt`, `project/run-report.json` |
-| console | Inbox, Documents, Findings, Deadlines, Drafts, Next steps, Run health render; a Deny POST writes the decision and sends nothing | `console/*.html` |
+| console | the message, each attachment, each step's status, each finding, each stated date and each draft stand on their page (see below); a Deny POST writes the decision and sends nothing | `console/*.html` |
 
 Reports: `proof-report.json` and `proof-report.md` (stage table, seconds per stage, output files, manual steps, unread originals).
 
 ## Console screens
 
-The console (`records panel`, localhost or Tailscale only) shows, for the replayed message: Inbox: mail received;
-Documents (received items, release links, asked items, findings and gap proposals); Stage status and run health;
-Findings; Deadlines (dates stated in received mail); Drafts; and Next steps (draft social post, website update
-diff, follow-up probe), each with Approve and Deny. Approve and Deny only write the decision file.
+The proof asks the console (`records panel`, localhost or Tailscale only) for each thing the replayed message made. A
+heading does not count: it stands on its page without the item too.
+
+| Item | Page that must show it | When it does not |
+| --- | --- | --- |
+| the message | its own page `/document` | `CONSOLE_INBOX_NOT_SHOWN` |
+| each attachment | its link on `/documents` | `CONSOLE_DOCUMENTS_NOT_SHOWN` |
+| each step of the run and its status | `/automation` | `CONSOLE_RUN_HEALTH_NOT_SHOWN` |
+| each finding: the count of its item, and the words quoted for a gap | `/documents` | `CONSOLE_FINDINGS_NOT_SHOWN` |
+| each date the agency states | the agency's page `/agency` | `CONSOLE_DEADLINES_NOT_SHOWN` |
+| each draft, whole | its own page `/review` | `CONSOLE_DRAFTS_NOT_SHOWN` |
+| each social post, website update and follow-up probe, whole, with Approve and Deny | `/next-steps` | `CONSOLE_NEXT_STEPS_NOT_SHOWN` |
+
+A page that does not open is `CONSOLE_<ITEM>_PAGE_<status>`. A stated date is shown with its request, so a date in a
+message that is not under a request yet is on no page: the stage then warns `STATED_DATE_ON_NO_PAGE` and counts it in
+`dates_on_no_page`. Approve and Deny only write the decision file.
 
 ## Fixes found by the replay
 
