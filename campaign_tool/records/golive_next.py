@@ -55,7 +55,7 @@ _ACTION_TEXT = {"rehearse": "Rehearse offline", "gate": "Check the gate", "go li
 
 
 def commands(items):
-    """Return one hint per item: the rehearse command, covering gate IDs, or a pointer.
+    """Return one hint per item: the rehearse command, covering gate IDs, or the command that records live proof.
 
     Read from `rehearse.discover()` and `golive_gate_order.registry()` on every
     call, so a new driver or gate pack appears without editing this file. A hint
@@ -78,7 +78,7 @@ def commands(items):
             hint = (f"gate pack IDs: {', '.join(gates[stage])}" if stage in gates
                     else f"no gate pack covers stage {stage}")
         else:
-            hint = "see the stage's evidence adapter"
+            hint = f"records golive-record live <ROWS.json> --stage {stage} --evidence <DIR>"
         hints.append(hint)
     return hints
 

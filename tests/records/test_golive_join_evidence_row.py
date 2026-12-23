@@ -1,6 +1,6 @@
-"""--evidence-row on the stage 13 (reply draft) and stage 14 (follow-up draft) joins.
+"""--evidence-row on the stage 14 (follow-up draft) join.
 
-The fixtures are the joins' own synthetic exports. Each case runs the join with --evidence-row, then records the
+The fixtures are the join's own synthetic exports. Each case runs the join with --evidence-row, then records the
 printed array with ``golive_record live`` into a private evidence folder, so the row is checked end to end: a
 pass row only when the join passed, a fail row carrying the join's code otherwise, the source bound to the exact
 manifest the join cites, and no row at all for an unverified export.
@@ -16,14 +16,13 @@ from pathlib import Path
 
 from campaign_tool.records import console_export as ce, golive_evidence, golive_record
 from tests.records import test_console_snapshot as tcs
-from tests.records.test_golive_draft_join import Join as DraftJoin
 from tests.records.test_golive_followup_join import Join as FollowupJoin
 
 SENTINELS = ("SENTINEL-BODY-TEXT", "SENTINEL-FOLDER", "sentinel-id@example.invalid")
 
 
-class _RowCases:
-    STAGE = PASS_KEY = PASS_REV = FAIL_KEY = FAIL_CODE = None
+class FollowupJoinEvidenceRow(FollowupJoin):
+    STAGE, PASS_KEY, PASS_REV, FAIL_KEY, FAIL_CODE = "14", "reminder", 0, "first", "FOLLOWUP_NOT_FOLLOWUP_KIND"
 
     def setUp(self):
         super().setUp()
@@ -186,18 +185,3 @@ class RecoveryIsLiveOnly(unittest.TestCase):
             with self.subTest(kind), self.assertRaises(golive_record.EvidenceDuplicate):
                 golive_record.append(dict(base, result="pass", codes=[], recorded_at="2026-01-05T20:31:00Z"), evidence)
         self.assertEqual([r["result"] for r in golive_evidence.load(evidence)], ["fail", "fail"])
-
-
-class DraftJoinEvidenceRow(_RowCases, DraftJoin):
-    STAGE, PASS_KEY, PASS_REV, FAIL_KEY, FAIL_CODE = "13", "ok", 1, "first", "REPLY_NOT_REPLY_KIND"
-
-    def test_legacy_diagnostic_output_keeps_any_age_limit(self):
-        # Bug: the evidence-row cap also changes the join's plain diagnostic output.
-        name = self.make_export(mutate=lambda dest: self.set_time(dest, timedelta(days=-90)))
-        code, text = self.run_cli(name, self.PASS_KEY, self.PASS_REV, "--max-age-hours", "inf")
-        self.assertEqual(code, 0, text)
-        self.assertTrue(text.startswith("PASS "), text)
-
-
-class FollowupJoinEvidenceRow(_RowCases, FollowupJoin):
-    STAGE, PASS_KEY, PASS_REV, FAIL_KEY, FAIL_CODE = "14", "reminder", 0, "first", "FOLLOWUP_NOT_FOLLOWUP_KIND"

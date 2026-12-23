@@ -272,7 +272,7 @@ class RecordsBackupCli(unittest.TestCase):
         raw[len(raw) // 2] ^= 1
         victim.write_bytes(bytes(raw))
         code, line = self.run_cli("backup-verify", "--set", str(target), "--digests", str(sets / "backup-digests.jsonl"))
-        self.assertEqual((code, line["code"]), (1, "VERIFY_FAILED"))
+        self.assertEqual((code, line["code"], line["reason"]), (1, "VERIFY_FAILED", "member_hash_or_size_mismatch"))
 
     def test_destination_inside_project_is_refused(self):
         code, line = self.run_cli("backup", "--project", str(self.project), "--into", str(self.project / "sets"),

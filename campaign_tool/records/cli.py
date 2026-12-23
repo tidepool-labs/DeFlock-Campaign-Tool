@@ -23,8 +23,6 @@ COMMANDS = {
     "doctor": ("runtime", "main"),
     "validate-findings": "gates.validate_findings",
     "reconcile-coverage": "gates.reconcile_coverage",
-    "collect-reviews": "gates.collect_reviews",
-    "batch-report": "gates.batch_report",
     "version": "release_manifest",
     "scan-public": "public_scan",
     "document-import": ("document_import", "main"),

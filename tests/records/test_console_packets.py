@@ -104,6 +104,7 @@ class Packets(Base):
         self.assertNotIn('Reject', visible_text(page))
         tech = page.split('<summary>Technical details</summary>', 1)[1].split('</details>', 1)[0]
         self.assertIn('<dt>id</dt><dd>%s</dd>' % self.ident, tech)
+        self.assertIn('<dt>status</dt><dd>proposed</dd>', tech)
         self.assertNotIn(self.ident, page.replace(tech, '').replace(exact, '').replace(
             'value="%s"' % self.ident, ''))  # the id appears only in the box, the text to sign and the forms
         about = page.split('<summary>About this data</summary>', 1)[1]

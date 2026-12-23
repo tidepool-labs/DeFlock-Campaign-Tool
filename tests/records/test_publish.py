@@ -48,8 +48,9 @@ class PublishTests(unittest.TestCase):
         with self.assertRaisesRegex(publish.PublishError, "owner_approval_required"):
             publish.publish(self.root, self.policy, staging=self.staging)
         decision = publish.approve(self.root, self.policy, owner_id="owner@example.invalid")
-        self.assertEqual(decision["decision"], "approved")
-        self.assertFalse(decision["reused"])
+        self.assertEqual(decision, {"proposal_id": self.policy, "decision": "approved", "reused": False,
+                                    "content_sha256": publish.sha(self.public(self.policy).encode()),
+                                    "receipt": str(self.root / "proposals/private" / (self.policy + ".approved.json"))})
         self.assertTrue(publish.approve(self.root, self.policy, owner_id="owner@example.invalid")["reused"])
         row = self.ledger("SELECT owner_approval,approved_content_sha256,public_content_sha256 FROM proposals WHERE id=?", (self.policy,))[0]
         self.assertEqual(row[0], "approved")
@@ -124,12 +125,13 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(self.ledger("SELECT rollback_ref FROM publications WHERE deployed_version=?", (second["version"],)),
                          [(rolled["version"],)])
         # Rolling back the original release withdraws the item from staging entirely.
-        withdrawn = publish.rollback(self.root, self.policy, staging=self.staging)
-        self.assertTrue(withdrawn["withdrawn"])
+        withdrawn = publish.rollback(self.root, self.policy, staging=self.staging, reason="wrong record")
+        self.assertEqual(withdrawn, {"proposal_id": self.policy, "rolled_back": rolled["version"], "restored": None,
+                                     "version": withdrawn["version"], "withdrawn": True})
         self.assertFalse((self.staging / "content" / (self.policy + ".md")).exists())
-        current = json.loads((self.staging / "current.json").read_bytes())
-        self.assertNotIn(self.policy, current["proposals"])
-        self.assertIn(self.policy, current["withdrawn"])
+        self.assertEqual(json.loads((self.staging / "current.json").read_bytes()), {
+            "schema": "records-staging-current-v1", "proposals": {}, "withdrawn": {self.policy: {
+                "version": withdrawn["version"], "rolled_back_from": rolled["version"], "reason": "wrong record"}}})
 
     def test_hand_edited_public_file_is_reported_as_drifted_and_never_published(self):
         self.assertEqual(status(self.root)["drifted_proposals"], [])

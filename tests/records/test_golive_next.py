@@ -7,13 +7,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from itertools import permutations
 from pathlib import Path
 from unittest.mock import patch
 
-from campaign_tool.records import golive_catalog, golive_ledger, golive_next, rehearse
+from campaign_tool.records import golive_catalog, golive_ledger, golive_next, golive_record, rehearse
 
 
 NOW = datetime(2026, 1, 20, tzinfo=timezone.utc)
@@ -287,15 +287,15 @@ class CommandsTests(unittest.TestCase):
         self.assertEqual("\n".join(kept) + "\n", plain)
 
     def test_c2_rehearse_names_the_command_only_for_a_covered_stage(self):
-        """C2: Stages 4 and 8 have drivers; a stage with no driver says so instead of printing a command that would fail.
+        """C2: Stages 7 and 8 have drivers; a stage with no driver says so instead of printing a command that would fail.
 
         Bug caught: printing `records rehearse --stage 2` for every stage, which the CLI rejects.
         The uncovered example hides stage 5's driver instead of assuming none exists, so adding a driver
         for 5 (or any other stage) cannot break this test.
         """
-        code, out, err = self.run_main([], "--stage", "4", "--commands")
+        code, out, err = self.run_main([], "--stage", "7", "--commands")
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith("\n   run: records rehearse --stage 4 --out <DIR>\n"))
+        self.assertTrue(out.endswith("\n   run: records rehearse --stage 7 --out <DIR>\n"))
         code, out, err = self.run_main([], "--stage", "8", "--commands")
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith("\n   run: records rehearse --stage 8 --out <DIR>\n"))
@@ -318,13 +318,17 @@ class CommandsTests(unittest.TestCase):
             _, out, _ = self.run_main(self.GATE_4, "--stage", "4", "--commands")
         self.assertTrue(out.endswith("\n   run: no gate pack covers stage 4\n"))
 
-    def test_c2_live_items_point_at_the_evidence_adapter_only(self):
-        """C2: A go-live item gets the fixed pointer, with no invented command.
+    def test_c2_live_items_name_the_command_that_records_the_proof(self):
+        """C2: A go-live item names the recorder with its own stage, and the recorder takes these words.
 
-        Bug caught: a static stage-to-adapter table that drifts from the real adapters.
+        Bug caught: a hint for another stage, or one the recorder's command line refuses.
         """
         _, out, _ = self.run_main([], "--stage", "1", "--commands")
-        self.assertTrue(out.endswith("\n   run: see the stage's evidence adapter\n"))
+        hint = "records golive-record live <ROWS.json> --stage 1 --evidence <DIR>"
+        self.assertTrue(out.endswith(f"\n   run: {hint}\n"))
+        with redirect_stderr(io.StringIO()) as err:  # it gets as far as the missing file: no usage error
+            self.assertEqual(golive_record.main(hint.split()[2:]), 2)
+        self.assertEqual(err.getvalue(), "golive_record: No such file or directory\n")
 
     def test_c2_c4_gate_ids_from_two_packs_keep_registry_order(self):
         """C2/C4: A stage covered by two packs lists both IDs, in registry (not sorted) order.
@@ -354,13 +358,13 @@ class CommandsTests(unittest.TestCase):
 
         Bug caught: adding the key to plan() output, or dropping it in the JSON view.
         """
-        _, out, _ = self.run_main([], "--stage", "4", "--json")
-        self.assertEqual(json.loads(out), [dict(stage="4", action="rehearse", owner="operator",
+        _, out, _ = self.run_main([], "--stage", "15", "--json")
+        self.assertEqual(json.loads(out), [dict(stage="15", action="rehearse", owner="operator",
                                                 reason="REHEARSAL_MISSING")])
-        _, out, _ = self.run_main([], "--stage", "4", "--json", "--commands")
-        self.assertEqual(json.loads(out), [dict(stage="4", action="rehearse", owner="operator",
+        _, out, _ = self.run_main([], "--stage", "15", "--json", "--commands")
+        self.assertEqual(json.loads(out), [dict(stage="15", action="rehearse", owner="operator",
                                                 reason="REHEARSAL_MISSING",
-                                                command="records rehearse --stage 4 --out <DIR>")])
+                                                command="records rehearse --stage 15 --out <DIR>")])
 
     def test_c4_a_broken_driver_is_a_clean_error_not_a_traceback(self):
         """C4: A driver that fails validation exits 2 with the module's message.

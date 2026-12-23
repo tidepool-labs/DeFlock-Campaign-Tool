@@ -301,8 +301,8 @@ def _sure(row):
 # ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
 TITLE = "Check scanned pages"
 ACTIVE = "Check scanned pages"  # the System menu's name for this page
-PURPOSE = ("A computer read these scanned pages. Compare its text with the original document, then confirm or reject "
-           "each page.")
+PURPOSE = ("A computer took this text from scanned pages and from files with text of their own. Compare it with the "
+           "original document, then confirm or reject each page.")
 CORRECTED = "Corrected by computer (you allowed this on Dec 10)"
 STYLE = """
 .pages{padding-left:1.1rem}.pages li{margin:.45rem 0}.tech{font-size:.9rem;color:var(--muted)}

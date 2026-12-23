@@ -1,6 +1,6 @@
 # WP0 release identity and installation
 
-The engine now exposes one records CLI while preserving the existing four gate
+The engine now exposes one records CLI while preserving the two gate
 commands. `python3 -m campaign_tool.records version --json` reports the source
 commit, package version, canonical ledger schema version, dependency-lock hash,
 code features and whether the source is dirty or tagged. `records` is the same

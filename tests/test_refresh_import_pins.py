@@ -32,11 +32,11 @@ class RefreshImportPinsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             copy_tree(root)
-            engine = root / "campaign_tool/records/gates/batch_report.py"
+            engine = root / "campaign_tool/records/gates/validate_findings.py"
             engine.write_bytes(engine.read_bytes() + b"\n# change\n")
             self.assertEqual(tool.main([], root), 1)
             stale = tool.run(root, False)
-            self.assertTrue(any("batch_report.py" in s for s in stale))
+            self.assertTrue(any("validate_findings.py" in s for s in stale))
             self.assertTrue(any("records-gates-import.json" in s for s in stale))
             self.assertEqual(tool.main(["--fix"], root), 0)
             self.assertEqual(tool.run(root, False), [])

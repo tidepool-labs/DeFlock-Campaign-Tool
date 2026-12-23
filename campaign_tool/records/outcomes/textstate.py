@@ -10,7 +10,10 @@ reviewed PDF is text_reviewed in every later run. An unreviewed or rejected OCR
 page is never text_reviewed. A record whose OCR pages are all confirmed or
 unreviewed at confidence 80 or more (ocr_review.page_use_allowed: read_with_flag),
 with at least one of the latter, is ocr_flagged: usable for analysis with a flag,
-never a review verdict and never public. Output carries the state, fixed words and the
+never a review verdict and never public. A PDF page with its own text waits for the
+same check by eye, so its record is ocr_unreviewed too: the seven state names are read
+by saved reports and stay. When no page of it was read by OCR, its words say so and the
+record carries own_text: true. Output carries the state, fixed words, that mark and the
 record sha256 only: never a path, form, written_at, an awaiting-ocr.jsonl entry
 or document text. Review-required; a state is not a review of what the text
 says. The extract list, the OCR review file and the ledger are read, never
@@ -51,6 +54,7 @@ STATES = {
 }
 REVIEWED = ("text_reviewed", "Text extracted and passed the extraction checks.")
 OCR_UNREVIEWED = ("ocr_unreviewed", "Text came from scanning (OCR) and has not been visually checked yet.")
+OWN_UNREVIEWED = ("ocr_unreviewed", "Text came from the file itself and has not been visually checked yet.")
 OCR_FLAGGED = ("ocr_flagged", "Text came from scanning (OCR); usable for analysis with a flag, not yet visually confirmed.")
 UNKNOWN = ("unknown_state", "State not recognised")
 ORDER = ("text_reviewed", "ocr_flagged", "ocr_unreviewed", "awaiting_ocr", "could_not_be_read", "waiting", "unknown_state")
@@ -92,22 +96,24 @@ def load_list(path):
     return documents
 
 
-def classify(outcome, ocr_pending, ocr_rejected=False, ocr_flagged=False):
+def classify(outcome, ocr_pending, ocr_rejected=False, ocr_flagged=False, own_text=False):
     if outcome == "EXTRACTED":
         if ocr_pending:
-            return OCR_UNREVIEWED
+            return OWN_UNREVIEWED if own_text else OCR_UNREVIEWED
         if ocr_rejected:
             return STATES["EXTRACT_NOT_ACCEPTED"]
         return OCR_FLAGGED if ocr_flagged else REVIEWED
     return STATES.get(outcome, UNKNOWN) if isinstance(outcome, str) else UNKNOWN
 
 
-def build(run_id, documents, pending, rejected=frozenset(), flagged=frozenset()):
-    records = sorted(({"sha256": d["original_sha256"], "state": state, "words": words}
-                      for d in documents
-                      for state, words in [classify(d.get("outcome"), d["original_sha256"] in pending,
-                                                    d["original_sha256"] in rejected, d["original_sha256"] in flagged)]),
-                     key=lambda r: r["sha256"])
+def build(run_id, documents, pending, rejected=frozenset(), flagged=frozenset(), own_text=frozenset()):
+    records = []
+    for document in sorted(documents, key=lambda d: d["original_sha256"]):
+        digest = document["original_sha256"]
+        state = classify(document.get("outcome"), digest in pending, digest in rejected, digest in flagged, digest in own_text)
+        records.append({"sha256": digest, "state": state[0], "words": state[1]})
+        if state is OWN_UNREVIEWED:
+            records[-1]["own_text"] = True
     counts = dict.fromkeys(ORDER, 0)
     for record in records:
         counts[record["state"]] += 1
@@ -120,6 +126,9 @@ def markdown(report):
              "Private and review-required: one state per received record; not a review of what the text says.",
              "", "| State | Records |", "| --- | --- |"]
     lines += [f"| {state} | {report['counts'][state]} |" for state in ORDER]
+    own = sum("own_text" in r for r in report["records"])
+    if own:
+        lines += ["", f"Records in ocr_unreviewed whose text came from the file itself: {own}."]
     lines.append("")
     for record, prefix in zip(report["records"], prefixes):
         short = record["sha256"] if prefixes.count(prefix) > 1 else prefix
@@ -157,13 +166,14 @@ def _extracted_earlier(db, listed):
 
 
 def _ledger_facts(project, processing, listed):
-    """-> (records with an OCR page held, with one rejected, with one read-with-flag, records extracted by earlier runs).
+    """-> (records with a page held, with one rejected, with one read-with-flag, the held ones where OCR read no page,
+    records extracted by earlier runs).
 
     Each current review-required page goes through the admitted policy ocr_review.page_use_allowed (confirmed: use;
     rejected: never; unreviewed at confidence 80 or more: read with a flag; anything else: held for a person). A page
     without a confidence, or under 80, is held exactly as before; a broken review chain raises (never read as reviewed).
     """
-    from ..ocr_review import page_use_allowed, pages
+    from ..ocr_review import page_use_allowed, pages, scanned
     from ..run_stages import ledger_ro
     reviews = project / "ocr-review-v1" / "reviews.jsonl"
     with ledger_ro(processing) as db:
@@ -179,7 +189,8 @@ def _ledger_facts(project, processing, listed):
                 rejected.add(page["original_sha256"])
             else:
                 pending.add(page["original_sha256"])
-        return pending, rejected, flagged, _extracted_earlier(db, listed)
+        own_text = pending - scanned(db) if pending else set()
+        return pending, rejected, flagged, own_text, _extracted_earlier(db, listed)
 
 
 def write_run_textstate(project, run_id):
@@ -196,9 +207,10 @@ def write_run_textstate(project, run_id):
         processing = project / "processing-v1"
         name = "".join(ch for ch in run_id if ch.isalnum() or ch in "-_.") or "run"  # as write_private_list
         documents = load_list(processing / "runs" / f"extract-{name}.json")
-        pending, rejected, flagged, earlier = _ledger_facts(project, processing, {d["original_sha256"] for d in documents})
+        pending, rejected, flagged, own_text, earlier = _ledger_facts(
+            project, processing, {d["original_sha256"] for d in documents})
         documents = documents + [{"original_sha256": digest, "outcome": "EXTRACTED"} for digest in sorted(earlier)]
-        report = build(run_id, documents, pending, rejected, flagged)
+        report = build(run_id, documents, pending, rejected, flagged, own_text)
         files = ((FILES[0], (json.dumps(report, ensure_ascii=False, sort_keys=True) + "\n").encode()),
                  (FILES[1], markdown(report).encode()))
         _need(sum(len(raw) for _, raw in files) <= MAX_OUTPUT_BYTES, "textstate_output_bound")

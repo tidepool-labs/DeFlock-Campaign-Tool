@@ -89,9 +89,10 @@ class HelperTest(unittest.TestCase):
             self.refused(text, NESTED)
 
     def test_compatible_metadata_and_labels(self):
-        got = self.read(doc(rec(GOOD, "text_reviewed"), rec("b" * 64, "ocr_flagged"), rec("c" * 64, "waiting", "Still waiting."),
+        own = rec("d" * 64).replace('"w"', '"w", "own_text": true')  # the new mark is accepted; its own label is AGE-7997
+        got = self.read(doc(rec(GOOD, "text_reviewed"), rec("b" * 64, "ocr_flagged"), rec("c" * 64, "waiting", "Still waiting."), own,
                             extra='"run_id": "r", "counts": {"x": 1}, "future": [1, null, 2.5], '))
-        self.assertEqual(got, {GOOD: "", "b" * 64: OCR, "c" * 64: "text state: Still waiting."})
+        self.assertEqual(got, {GOOD: "", "b" * 64: OCR, "c" * 64: "text state: Still waiting.", "d" * 64: OCR})
 
 
 class CliTest(unittest.TestCase):

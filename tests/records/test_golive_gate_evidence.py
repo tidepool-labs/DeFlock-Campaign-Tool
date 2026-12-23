@@ -100,6 +100,10 @@ class GateEvidenceTests(GateFixture):
         self.row(age=timedelta(days=2))
         self.assert_check(CHECK, "pass", "EVIDENCE_MATCH")
         self.assert_check(CHECK, "fail", "EVIDENCE_STALE", now=NOW + timedelta(microseconds=1))
+        half = dict(CHECK, max_age_days=2.5)
+        self.assert_check(half, "pass", "EVIDENCE_MATCH", now=NOW + timedelta(hours=12))
+        self.assert_check(half, "fail", "EVIDENCE_STALE", now=NOW + timedelta(hours=12, microseconds=1))
+        self.assert_check(dict(CHECK, max_age_days=0), "fail", "EVIDENCE_STALE")
 
     def test_c1_future_evidence_is_stale(self):
         """C1: negative ages must not be mistaken for fresh rehearsals."""

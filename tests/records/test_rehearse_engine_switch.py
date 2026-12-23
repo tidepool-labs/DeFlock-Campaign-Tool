@@ -14,7 +14,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import rehearse_engine_switch as driver, run_stages
+from campaign_tool.records import rehearsal_trust, rehearse_engine_switch as driver, run_stages
 
 _PAIR = ("run-records.sh", "LIVE.json")
 _OLD = "engine-1234567"
@@ -324,6 +324,13 @@ class EngineSwitchTests(unittest.TestCase):
                     failure = None
                 self.assertEqual(json.loads(stdout.getvalue()), self.expected_report(root, failure=failure))
                 self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+
+    def test_c1_refuses_the_live_anchor_folder_before_it_looks_at_it(self):
+        """C1: The folder of the live trust anchor is never a sandbox; Linux takes a double leading slash for the same tree."""
+        with mock.patch.object(rehearsal_trust, "_has_symlink", side_effect=AssertionError("live path inspected")):
+            for path in ("/etc/deflock", "//etc/deflock", "/etc/deflock/sandbox", self.sandbox / ".." / "sandbox"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    rehearsal_trust.sandbox_path(path)
 
     def test_c1_refuses_unsafe_sandboxes(self):
         """C1: Direct and CLI callers cannot run in nonempty, aliased, or nonprivate roots."""

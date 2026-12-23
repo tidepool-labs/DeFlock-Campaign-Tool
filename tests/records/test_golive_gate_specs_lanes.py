@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from campaign_tool.records import (
     golive_catalog, golive_gate, golive_gate_specs_lanes, golive_gate_specs_s5, golive_gate_specs_s6,
-    golive_record, rehearse,
+    golive_record,
 )
 from campaign_tool.records.golive_gate_specs_lanes import GATES, spec
 
@@ -246,11 +246,10 @@ class LaneEvaluationTests(unittest.TestCase):
         ])
 
 
-def missing_rehearsals(packs, drivers):
-    """List (gate, stage) pairs whose stage needs a rehearsal and has a driver but no rehearsal check."""
-    covered = {stage for driver in drivers for stage in driver.STAGES}
+def missing_rehearsals(packs):
+    """List (gate, stage) pairs whose stage needs a rehearsal but has no rehearsal check."""
     return [(gate_id, stage) for pack in packs for gate_id, gate in pack.GATES.items() for stage in gate["stages"]
-            if golive_catalog.STAGES[stage].needs_rehearsal and stage in covered
+            if golive_catalog.STAGES[stage].needs_rehearsal
             and not any(check["type"] == "evidence" and check.get("kind") == "rehearsal"
                         and check.get("stage") == stage for check in gate["checks"])]
 
@@ -258,25 +257,21 @@ def missing_rehearsals(packs, drivers):
 class RehearsalInvariantTests(unittest.TestCase):
     PACKS = (golive_gate_specs_s5, golive_gate_specs_s6, golive_gate_specs_lanes)
 
-    def test_dfs2312_c3_every_driven_stage_has_a_rehearsal_check(self):
-        """DFS1123-2312-03 C3: a gate cannot say GO for a stage whose rehearsal has a driver but no check.
+    def test_dfs2312_c3_every_stage_has_a_rehearsal_check(self):
+        """DFS1123-2312-03 C3: a gate cannot say GO for a stage that needs a rehearsal without a check for it.
 
         Fails if a new or edited gate omits the rehearsal check (as c5-portal-apply once did).
         No gate stage is exempt: the access rehearsal is separate from the console rehearsal.
         """
-        drivers = rehearse.discover()
-        self.assertEqual(missing_rehearsals(self.PACKS, drivers), [])
-        covered = {stage for driver in drivers for stage in driver.STAGES}
+        self.assertEqual(missing_rehearsals(self.PACKS), [])
         stages = {stage for pack in self.PACKS for gate in pack.GATES.values() for stage in gate["stages"]}
-        self.assertIn("4", stages & covered)
-        self.assertEqual(stages - covered, set())
+        self.assertTrue(all(golive_catalog.STAGES[stage].needs_rehearsal for stage in stages))
 
     def test_dfs2312_c3_invariant_is_red_when_the_check_is_removed(self):
         """DFS1123-2312-03 C3: the invariant names the gate and stage when a pack copy loses its check."""
-        drivers = rehearse.discover()
         removed = 0
         for pack in self.PACKS:
-            baseline = missing_rehearsals([pack], drivers)
+            baseline = missing_rehearsals([pack])
             for gate_id, gate in pack.GATES.items():
                 for index, check in enumerate(gate["checks"]):
                     if (check["type"], check.get("kind")) != ("evidence", "rehearsal") \
@@ -286,7 +281,7 @@ class RehearsalInvariantTests(unittest.TestCase):
                         gates = deepcopy(pack.GATES)
                         del gates[gate_id]["checks"][index]
                         copy = SimpleNamespace(GATES=gates)
-                        self.assertEqual(sorted(missing_rehearsals([copy], drivers)),
+                        self.assertEqual(sorted(missing_rehearsals([copy])),
                                          sorted([*baseline, (gate_id, check["stage"])]))
                         removed += 1
         self.assertGreaterEqual(removed, 8)

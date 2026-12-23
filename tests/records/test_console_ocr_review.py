@@ -149,6 +149,7 @@ class ListAndPage(OcrBase):
         listing = self.get("/ocr-review")
         self.assertEqual(banned_words(listing), [])
         self.assertIn("<h1>Check scanned pages</h1>", listing)
+        self.assertIn("from scanned pages and from files with text of their own", listing)  # AGE-7913: it lists both
         self.assertIn('<a href="/ocr-review" aria-current="page">Check scanned pages</a>', listing)
         # AGE-3184 census 12-15: the box said "957 pages to check" over "957 awaiting confirmation, 88 confirmed, 0
         # rejected.". The heading gives the count; nothing decided yet adds no line and no zero counts.
