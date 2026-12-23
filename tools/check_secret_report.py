@@ -16,10 +16,10 @@ import sys
 
 APPROVED_MANIFESTS = {
     'docs/records-gates-import.json': (
-        'eb95853ae2b9d0a1'  # pragma: allowlist secret
-        '4571ab59e0f43e9c'  # pragma: allowlist secret
-        '7d8e11a5a945e9b3'  # pragma: allowlist secret
-        '77bd2b7e0718a032'  # pragma: allowlist secret
+        '338dbdd9414da0b2'  # pragma: allowlist secret
+        'c9f22179eb317411'  # pragma: allowlist secret
+        '4801cf2ad7894628'  # pragma: allowlist secret
+        '88da924315597657'  # pragma: allowlist secret
     ),
     'docs/records-intake-import.json': (
         'fc3069f930e9861b'  # pragma: allowlist secret

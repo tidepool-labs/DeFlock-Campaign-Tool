@@ -96,7 +96,7 @@ jobs:
           fi
           python -B - <<'PY'
           import unittest
-          # Explicit portal scope, like the WP6/WP7/WP9 integration workflows:
+          # Explicit portal scope, like the WP6/WP7 integration workflows:
           # whole-tree discovery would include opt-in composition suites that
           # skip by design and spawn-based runner tests that cannot run from stdin.
           suite = unittest.defaultTestLoader.loadTestsFromNames([
