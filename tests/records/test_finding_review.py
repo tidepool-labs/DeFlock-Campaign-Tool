@@ -121,6 +121,16 @@ class FindingReviewTests(unittest.TestCase):
         ok.write_text(ok.read_text().splitlines()[0] + "\n")
         self.assertEqual(fr.list_findings(self.root), [])
         self.assertIn((self.slug, topic, "Unreviewed"), page_document._findings(self.root, self.o.digest))
+        table = ok.with_name("FINDINGS.csv")
+        whole_table = table.read_text()
+        for broken in (whole_table.replace("fact_ids", "facts", 1), whole_table + "N9,cut short\n"):
+            table.write_text(broken)
+            self.assertFalse(fr.findings_citing(self.root, self.o.digest)[1])
+        table.write_text(whole_table)
+        tool = bridge._tool("flock_facts")
+        with mock.patch.object(tool, "read_reviewed", side_effect=tool.Locked()), \
+                mock.patch.object(bridge, "_tool", return_value=tool):
+            self.assertIsNone(page_document._findings(self.root, self.o.digest))  # a writer holds the store
         facts = Path(self.config["facts_intake"]["fact_store"]) / "agencies" / self.slug / "FACTS.csv"
         facts.write_text(facts.read_text().replace(",checked", ",verified-by-hand"))  # a raw status edit: unreadable
         self.assertEqual(fr.findings_citing(self.root, self.o.digest), ([], False))

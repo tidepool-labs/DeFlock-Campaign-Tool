@@ -362,15 +362,16 @@ def findings_citing(root, digest):
             named = {f["fact_id"] for f in facts if f.get("source_sha256") == digest}
             run = Path(config["compare"]["f3"]["store"]) / "agencies" / slug / "runs" / config["review"]["run_date"]
             listed = bridge._table(run / "FINDINGS.csv") if named else []
-            if codes or (named and not listed):  # an unreadable store or table is a gap, never "nothing cites it"
+            short = any(None in r or None in r.values() or not r.get("finding_id") or not r.get("fact_ids") for r in listed)
+            if codes or (named and (not listed or short)):  # an unreadable store or table is a gap, never "nothing cites it"
                 whole = False
-            ids = collections.Counter(r["finding_id"] for r in listed)
+            ids = collections.Counter(r.get("finding_id") for r in listed)
             for found in listed:
-                if named.intersection((found.get("fact_ids") or "").split(";")):
+                if found.get("finding_id") and named.intersection((found.get("fact_ids") or "").split(";")):
                     state = reviews.state(slug, found, ids[found["finding_id"]] > 1)
                     rows.append({"agency": slug, "finding_id": found["finding_id"], "topic": found.get("topic"),
                                  "review_state": state["state"]})
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, facts_tool.Locked):  # a writer holds the store
             whole = False
     return rows, whole
 
