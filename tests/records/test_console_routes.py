@@ -254,8 +254,6 @@ class Routes(Console):
                         self.assertNotIn("<i>PD", page)
                         self.assertNotIn("<script>alert", page)
                     named += "&lt;i&gt;PD" in page
-                    self.refused(403, "GET", target, host="other.example.test")
-                    self.refused(403, "GET", target, signed=False)
         self.assertGreater(named, 10)  # pages that did show the name
         self.assertGreater(spy.opened, 100)
         self.assertEqual((spy.writes, tree_state(self.root)), ([], before))

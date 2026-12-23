@@ -67,7 +67,7 @@ def _mark_sent(rows, source):
     """Set row["sent"] on each approved row whose letter page starts "Already sent" (from here or from G's mail).
     History this page cannot read, or a source without it, leaves every row's words as they were: an unread history
     must never read as sent, nor as not sent."""
-    from . import console_review, mail_drafts, mail_send  # lazy, as _project's imports
+    from . import console_review, mail_drafts, mail_send  # lazy
     if not (hasattr(source, "send_results") and hasattr(source, "mail_drafts")):
         return rows
     try:

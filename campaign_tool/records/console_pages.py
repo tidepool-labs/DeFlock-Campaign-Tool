@@ -59,7 +59,7 @@ PAGES = (
     Page("/golive", console_page_golive.serve, QUERY),
     Page("/stages", console_page_stages.serve, QUERY),
     Page("/dashboard", _home_instead, QUERY),
-    # These stand in the menu, in this order.
+    # These have words in the menu. console_layout._task_menu groups them; the rest stand under System in this order.
     Page("/motion", console_page_motion.serve, ALONE, "Oversight"),
     Page("/runs", console_page_runs.serve, ALONE, "Run history"),
     Page("/coverage", console_page_coverage.serve, ALONE, "Coverage"),
