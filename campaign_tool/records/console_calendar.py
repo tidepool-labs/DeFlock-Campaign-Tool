@@ -22,8 +22,9 @@ import urllib.parse
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
-from . import console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
+from . import approval_queue, console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
 from .outcomes.reading import esc
 from . import console_layout, console_snapshot
 
@@ -760,6 +761,27 @@ def render(model, today, first):
 
 # ---- panel seam and CLI ------------------------------------------------------------------------------
 
+def _packets(project, now):
+    """The project's update packets. Their reader makes the lock file where there is none (a backup leaves it out); this
+    command writes nothing, so without that file it reads the journal as it stands."""
+    if os.path.lexists(os.path.join(project, public_packets.LOCK)):
+        return public_packets.pending(project, now)
+    rows = public_packets.fold(public_packets._Locked(project).events()).values()
+    return [{**public_packets._view(r, now), "request_id": r["packet"].get("request_id"),
+             "expires_at": public_packets._iso(r["proposed_ts"] + public_packets.EXPIRY_SECONDS)} for r in rows]
+
+
+def _project_source(project):
+    """What ``records calendar`` asks of the project itself. The pages ask an exported copy, which never has the reminder
+    settings (``snapshot``)."""
+    return SimpleNamespace(
+        snapshot=False,
+        queue_rows=lambda: approval_queue.load_queue(project),
+        ask_history=lambda: None,  # says whose turn a letter is; no date comes from it
+        send_results=lambda: mail_send.results(project, strict=True),
+        packets_pending=lambda now: _packets(project, now))
+
+
 def serve(handler):
     from .admin_panel import SECURITY
     parts = urllib.parse.urlsplit(handler.path)
@@ -800,7 +822,7 @@ def main():
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
     try:
-        model = load(args.project, args.run_id, now)
+        model = load(args.project, args.run_id, now, source=_project_source(args.project))
     except (ValueError, OSError):
         print("calendar_unreadable", file=sys.stderr)
         return 1

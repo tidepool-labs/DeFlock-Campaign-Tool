@@ -333,7 +333,10 @@ class _Handler:
 
     def __init__(self, path, project, analysis_root):
         self.path, self.pin, self.sent = path, None, []
-        self.options = {"project": project, "source": None}
+        self.options = {"project": project, "source": SimpleNamespace(  # what the packets page asks for
+            packets_pending=lambda: public_packets.pending(project, read_only=True),
+            packets_status=lambda: public_packets.status(project, read_only=True),
+            packet_payload=lambda ident: public_packets.payload(project, ident, read_only=True))}
         self.server = SimpleNamespace(analysis_root=analysis_root, decisions_dir=None)
 
     def csrf_token(self):
