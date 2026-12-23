@@ -215,6 +215,5 @@ result blocked with `invalid_or_bounded_parser_output` and no accepted units,
 pages or child references. A failed decoder keeps its issue and releases no
 early units or children. Prior receipts and review status stay unchanged.
 
-Current main's site shell, map controller and agency cards are preserved. Its
-shell CI installs optional records test dependencies only on disposable runners.
+Shell CI installs optional records test dependencies only on disposable runners.
 No canonical ledger, host packages, schedule or production site is changed.

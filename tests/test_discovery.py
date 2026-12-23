@@ -1,7 +1,7 @@
 """Offline tests for campaign_tool.discovery and the California agency seed.
 
 No network. The seed is contributor knowledge with verified: false throughout;
-these tests check structure and resolution, not that any contact is correct.
+these tests check structure, not that any contact is correct.
 """
 import json
 import re

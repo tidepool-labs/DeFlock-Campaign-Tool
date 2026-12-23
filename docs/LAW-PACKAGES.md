@@ -2,7 +2,7 @@
 
 Law packages (`jurisdictions/<country>-<state>/package.json`) are the only place
 the engine learns about statutes. Because a wrong deadline or an overstated duty
-propagates into every request draft and digest, packages move through an explicit
+propagates into every deadline reminder and digest, packages move through an explicit
 review process and carry their confidence on every rule.
 
 ## Roles

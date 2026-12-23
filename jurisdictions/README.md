@@ -34,10 +34,8 @@ labels and the review process are in [docs/LAW-PACKAGES.md](../docs/LAW-PACKAGES
 ## Draft versus reviewed
 
 `status: draft` means the package was authored from primary sources but has not
-been independently reviewed. The engine will load it, `campaign_tool.law show`
-will summarize it, and request drafts will carry a "Law package status: draft"
-line. Nothing derived from a draft package is a legal
-conclusion.
+been independently reviewed. The engine will load it, and `campaign_tool.law show`
+prints its status. Nothing derived from a draft package is a legal conclusion.
 
 `status: reviewed` requires at least one entry in `reviewed_by` and a
 `reviewed_at` date, and is set only by the review process in

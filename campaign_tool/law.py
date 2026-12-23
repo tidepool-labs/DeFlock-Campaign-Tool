@@ -1,4 +1,4 @@
-"""Jurisdiction law packages: load, validate, query, and render request drafts.
+"""Jurisdiction law packages: load, validate and query them, and write a worksheet for a human review.
 
 Packages live at jurisdictions/<country>-<state>/package.json and follow
 schemas/law-package.schema.json. This module uses only the standard library
