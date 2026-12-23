@@ -90,6 +90,7 @@ class PublicOriginTests(ServerCase):
                     status = self.request("POST", path, hosts, origins, {"csrf_token": self.tok})[0]
                     self.assertEqual(status == 403, refused)
                     self.assertEqual(self.server.kept() != before, status == 303)  # only a press that is taken writes
+        self.assertEqual(self.server.saved(), [("off", "switch", None, ap.access_actor(EMAIL), "")])
         records = Path(ap.__file__).parent
         for name in ("admin_panel.py", "console_oversight.py", "console_packets.py"):
             self.assertNotIn('http://127.0.0.1:%d', (records / name).read_text())

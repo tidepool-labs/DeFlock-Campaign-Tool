@@ -199,6 +199,7 @@ class ReviewTests(ServerCase):
         for text in ("Waiting for you.", "Changed once. Last change by Operator 1 on ", "Change 1: ", "--- original", "+Edited &lt;b&gt;&amp;", digest):
             self.assertIn(text, page)
         self.assertEqual(self.post("approve", signature=old_signature)[0], 303)  # the engine checks it, not the console
+        self.assertEqual(self.server.saved()[1:], [("approve", ident, 1, "operator-1", old_signature)])
         self.assertEqual(self.server.apply(), ["ALREADY", "SIGNATURE_REFUSED"])
 
     def test_newline_only_history_diff_is_visible_and_escaped(self):

@@ -11,6 +11,7 @@ from campaign_tool.records import approval_queue as aq, console_calendar as cc, 
 from campaign_tool.records import console_journal, console_pages
 from tests.records import test_console_snapshot as snapshots
 from tests.records.test_admin_panel import Http, ServerCase
+from tests.records.test_console_export import tree_state
 from tests.records.test_console_layout import TASK_SHELL
 from tests.records.test_pipeline_health import report_for
 
@@ -98,9 +99,10 @@ class RefusedReviewFormTests(ServerCase):
         # carry the checked revision, so G's next press (Save or Approve) is refused as stale instead of overwriting
         # the other writer.
         real, project, ident = console_journal.JournalSource.queue_rows, self.project, self.draft_row["id"]
+        kept = lambda: [tree_state(path) for path in (self.server.pinner.root, self.server.decisions_dir)]  # no new export
         for seen, (action, extra) in enumerate((("edit", {}), ("approve", {"signature": "G"}))):
             with self.subTest(action=action):
-                reads, other = [], "Other writer text %d" % seen
+                reads, other, before = [], "Other writer text %d" % seen, kept()
 
                 def queue_rows(source, reads=reads, other=other, seen=seen):
                     reads.append(source)
@@ -112,6 +114,7 @@ class RefusedReviewFormTests(ServerCase):
                 with mock.patch.object(console_journal.JournalSource, "queue_rows", queue_rows):
                     status, _, page = self.post(action, csrf_token="from-before-the-restart", body=TYPED,
                                                 expected_revision=str(seen), **extra)
+                self.assertEqual(kept(), before)
                 self.assertEqual((self.row()["revision"], self.row()["body"]), (seen + 1, other))  # the write happened
                 self.assertEqual(status, 400)
                 self.assertIn("&lt;b&gt;typed&lt;/b&gt;", page)
@@ -121,7 +124,6 @@ class RefusedReviewFormTests(ServerCase):
                 status, _, page = self.post(action, body=TYPED, expected_revision=str(seen), **extra)  # G presses it
                 self.assertEqual(status, 409)
                 self.assertEqual(self.server.kept(), before)
-        self.assertEqual(self.server.saved(), [])
 
     def test_stale_token_outside_the_review_page_is_still_refused_plainly(self):
         before = self.server.kept()
