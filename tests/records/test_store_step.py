@@ -245,7 +245,7 @@ class RefusedTests(Case):
         self.assertFalse(path.exists())
 
     def test_rows_that_differ_are_refused(self):
-        """A second save of a saved message meets an edited row, or a new message meets a row with its id."""
+        """A second save of a saved message meets an edited row, or a new message meets a row with its id or its place."""
         adopt(self.project, apply=True)
         row = occurrences(self.project, 2)["1.2"]
         shutil.copytree(self.project.root, self.base / "before")
@@ -253,14 +253,18 @@ class RefusedTests(Case):
                 ("headers", "canonical_mail_identity_conflict", ("UPDATE mail_messages SET headers='{}' WHERE uid=2", ())),
                 ("position", "canonical_occurrence_conflict", ("UPDATE occurrences SET parent_occurrence_id=NULL WHERE id=?", (row["id"],))),
                 ("one more", "canonical_occurrence_conflict", copy(row, id="d" * 64)),
-                ("message gone, row left", "canonical_occurrence_conflict", ("UPDATE occurrences SET parent_occurrence_id=NULL WHERE id=?", (row["id"],)))):
+                ("message gone, row left", "canonical_occurrence_conflict", ("UPDATE occurrences SET parent_occurrence_id=NULL WHERE id=?", (row["id"],))),
+                ("new, named by an old import", "canonical_occurrence_conflict",
+                 copy(row, id="d" * 64, parent_occurrence_id=None, acquisition_method="captured_legacy_mail"))):
             with self.subTest(name):
                 shutil.rmtree(self.project.root)
                 shutil.copytree(self.base / "before", self.project.root)
                 with contextlib.closing(sqlite3.connect(self.project.root / "ledger.sqlite")) as con, con:
                     self.assertEqual(con.execute(*statement).rowcount, 1)
-                    if name == "message gone, row left":
+                    if name.startswith(("message gone", "new")):
                         con.execute("DELETE FROM mail_messages WHERE uid=2")
+                    if name.startswith("new"):
+                        con.executemany("DELETE FROM occurrences WHERE id=?", [(old["id"],) for old in occurrences(self.project, 2).values() if old["id"] != "d" * 64])
                 self.refuses("two", code)
 
     def test_a_run_that_has_ended_saves_nothing(self):

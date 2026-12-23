@@ -631,17 +631,14 @@ class Store:
             with self._transaction() as con:
                 stamp = self._require_live_run(con)
                 mails = mail_messages(con, identity)
-                if mails:
-                    found = named_occurrences(con, {identity}).get(identity, [])
-                else:
+                if not mails:
                     for *row, evidence in _parents_first(rows):
                         self._add(con, (*row, {**evidence, "export_receipt_path": str(Path(item["path"]).absolute())}), sizes[row[1]],
                                   mimes.get(json.loads(row[3])["mime_path"]), "verified_mail_export",
                                   {"method": "verified_export_receipt", "receipt_sha256": item["receipt_sha256"]}, stamp)
                     con.execute("INSERT INTO mail_messages VALUES(?,?,?,?,?,?,?,?,?,?)", message)
                     mails = mail_messages(con, identity)
-                    found = [con.execute("SELECT * FROM occurrences WHERE id=?", (row[0],)).fetchone() for row in rows]
-                code = check(con, blobs, item, mails, found, attached)
+                code = check(con, blobs, item, mails, named_occurrences(con, {identity}).get(identity, []), attached)
                 if code:
                     raise mail_delta.Rejected(_save_code(code))
         for sha in sorted(sizes):
