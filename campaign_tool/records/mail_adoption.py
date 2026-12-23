@@ -13,13 +13,9 @@ Every receipt is classified against the ledger, read-only:
 
 * ``new`` -- no ``mail_messages`` row for its (account, folder, uidvalidity,
   uid) identity yet;
-* ``complete`` -- the identity is enrolled, its full canonical binding matches
-  this receipt exactly (mail_messages row, occurrence ids, CAS hashes, MIME
-  locators, parents, multiplicity, evidence incl. the content-addressed
-  verification receipt bytes, original declarations; the read-only equivalent
-  of CanonicalMailBackend's re-enrollment and replay checks), every bound
-  canonical original in the CAS still stream-hashes to its digest at its
-  declared length, and every declared original has a ``done`` preserve stage;
+* ``complete`` -- the ledger holds exactly the rows of this message and the
+  store its bytes (``original_store.check``), and every declared original has
+  a ``done`` preserve stage;
 * ``incomplete`` -- bindings match but preservation is unfinished (for example
   enrollment committed and the process then failed or crashed). Apply resumes
   these through the same idempotent backend call;
@@ -27,13 +23,13 @@ Every receipt is classified against the ledger, read-only:
   declares different bytes or evidence. It is refused, never written, and the
   earlier evidence is left untouched.
 
-A ``new`` receipt that cannot be adopted under the current canonical contract
-is a *coded gap*. It is classified read-only, in the backend's own order:
-first the legacy MIME check the backend runs on the export EML (for example
-``unsupported_rfc822_part``), then the original-binding precondition (for
-example ``original_scope_unresolved`` when the EML is already declared as an
+A receipt that a save would refuse is a *coded gap*. It is classified
+read-only: first the MIME check of a plain receipt (for example
+``unsupported_rfc822_part``), then the declared originals (for example
+``original_scope_unresolved`` when the EML is already declared as an
 unresolved legacy original; the backend would raise
-``canonical_original_binding_conflict``). Coded gaps are never passed to the
+``canonical_original_binding_conflict``), then everything else that the
+backend asks before it writes (``save_refusal``). Coded gaps are never passed to the
 backend, so they cause no CAS, catalog or verification-receipt side effects.
 They are counted by stable code in every dry-run, apply and run summary and
 are never dropped. Codes in ``ACCEPTED_GAP_CODES`` are the classes G accepted
@@ -52,6 +48,7 @@ from email import policy as email_policy
 from email.parser import BytesParser
 from email.utils import collapse_rfc2231_value, getaddresses
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -62,6 +59,7 @@ import sys
 import uuid
 
 from .intake import folder as intake_folder, mail_delta
+from .original_store import _stat_fields, _strict_evidence, binding_conflict, check, mail_row, message_id
 
 SOURCE = "mail-history"
 CONFIG_SCHEMA = "mail-history-adoption-v1"
@@ -259,38 +257,6 @@ def discover(mail_root, output):
     return found, gaps
 
 
-def binding_conflict(con, store, blobs, sha, size):
-    """Mirror CanonicalMailBackend's original-binding precondition, read-only.
-
-    Returns a safe code when an existing ledger declaration would make
-    ``preserve`` raise ``canonical_original_binding_conflict``; else None.
-    """
-    original = store.effective_original(con, sha)
-    if not original:
-        return None
-    if original["bytes"] != size:
-        return "original_bytes_conflict"
-    if original["scope"] != "in_scope":
-        return "original_scope_" + ("unresolved" if original["scope"] == "unresolved" else "not_in_scope")
-    if original["storage_path"] != str(blobs / sha):
-        return "original_storage_elsewhere"
-    return None
-
-
-def _sent_copy_bytes(item, mail_root, output):
-    """A legacy receipt's EML bytes, verified as ``mime_precheck`` reads them, else None."""
-    eml = item["items"][0]
-    try:
-        path = mail_delta.source_path(mail_root, eml["path"], output)
-        with intake_folder.secure_open(path) as stream:
-            raw = stream.read(eml["size"] + 1)
-    except (mail_delta.Rejected, OSError, ValueError):
-        return None
-    if len(raw) != eml["size"] or hashlib.sha256(raw).hexdigest() != eml["sha"]:
-        return None
-    return raw
-
-
 # Mailbox names (case-insensitive) that hold the copies of letters we sent.
 SENT_FOLDERS = frozenset({"sent", "sent items", "sent messages"})
 
@@ -322,8 +288,9 @@ def _sent_copy_lookup(item, receipts, mail_root, output):
             if (other is item or "schema" in other["declaration"] or account != item["identity"][0]
                     or str(mailbox).lower() not in SENT_FOLDERS):
                 continue
-            raw = _sent_copy_bytes(other, mail_root, output)
-            if raw is None:
+            try:
+                raw = mail_delta.read_source(other["items"][0], mail_root, output)
+            except (OSError, ValueError):
                 continue
             ids = BytesParser(policy=email_policy.compat32).parsebytes(raw, headersonly=True).get_all(
                 "Message-ID", [])
@@ -334,34 +301,19 @@ def _sent_copy_lookup(item, receipts, mail_root, output):
 
 
 def mime_precheck(item, mail_root, output, receipts=()):
-    """Read-only equivalent of the backend's legacy MIME check; a safe code or None.
+    """The MIME check of a plain receipt's message, before any look at the ledger; a safe code or None.
 
-    Only legacy receipts (no ``schema``) are checked: for them
-    LegacyIntakeBackend stages the export EML and parses it with
-    ``mail_delta.mime_candidates`` before any ledger binding, so a rejection
-    there (e.g. ``unsupported_rfc822_part``) is what apply would report. The
-    EML is opened with ``secure_open`` (no symlinks), bounded by its declared
-    size and must hash to its declared digest; nothing is staged or written.
-    Schema receipts use other adapters and are left to the backend. ``receipts``
+    It comes first because its codes hold accepted gaps (e.g.
+    ``unsupported_rfc822_part``) and the bounce rule. Extended receipts
+    (``schema``) are left to ``save_refusal``. ``receipts``
     (the whole export) is where a bounce's returned letter must be found as our
     own Sent copy; without it no bounce is accepted.
     """
     if "schema" in item["declaration"]:
         return None
-    eml = item["items"][0]
+    raw = None
     try:
-        path = mail_delta.source_path(mail_root, eml["path"], output)
-        with intake_folder.secure_open(path) as stream:
-            raw = stream.read(eml["size"] + 1)
-    except mail_delta.Rejected as error:
-        return str(error)
-    except (OSError, ValueError):
-        return "source_unreadable"
-    if len(raw) != eml["size"]:
-        return "source_size_mismatch"
-    if hashlib.sha256(raw).hexdigest() != eml["sha"]:
-        return "source_hash_mismatch"
-    try:
+        raw = mail_delta.read_source(item["items"][0], mail_root, output)
         # BytesIO parsing (legacy_scalar) is what parsing the staged file does.
         mail_delta.mime_candidates(None, raw=raw, legacy_scalar=True)
     except mail_delta.Rejected as error:
@@ -369,12 +321,13 @@ def mime_precheck(item, mail_root, output, receipts=()):
         # puts its human-readable text below the report container, which the body rule
         # calls ambiguous. Name that class instead, only for a valid bounce whose text a
         # person has read (REVIEWED_DELIVERY_REPORTS); the backend's refusal is unchanged.
-        if (str(error) == "ambiguous_inline_body_part" and eml["sha"] in REVIEWED_DELIVERY_REPORTS
+        if (str(error) == "ambiguous_inline_body_part"
+                and item["items"][0]["sha"] in REVIEWED_DELIVERY_REPORTS
                 and _is_delivery_report(raw, _sent_copy_lookup(item, receipts, mail_root, output))):
             return "delivery_status_report"
         return str(error)
-    except Exception:  # unexpected parser failure: a blocking code, never a crash
-        return "mime_precheck_error"
+    except Exception:  # an unexpected parser failure is a blocking code too, never a crash
+        return "source_unreadable" if raw is None else "mime_precheck_error"
     return None
 
 
@@ -605,40 +558,6 @@ def _settle_intake(intake_path):
     return True
 
 
-def message_id(identity):
-    """Same canonical mail id the backend derives for an identity."""
-    account, mailbox, validity, uid = identity
-    return hashlib.sha256(json.dumps(["mail", account, mailbox, int(validity), int(uid)],
-                                     separators=(",", ":")).encode()).hexdigest()
-
-
-_OCCURRENCE_COLUMNS = "id,original_sha256,kind,source_ref,parent_occurrence_id,acquisition_method,evidence"
-_EVIDENCE_KEYS = frozenset({"receipt_sha256", "cas_sha256", "bytes", "export_receipt_path",
-                            "verification_receipt_path"})
-
-
-def _reject_duplicate_members(pairs):
-    value = {}
-    for key, member in pairs:
-        if key in value:
-            raise ValueError("evidence_duplicate_member")
-        value[key] = member
-    return value
-
-
-def _strict_evidence(text):
-    """Decode stored occurrence evidence, refusing ambiguous serialized members.
-
-    A plain decode keeps the last of duplicate object members, so evidence
-    holding a wrong then a correct value would compare equal. Any duplicate
-    member at any depth, or nesting too deep to decode, raises ValueError.
-    """
-    try:
-        return json.loads(text, object_pairs_hook=_reject_duplicate_members)
-    except RecursionError:
-        raise ValueError("evidence_nesting_bound") from None
-
-
 def _occurrence_groups(con, wanted):
     """Every mail/attachment occurrence whose source_ref names a wanted identity.
 
@@ -646,8 +565,7 @@ def _occurrence_groups(con, wanted):
     mismatch instead of silently dropped.
     """
     groups = {}
-    for row in con.execute("SELECT " + _OCCURRENCE_COLUMNS + " FROM occurrences "
-                           "WHERE kind IN ('mail','attachment')"):
+    for row in con.execute("SELECT * FROM occurrences WHERE kind IN ('mail','attachment')"):
         try:
             source = json.loads(row["source_ref"])
             if not isinstance(source, dict):
@@ -663,236 +581,6 @@ def _occurrence_groups(con, wanted):
     return groups
 
 
-def expected_occurrences(item, intake):
-    """The exact occurrence rows CanonicalMailBackend.preserve derives, read-only.
-
-    Mirrors LegacyIntakeBackend.preserve (MIME locators from the intake
-    catalog, parent parts, native items) and CanonicalMailBackend.preserve
-    (occurrence ids, parent occurrence ids, source_ref) without importing,
-    copying or writing anything. ``intake`` is a read-only snapshot of
-    ``intake.sqlite``. Returns a list of
-    ``(id, sha, kind, parent_id, source_ref, native_item)`` or a safe code.
-    """
-    from .runner.core import hid, js
-    receipt, items, identity = item["declaration"], item["items"], item["identity"]
-    account, mailbox, validity, uid = identity
-    mid = message_id(identity)
-    extended = receipt.get("schema") == "mail-wire-receipt-v2"
-    native_items = tuple({key: value for key, value in entry.items() if key not in {"manifest_path", "streams"}}
-                         for entry in receipt.get("native_items", [])) if extended else ()
-    attached, parents = [], []
-    for entry in items[1:]:
-        oid = intake_folder.hid(intake_folder.js(["mail-receipt-v1", *identity, entry["part"]]))
-        rows = intake.execute("SELECT sha,locator FROM occurrences WHERE oid=?", (oid,)).fetchall()
-        if len(rows) != 1 or rows[0][0] != entry["sha"]:
-            return "identity_intake_occurrence_mismatch"
-        try:
-            loc = entry["part"] if receipt.get("schema") else json.loads(rows[0][1])["mime"]
-            if receipt.get("schema"):
-                parent = entry["source"]["parent_part"]
-                parents.append((loc, None if parent == "0" else parent))
-        except (ValueError, KeyError, TypeError):
-            return "identity_intake_occurrence_mismatch"
-        attached.append((loc, entry["sha"]))
-    for entry in native_items:
-        parents.append((entry["part"], None if entry["parent_part"] == "0" else entry["parent_part"]))
-    parents = dict(parents)
-    native = {entry["part"]: entry for entry in native_items}
-
-    def parent_id(loc):
-        parent = parents.get(loc)
-        return mid if parent is None else hid(["native-msg-item" if parent in native else "attachment", mid, parent])
-
-    def source(loc):
-        return js({"account": account, "folder": mailbox, "uidvalidity": int(validity), "uid": int(uid),
-                   "mime_path": loc})
-
-    records = [(mid, items[0]["sha"], "mail", None, source(None), None)]
-    records.extend((hid(["attachment", mid, loc]), sha, "attachment", parent_id(loc), source(loc), None)
-                   for loc, sha in attached)
-    records.extend((hid(["native-msg-item", mid, loc]), entry["source_original_sha256"], "attachment",
-                    parent_id(loc), source(loc), entry) for loc, entry in native.items())
-    return records
-
-
-def _verification_receipt(blobs, receipt_sha):
-    """Canonical content-addressed verification receipt, re-hashed read-only.
-
-    The path is derived from the receipt digest, never taken from stored
-    evidence; ``secure_open`` refuses a symlink on any component.
-    """
-    path = blobs.parent / "verification-receipts" / receipt_sha
-    try:
-        with intake_folder.secure_open(path) as stream:
-            raw = stream.read(1024 * 1024 + 1)
-    except (OSError, ValueError):
-        return path, "identity_verification_receipt_missing"
-    if len(raw) > 1024 * 1024 or hashlib.sha256(raw).hexdigest() != receipt_sha:
-        return path, "identity_verification_receipt_changed"
-    return path, None
-
-
-_HEX = frozenset("0123456789abcdef")
-
-
-def _stat_fields(info):
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
-def verify_original_bytes(blobs, sha, size):
-    """Stream-hash one canonical original in the CAS, read-only.
-
-    The read-only equivalent of ``intake_folder.verify_blob`` plus the length
-    and stability checks of CanonicalMailBackend's ``_validator``. The path
-    is derived from the trusted CAS directory and the digest, never from
-    evidence; ``secure_open`` refuses a symlink on any path component. The
-    file is opened read-only and never chmod-ed, repaired or rewritten.
-    Returns a safe ``identity_original_blob_*`` code or None when the stored
-    bytes hash to ``sha`` with exactly ``size`` bytes.
-    """
-    if not isinstance(sha, str) or len(sha) != 64 or not set(sha) <= _HEX:
-        return "identity_original_blob_invalid"
-    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-        return "identity_original_blob_invalid"
-    path = blobs / sha
-    digest, length = hashlib.sha256(), 0
-    try:
-        with intake_folder.secure_open(path) as stream:
-            before = os.fstat(stream.fileno())
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
-                length += len(block)
-                if length > size:
-                    return "identity_original_blob_changed"
-                digest.update(block)
-            after = os.fstat(stream.fileno())
-        current = path.lstat()
-    except FileNotFoundError:
-        return "identity_original_blob_missing"
-    except (OSError, ValueError):  # symlink (ELOOP), not a regular file, unreadable
-        return "identity_original_blob_unsafe"
-    if _stat_fields(before) != _stat_fields(after) or _stat_fields(after) != _stat_fields(current):
-        return "identity_original_blob_unstable"
-    if length != size or digest.hexdigest() != sha:
-        return "identity_original_blob_changed"
-    return None
-
-
-def identity_conflict(con, store, blobs, item, rows, occurrences, intake=None, projection=None):
-    """Validate an enrolled identity against this receipt, read-only.
-
-    Checks the whole canonical binding CanonicalMailBackend requires on
-    re-enrollment and on preservation replay (its ``_validator``): the
-    mail_messages row, the exact occurrence set (ids, kinds, CAS hashes, MIME
-    locators, parent occurrence ids, multiplicity, acquisition method), every
-    evidence field including the verification receipt path and the stored
-    receipt bytes, the original declarations, and finally the stored bytes of
-    every bound canonical original (streamed, hashed and length-checked
-    read-only, see ``verify_original_bytes``). Returns a safe
-    ``identity_*`` code for the first difference, None when everything
-    matches. Never rewrites evidence and never follows a path from evidence.
-    """
-    mid = message_id(item["identity"])
-    if len(rows) != 1 or rows[0]["id"] != mid:
-        return "identity_message_id_mismatch"
-    account, mailbox, validity, uid = item["identity"]
-    if (rows[0]["account"], rows[0]["folder"], str(rows[0]["uidvalidity"]),
-            str(rows[0]["uid"])) != (account, mailbox, validity, uid):
-        return "identity_message_id_mismatch"
-    declared = dict(item["originals"])
-    eml_sha = item["originals"][0][0]
-    if rows[0]["eml_sha256"] != eml_sha:
-        return "identity_eml_changed"
-    # Attachment multiset declared by this receipt vs. what the ledger holds.
-    receipt_attached = sorted([entry["sha"] for entry in item["items"][1:]] + [
-        entry.get("source_original_sha256") for entry in (item["declaration"].get("native_items") or ())
-        if item["declaration"].get("schema") == "mail-wire-receipt-v2" and isinstance(entry, dict)])
-    if sorted(o["original_sha256"] for o in occurrences if o["kind"] == "attachment") != receipt_attached:
-        return "identity_attachment_set_changed"
-    for occurrence in occurrences:
-        try:
-            evidence = _strict_evidence(occurrence["evidence"])
-        except (TypeError, ValueError):
-            return "identity_evidence_unreadable"
-        if not isinstance(evidence, dict) or evidence.get("receipt_sha256") != item["receipt_sha256"]:
-            return "identity_receipt_changed"
-    if intake is None:
-        return "identity_intake_missing"
-    expected = expected_occurrences(item, intake)
-    if isinstance(expected, str):
-        return expected
-    expected_ids = [record[0] for record in expected]
-    if len(set(expected_ids)) != len(expected_ids):
-        return "identity_occurrence_duplicate"
-    # Rows holding an expected id even if their source_ref moved elsewhere.
-    by_id = {}
-    elsewhere = con.execute("SELECT " + _OCCURRENCE_COLUMNS + " FROM occurrences WHERE id IN (%s)"
-                            % ",".join("?" * len(expected_ids)), expected_ids).fetchall()
-    for row in list(occurrences) + elsewhere:
-        by_id.setdefault(row["id"], {})[tuple(row)] = row
-    if set(by_id) != set(expected_ids) or len(occurrences) != len(expected_ids):
-        return "identity_occurrence_mismatch"
-    path, code = _verification_receipt(blobs, item["receipt_sha256"])
-    if code:
-        return code
-    for oid, sha, kind, parent, source, native_item in expected:
-        if len(by_id[oid]) != 1:
-            return "identity_occurrence_mismatch"
-        row = next(iter(by_id[oid].values()))
-        if (row["original_sha256"], row["kind"], row["acquisition_method"]) != (sha, kind, "verified_mail_export"):
-            return "identity_occurrence_mismatch"
-        if row["source_ref"] != source:
-            return "identity_locator_changed"
-        if row["parent_occurrence_id"] != parent:
-            return "identity_parent_changed"
-        try:
-            evidence = _strict_evidence(row["evidence"])
-        except (TypeError, ValueError):
-            return "identity_evidence_unreadable"
-        if not isinstance(evidence, dict) or evidence.get("receipt_sha256") != item["receipt_sha256"]:
-            return "identity_receipt_changed"
-        original = store.effective_original(con, sha)
-        if not original:
-            return "identity_original_missing"
-        keys = _EVIDENCE_KEYS | ({"native_item"} if native_item is not None else frozenset())
-        if (set(evidence) != keys or evidence.get("cas_sha256") != sha
-                or evidence.get("bytes") != original["bytes"]
-                or (sha in declared and evidence["bytes"] != declared[sha])
-                or not isinstance(evidence.get("export_receipt_path"), str)
-                or (native_item is not None and evidence.get("native_item") != native_item)):
-            return "identity_evidence_mismatch"
-        if evidence.get("verification_receipt_path") != str(path):
-            return "identity_verification_path_changed"
-        code = binding_conflict(con, store, blobs, sha, original["bytes"])
-        if code:
-            return "identity_" + code
-    for sha, size in item["originals"]:
-        if not store.effective_original(con, sha):
-            return "identity_original_missing"
-        code = binding_conflict(con, store, blobs, sha, size)
-        if code:
-            return "identity_" + code
-    # Declarations agree; now the stored bytes themselves. Every canonical
-    # original bound to this identity (EML or native original, attachments,
-    # native items) is stream-hashed and length-checked in the CAS, read-only,
-    # exactly as preservation would verify it before a re-enrollment.
-    checked = set()
-    for _, sha, _, _, _, _ in expected:
-        if sha in checked:
-            continue
-        checked.add(sha)
-        code = verify_original_bytes(blobs, sha, store.effective_original(con, sha)["bytes"])
-        if code:
-            return code
-    if projection is not None:
-        try:
-            values = projection(item)
-        except Exception:  # an unverifiable header projection fails closed
-            return "identity_mail_row_unverifiable"
-        if tuple(rows[0]) != tuple(values):
-            return "identity_mail_row_changed"
-    return None
-
-
 def _preserved(con, item):
     for sha, _ in item["originals"]:
         row = con.execute("SELECT status FROM stage_state WHERE original_sha256=? AND stage='preserve'",
@@ -902,36 +590,35 @@ def _preserved(con, item):
     return True
 
 
-def _projection(mail_root, output, ledger_path):
-    """Read-only recomputation of the mail_messages row the backend would write."""
-    from types import SimpleNamespace
-    from .runner.canonical_mail import CanonicalMailBackend
-    from .runner.contracts import Folder
-    backend = CanonicalMailBackend(mail_root, output, ledger_path)
+def save_refusal(item, mail_root, output, intake):
+    """The code with which a save of this message would fail, or None: the receipt against every part, the quarantine
+    list and the headers. Reads the export and the intake catalog, writes nothing."""
+    try:
+        raw, items = mail_delta.read_message(item["declaration"], item["items"], mail_root, output)
+        mail_delta.refuse_quarantined(intake, mail_root, items)
+        mail_row(item["identity"], item["declaration"], io.BytesIO(raw))
+    except mail_delta.Rejected as error:
+        return str(error)
+    except (OSError, sqlite3.Error):
+        return "mail_delta_io_or_ledger_error"
+    except Exception:  # the backend's own word for what it cannot name
+        return "stage_or_input_rejected"
+    return None
 
-    def project(item):
-        account, mailbox, validity, uid = item["identity"]
-        value = SimpleNamespace(message_id=message_id(item["identity"]), eml_sha256=item["originals"][0][0],
-                                original_format=item["declaration"]["original_eml"].get("format", "eml"))
-        return backend._eml_projection(value, item["path"], account, Folder(mailbox, int(validity)), int(uid))
-    return project
 
-
-def classify_receipts(ledger_path, receipts, blobs, mail_root=None):
+def classify_receipts(ledger_path, receipts, blobs, mail_root):
     """Read-only classification. Returns ({identity: (state, coded_gap)}, unfinalized runs).
 
     state is ``new``, ``complete``, ``incomplete`` or an ``identity_*`` code;
-    ``coded_gap`` is the safe code for a ``new`` receipt the backend would
-    refuse (legacy MIME check first when ``mail_root`` is given, then the
-    original-binding precondition, i.e. the backend's own order), else None.
+    ``coded_gap`` is the safe code for a receipt that a save would refuse, else
+    None: first the MIME check of a plain receipt, then the declared originals,
+    then ``save_refusal``. An unfinished message that a resume would refuse is
+    counted as ``new`` with its code, but never with an accepted one.
     """
-    from .ledger import store
     states = {}
-    intake_path = blobs.parent / "intake.sqlite"
-    projection = _projection(mail_root, blobs.parent, ledger_path) if mail_root is not None else None
-    with contextlib.ExitStack() as stack:
-        con = stack.enter_context(_snapshot_ledger(ledger_path))
-        intake = None
+    if not (blobs.parent / "intake.sqlite").exists():
+        raise AdoptionError("intake_missing")  # the quarantine list is in it
+    with _snapshot_ledger(ledger_path) as con, _snapshot_db(blobs.parent / "intake.sqlite", "intake") as intake:
         groups = _occurrence_groups(con, {item["identity"] for item in receipts})
         for item in receipts:
             account, mailbox, validity, uid = item["identity"]
@@ -939,22 +626,19 @@ def classify_receipts(ledger_path, receipts, blobs, mail_root=None):
                                "folder=? AND uidvalidity=? AND uid=?)",
                                (message_id(item["identity"]), account, mailbox, int(validity),
                                 int(uid))).fetchall()
-            if not rows:
-                gap = mime_precheck(item, mail_root, blobs.parent, receipts) if mail_root is not None else None
-                for sha, size in item["originals"]:
-                    if gap:
-                        break
-                    gap = binding_conflict(con, store, blobs, sha, size)
-                states[item["identity"]] = ("new", gap)
-                continue
-            if intake is None and intake_path.exists():
-                intake = stack.enter_context(_snapshot_db(intake_path, "intake"))
-            code = identity_conflict(con, store, blobs, item, rows, groups.get(item["identity"], []),
-                                     intake=intake, projection=projection)
-            if code:
-                states[item["identity"]] = (code, None)
+            gap = None
+            if rows:
+                code = check(con, blobs, item, rows, groups.get(item["identity"], []))
+                if code or _preserved(con, item):
+                    states[item["identity"]] = (code or "complete", None)
+                    continue
             else:
-                states[item["identity"]] = ("complete" if _preserved(con, item) else "incomplete", None)
+                gap = mime_precheck(item, mail_root, blobs.parent, receipts)
+                for sha, size in item["originals"]:
+                    gap = gap or binding_conflict(con, blobs, sha, size)
+            gap = gap or save_refusal(item, mail_root, blobs.parent, intake)
+            unfinished = rows and (gap is None or gap in ACCEPTED_GAP_CODES)
+            states[item["identity"]] = ("incomplete", None) if unfinished else ("new", gap)
         unfinalized = [(row["run_id"], row["summary"]) for row in con.execute(
             "SELECT run_id,summary FROM runs WHERE kind='records-runner' AND status='running' "
             "AND ended_at IS NULL AND substr(run_id,1,?)=?", (len(RUN_PREFIX), RUN_PREFIX))]
@@ -975,17 +659,19 @@ def _classify(root, mail_root):
     conflicts = Counter(r["state"] for r in receipts if r["state"].startswith("identity_"))
     gap_codes = Counter(r["coded_gap"] for r in coded)
     pending = eligible + incomplete
+    if len(receipts) != len(complete) + len(pending) + len(coded) + sum(conflicts.values()):
+        raise AdoptionError("adoption_count_mismatch")  # a message without an outcome
     report = {"source": SOURCE,
               # Inventory: every valid receipt in the export, whatever its ledger state.
               "receipts": len(receipts),
               "attachments": sum(r["attachments"] for r in receipts),
               # Enrolled, bindings verified and every declared original preserved.
               "already_adopted": len(complete),
-              # Not enrolled yet: eligible_new + coded_gap_messages.
+              # eligible_new + coded_gap_messages: not enrolled, or unfinished and refused.
               "new_messages": len(new),
               "new_attachments": sum(r["attachments"] for r in new),
               "eligible_new_messages": len(eligible),
-              # New receipts the canonical backend would refuse under its current
+              # Receipts the canonical backend would refuse under its current
               # contract, by stable code. Never passed to the backend, never dropped.
               "coded_gap_messages": len(coded),
               "coded_gap_attachments": sum(r["attachments"] for r in coded),

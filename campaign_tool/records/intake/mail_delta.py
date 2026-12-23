@@ -10,7 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePath
 import re
 import sqlite3
 import stat
@@ -337,7 +337,8 @@ def prepare_mail(raw, form="eml", **limits):
 
 def _native_artifact(root, out, literal, expected, destination):
     from .native_receipt import artifact
-    return artifact(root, out, literal, expected, destination)
+    # A pure path only names a place: ``read_message`` passes one, so there the export is compared and nothing written.
+    return artifact(root, out, literal, expected, destination if isinstance(destination, Path) else None)
 
 
 def bind_parts(items, receipt=None):
@@ -388,6 +389,51 @@ def bind_parts(items, receipt=None):
         item["mime_name"] = matched["name"]
         used.add(item["mime"])
     require(used == required, "unlisted_mime_attachment")
+
+
+def read_source(item, root, out):
+    """The bytes of one export file, which must have the size and hash that the receipt gives."""
+    with folder.secure_open(source_path(root, item["path"], out)) as stream:
+        raw = stream.read(item["size"] + 1)
+    require(len(raw) == item["size"], "source_size_mismatch")
+    require(hashlib.sha256(raw).hexdigest() == item["sha"], "source_hash_mismatch")
+    return raw
+
+
+def read_message(receipt, items, root, out):
+    """(the message, its items bound to their parts), from the export alone; nothing is written.
+
+    Asks what ``import_receipt`` asks before its first write, of the same functions and in the same order: a message
+    that a save would refuse is refused here with the same code. Only errors that are no ``Rejected`` (of the two wire
+    parsers, or of a receipt without a field) get their own code here.
+    """
+    from .mail_wire import FAILURE_CODES, MailWireError
+    from .rfc822_adapter import RFC822AdapterError
+    from .rfc822_inventory import RFC822InventoryError
+    items = [dict(item, resolved=source_path(root, item["path"], out)) for item in items]
+    raw = read_source(items[0], root, out)
+    for item in items[1:]:
+        read_source(item, root, out)
+    items[0].update(tmp=items[0]["resolved"], native_root=root, native_output=PurePath(out))
+    try:
+        bind_parts(items, receipt)
+    except (RFC822AdapterError, RFC822InventoryError, MailWireError) as error:
+        raise Rejected(error.args[0] if error.args[0] in FAILURE_CODES else "mail_wire_rejected") from None
+    except (KeyError, TypeError):  # a native item without the names of its files
+        raise Rejected("mail_wire_receipt_mismatch") from None
+    return raw, items
+
+
+def refuse_quarantined(db, root, items):
+    """Refuse a message when the scope-quarantine list names one of its files, by hash or by path."""
+    blocked = {row[0] for row in db.execute("SELECT sha FROM scope_exclusions WHERE sha!=''")}
+    blocked_paths = {
+        os.path.normpath(path if os.path.isabs(path) else str(root / path))
+        for (path,) in db.execute("SELECT path FROM scope_exclusions") if path
+    }
+    require(not any(item["sha"] in blocked for item in items), "quarantined_hash")
+    require(not any(str(item["resolved"]) in blocked_paths for item in items),
+            "quarantined_path")
 
 
 def occurrence(item, identity, root, parent_sha):
@@ -479,14 +525,7 @@ def ledger_import(db, out, root, identity, items, created):
     active_run = db.execute("SELECT status FROM runs WHERE id=?", (prior,)).fetchone()
     require(active_run is not None, "missing_active_run")
     require(active_run[0] == "complete", "incomplete_active_run")
-    blocked = {row[0] for row in db.execute("SELECT sha FROM scope_exclusions WHERE sha!=''")}
-    blocked_paths = {
-        os.path.normpath(path if os.path.isabs(path) else str(root / path))
-        for (path,) in db.execute("SELECT path FROM scope_exclusions") if path
-    }
-    require(not any(item["sha"] in blocked for item in items), "quarantined_hash")
-    require(not any(str(item["resolved"]) in blocked_paths for item in items),
-            "quarantined_path")
+    refuse_quarantined(db, root, items)
     records = [occurrence(item, identity, root, items[0]["sha"]) for item in items]
     changed = False
     undeclared = False

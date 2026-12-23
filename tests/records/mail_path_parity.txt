@@ -416,10 +416,10 @@ refused, 1 dry run: report adopted_attachments 0
 refused, 1 dry run: report adopted_messages 0
 refused, 1 dry run: report already_adopted 0
 refused, 1 dry run: report attachments 8
-refused, 1 dry run: report coded_gap_attachments 1
-refused, 1 dry run: report coded_gap_messages 1
-refused, 1 dry run: report coded_gaps {"source_hash_mismatch": 1}
-refused, 1 dry run: report eligible_new_messages 8
+refused, 1 dry run: report coded_gap_attachments 7
+refused, 1 dry run: report coded_gap_messages 8
+refused, 1 dry run: report coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
+refused, 1 dry run: report eligible_new_messages 1
 refused, 1 dry run: report failures {}
 refused, 1 dry run: report gaps {}
 refused, 1 dry run: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
@@ -428,12 +428,12 @@ refused, 1 dry run: report incomplete_messages 0
 refused, 1 dry run: report mode "dry-run"
 refused, 1 dry run: report new_attachments 8
 refused, 1 dry run: report new_messages 9
-refused, 1 dry run: report pending_attachments 7
-refused, 1 dry run: report pending_messages 8
+refused, 1 dry run: report pending_attachments 1
+refused, 1 dry run: report pending_messages 1
 refused, 1 dry run: report receipts 9
 refused, 1 dry run: report resumed_messages 0
 refused, 1 dry run: report source "mail-history"
-refused, 1 dry run: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 1 dry run: report unaccepted_coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
 refused, 1 dry run: report unfinalized_runs 0
 refused, 1 dry run: rows in intake.sqlite {"meta": 1, "runs": 1, "scope_exclusions": 3}
 refused, 2 first apply: + 2 x stage_attempts {"created_at": "<created_at>", "id": "<id>", "outcome": "accepted", "reason": "validated", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "subject_sha256": "<subject_sha256>"}
@@ -472,7 +472,7 @@ refused, 2 first apply: + originals {"bytes": 36, "first_seen_at": "<first_seen_
 refused, 2 first apply: + originals {"bytes": 539, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "message/rfc822", "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "8623e451"}, "role": "original", "scope": "in_scope", "sha256": "0e4de91a", "storage_path": "<base>/processing/intake/blobs/0e4de91a"}
 refused, 2 first apply: + receipts {"coverage": {"covered": 36, "denominator": {"kind": "bytes", "total": 36}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d6055f63"}, "locators": ["cas:d6055f63"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "d6055f63", "supersedes": null, "verdict": "pass"}
 refused, 2 first apply: + receipts {"coverage": {"covered": 539, "denominator": {"kind": "bytes", "total": 539}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "0e4de91a"}, "locators": ["cas:0e4de91a"], "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "0e4de91a", "supersedes": null, "verdict": "pass"}
-refused, 2 first apply: + runs - summary {"account_provenance_status": "configured_namespace_unattested", "candidate": true, "image_verification": "caller_declared_not_host_verified", "runner_binding": {"code_sha256": "<code_sha256>", "config_sha256": "c7cd7ed2", "coverage_cutoff": null, "engine_version": "<engine_version>", "export_proof_sha256": null, "image_digest": "local:linux", "mode": "preparation", "run_id": "<run_id>"}, "runner_outcome": "completed_with_gaps", "runner_summary": {"adopted": 1, "attachments": 1, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "failures": 7, "incomplete": 0, "new": 9, "pending": 8, "receipts": 9, "resumed": 0, "source": "mail-history"}}
+refused, 2 first apply: + runs - summary {"account_provenance_status": "configured_namespace_unattested", "candidate": true, "image_verification": "caller_declared_not_host_verified", "runner_binding": {"code_sha256": "<code_sha256>", "config_sha256": "c7cd7ed2", "coverage_cutoff": null, "engine_version": "<engine_version>", "export_proof_sha256": null, "image_digest": "local:linux", "mode": "preparation", "run_id": "<run_id>"}, "runner_outcome": "completed_with_gaps", "runner_summary": {"adopted": 1, "attachments": 1, "coded_gap_messages": 8, "coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "failures": 0, "incomplete": 0, "new": 9, "pending": 1, "receipts": 9, "resumed": 0, "source": "mail-history"}}
 refused, 2 first apply: + runs - {"config_sha256": "c7cd7ed2", "coverage_cutoff": null, "ended_at": "<ended_at>", "engine_version": "<engine_version>", "image_digest": "local:linux", "kind": "records-runner", "run_id": "<run_id>", "started_at": "<started_at>", "status": "completed_with_gaps"}
 refused, 2 first apply: + sqlite_sequence {"name": "stage_events", "seq": 18}
 refused, 2 first apply: + stage_artifacts 0e4de91a payload {"spaced": {"author_id": "runner-preserver", "content_sha256": "<content_sha256>", "coverage": {"covered": 539, "denominator": {"kind": "bytes", "total": 539}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "0e4de91a"}, "locators": ["cas:0e4de91a"], "model_or_tool": "runner-cas-preserver-v3", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "schema": "ledger-stage-receipt-v1", "stage": "preserve", "subject_sha256": "0e4de91a", "tier": "A", "verdict": "pass"}}
@@ -487,14 +487,14 @@ refused, 2 first apply: exit code 3
 refused, 2 first apply: message good mail, sha256 0e4de91a: saved
 refused, 2 first apply: report adopted_attachments 1
 refused, 2 first apply: report adopted_messages 1
-refused, 2 first apply: report after {"already_adopted": 1, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 7, "unaccepted_coded_gaps": {"source_hash_mismatch": 1}, "unfinalized_runs": 0}
+refused, 2 first apply: report after {"already_adopted": 1, "coded_gap_messages": 8, "coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 0, "unaccepted_coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "unfinalized_runs": 0}
 refused, 2 first apply: report already_adopted 0
 refused, 2 first apply: report attachments 8
-refused, 2 first apply: report coded_gap_attachments 1
-refused, 2 first apply: report coded_gap_messages 1
-refused, 2 first apply: report coded_gaps {"source_hash_mismatch": 1}
-refused, 2 first apply: report eligible_new_messages 8
-refused, 2 first apply: report failures {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "source_hash_mismatch": 1, "stage_or_input_rejected": 1, "unlisted_mime_attachment": 1}
+refused, 2 first apply: report coded_gap_attachments 7
+refused, 2 first apply: report coded_gap_messages 8
+refused, 2 first apply: report coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
+refused, 2 first apply: report eligible_new_messages 1
+refused, 2 first apply: report failures {}
 refused, 2 first apply: report gaps {}
 refused, 2 first apply: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
 refused, 2 first apply: report identity_conflicts {}
@@ -502,29 +502,27 @@ refused, 2 first apply: report incomplete_messages 0
 refused, 2 first apply: report mode "apply"
 refused, 2 first apply: report new_attachments 8
 refused, 2 first apply: report new_messages 9
-refused, 2 first apply: report pending_attachments 7
-refused, 2 first apply: report pending_messages 8
+refused, 2 first apply: report pending_attachments 1
+refused, 2 first apply: report pending_messages 1
 refused, 2 first apply: report receipts 9
 refused, 2 first apply: report resumed_messages 0
 refused, 2 first apply: report run_id "<run_id>"
 refused, 2 first apply: report source "mail-history"
-refused, 2 first apply: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 2 first apply: report unaccepted_coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
 refused, 2 first apply: report unfinalized_runs 0
 refused, 2 first apply: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 3, "seen": 2}
-refused, 3 apply after the saved mail was quarantined: + runs - summary {"account_provenance_status": "configured_namespace_unattested", "candidate": true, "image_verification": "caller_declared_not_host_verified", "runner_binding": {"code_sha256": "<code_sha256>", "config_sha256": "c7cd7ed2", "coverage_cutoff": null, "engine_version": "<engine_version>", "export_proof_sha256": null, "image_digest": "local:linux", "mode": "preparation", "run_id": "<run_id>"}, "runner_outcome": "completed_with_gaps", "runner_summary": {"adopted": 0, "attachments": 0, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "failures": 7, "incomplete": 0, "new": 8, "pending": 7, "receipts": 9, "resumed": 0, "source": "mail-history"}}
-refused, 3 apply after the saved mail was quarantined: + runs - {"config_sha256": "c7cd7ed2", "coverage_cutoff": null, "ended_at": "<ended_at>", "engine_version": "<engine_version>", "image_digest": "local:linux", "kind": "records-runner", "run_id": "<run_id>", "started_at": "<started_at>", "status": "completed_with_gaps"}
-refused, 3 apply after the saved mail was quarantined: databases written ["ledger.sqlite"]
+refused, 3 apply after the saved mail was quarantined: databases written []
 refused, 3 apply after the saved mail was quarantined: exit code 3
 refused, 3 apply after the saved mail was quarantined: report adopted_attachments 0
 refused, 3 apply after the saved mail was quarantined: report adopted_messages 0
-refused, 3 apply after the saved mail was quarantined: report after {"already_adopted": 1, "coded_gap_messages": 1, "coded_gaps": {"source_hash_mismatch": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 7, "unaccepted_coded_gaps": {"source_hash_mismatch": 1}, "unfinalized_runs": 0}
+refused, 3 apply after the saved mail was quarantined: report after {"already_adopted": 1, "coded_gap_messages": 8, "coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 0, "unaccepted_coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "unfinalized_runs": 0}
 refused, 3 apply after the saved mail was quarantined: report already_adopted 1
 refused, 3 apply after the saved mail was quarantined: report attachments 8
-refused, 3 apply after the saved mail was quarantined: report coded_gap_attachments 1
-refused, 3 apply after the saved mail was quarantined: report coded_gap_messages 1
-refused, 3 apply after the saved mail was quarantined: report coded_gaps {"source_hash_mismatch": 1}
-refused, 3 apply after the saved mail was quarantined: report eligible_new_messages 7
-refused, 3 apply after the saved mail was quarantined: report failures {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "source_hash_mismatch": 1, "stage_or_input_rejected": 1, "unlisted_mime_attachment": 1}
+refused, 3 apply after the saved mail was quarantined: report coded_gap_attachments 7
+refused, 3 apply after the saved mail was quarantined: report coded_gap_messages 8
+refused, 3 apply after the saved mail was quarantined: report coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
+refused, 3 apply after the saved mail was quarantined: report eligible_new_messages 0
+refused, 3 apply after the saved mail was quarantined: report failures {}
 refused, 3 apply after the saved mail was quarantined: report gaps {}
 refused, 3 apply after the saved mail was quarantined: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
 refused, 3 apply after the saved mail was quarantined: report identity_conflicts {}
@@ -532,13 +530,12 @@ refused, 3 apply after the saved mail was quarantined: report incomplete_message
 refused, 3 apply after the saved mail was quarantined: report mode "apply"
 refused, 3 apply after the saved mail was quarantined: report new_attachments 7
 refused, 3 apply after the saved mail was quarantined: report new_messages 8
-refused, 3 apply after the saved mail was quarantined: report pending_attachments 6
-refused, 3 apply after the saved mail was quarantined: report pending_messages 7
+refused, 3 apply after the saved mail was quarantined: report pending_attachments 0
+refused, 3 apply after the saved mail was quarantined: report pending_messages 0
 refused, 3 apply after the saved mail was quarantined: report receipts 9
 refused, 3 apply after the saved mail was quarantined: report resumed_messages 0
-refused, 3 apply after the saved mail was quarantined: report run_id "<run_id>"
 refused, 3 apply after the saved mail was quarantined: report source "mail-history"
-refused, 3 apply after the saved mail was quarantined: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 3 apply after the saved mail was quarantined: report unaccepted_coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
 refused, 3 apply after the saved mail was quarantined: report unfinalized_runs 0
 refused, 3 apply after the saved mail was quarantined: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 4, "seen": 2}
 refused, 4 dry run after a stored copy was changed: databases written []
@@ -547,10 +544,10 @@ refused, 4 dry run after a stored copy was changed: report adopted_attachments 0
 refused, 4 dry run after a stored copy was changed: report adopted_messages 0
 refused, 4 dry run after a stored copy was changed: report already_adopted 0
 refused, 4 dry run after a stored copy was changed: report attachments 8
-refused, 4 dry run after a stored copy was changed: report coded_gap_attachments 1
-refused, 4 dry run after a stored copy was changed: report coded_gap_messages 1
-refused, 4 dry run after a stored copy was changed: report coded_gaps {"source_hash_mismatch": 1}
-refused, 4 dry run after a stored copy was changed: report eligible_new_messages 7
+refused, 4 dry run after a stored copy was changed: report coded_gap_attachments 7
+refused, 4 dry run after a stored copy was changed: report coded_gap_messages 8
+refused, 4 dry run after a stored copy was changed: report coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
+refused, 4 dry run after a stored copy was changed: report eligible_new_messages 0
 refused, 4 dry run after a stored copy was changed: report failures {}
 refused, 4 dry run after a stored copy was changed: report gaps {}
 refused, 4 dry run after a stored copy was changed: report gate {"marker_present": false, "marker_sha256": null, "open": true, "state": "enabled"}
@@ -559,11 +556,11 @@ refused, 4 dry run after a stored copy was changed: report incomplete_messages 0
 refused, 4 dry run after a stored copy was changed: report mode "dry-run"
 refused, 4 dry run after a stored copy was changed: report new_attachments 7
 refused, 4 dry run after a stored copy was changed: report new_messages 8
-refused, 4 dry run after a stored copy was changed: report pending_attachments 6
-refused, 4 dry run after a stored copy was changed: report pending_messages 7
+refused, 4 dry run after a stored copy was changed: report pending_attachments 0
+refused, 4 dry run after a stored copy was changed: report pending_messages 0
 refused, 4 dry run after a stored copy was changed: report receipts 9
 refused, 4 dry run after a stored copy was changed: report resumed_messages 0
 refused, 4 dry run after a stored copy was changed: report source "mail-history"
-refused, 4 dry run after a stored copy was changed: report unaccepted_coded_gaps {"source_hash_mismatch": 1}
+refused, 4 dry run after a stored copy was changed: report unaccepted_coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
 refused, 4 dry run after a stored copy was changed: report unfinalized_runs 0
 refused, 4 dry run after a stored copy was changed: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 4, "seen": 2}

@@ -5,9 +5,9 @@ alter the result writes it again and shows the difference in the same pull reque
 
     python3 -B -m tests.records.test_mail_path_parity --write
 
-Two synthetic projects. "all" holds every kind of message that is saved or is a reported gap. "refused" holds mail that the
-dry run calls eligible and the apply then refuses: quarantined, or not what its receipt says. It is apart because such mail
-stays pending, so every apply starts a run for it, and "all" could no longer show that an apply without news writes nothing.
+Two synthetic projects. "all" holds every kind of message that is saved or is a reported gap. "refused" holds mail that a save
+would refuse: quarantined, or not what its receipt says. Until AGE-8009 the dry run called it eligible and every apply started
+a run for it; now it is a blocking gap from the start, and an apply for it alone writes nothing.
 
 How to read the stored result: each line is project, step, what. "+" is a row or file that the step added, "-" one that it
 removed or changed, "13 x" that many equal ones. A long row has one line per JSON column, all with the start of its id.
@@ -62,7 +62,7 @@ REPORT_WORDS = frozenset("""
     eligible_new_messages enabled failures gaps gate identity_conflicts identity_original_blob_changed incomplete_messages
     incomplete_receipt invalid_receipt_file mail-history mail_wire_receipt_mismatch marker_present marker_sha256 mode
     new_attachments new_messages open original_scope_unresolved pending_attachments pending_messages quarantined_hash
-    quarantined_path receipts resumed_messages run_id source source_hash_mismatch stage_or_input_rejected state
+    quarantined_path receipts resumed_messages rfc822_missing_receipt run_id source source_hash_mismatch stage_or_input_rejected state
     unaccepted_coded_gaps unfinalized_runs unlisted_mime_attachment unsupported_rfc822_part""".split())
 ACCOUNT = "fixture-account"
 AGENCY, OURS, GONE = "clerk.roe@agency.example.invalid", "organizer@campaign.example.invalid", "gone@agency.example.invalid"
@@ -296,8 +296,7 @@ def every_kind(base):
 
 
 def refused(base):
-    """Mail that the dry run calls eligible and the apply refuses, beside one message that is saved all the same. The changed
-    message file is the exception: the dry run reads it and reports it."""
+    """Mail that a save would refuse, which the dry run says, beside one message that is saved all the same."""
     project = Project(base, "refused")
 
     def receive(name, letter, inside=None):

@@ -15,7 +15,7 @@ import shutil
 import sqlite3
 import unittest
 
-from campaign_tool.records import mail_adoption
+from campaign_tool.records import mail_adoption, original_store
 from campaign_tool.records.intake import eml_export
 from tests.records import native_msg_fixtures as native
 from tests.records import test_mail_adoption_recovery as recovery
@@ -119,7 +119,8 @@ class CanonicalBindingDriftTests(_Base):
         self.mutate("UPDATE occurrences SET source_ref=? WHERE id=?", (json.dumps(source), row["id"]))
         self.assert_refused_conflict("identity_attachment_set_changed")
 
-    def test_intake_catalog_locator_drift_is_refused(self):
+    def test_the_intake_catalog_is_not_asked_about_saved_mail(self):
+        # Until AGE-8009 a changed or missing catalog row blocked a message that the ledger holds whole.
         from campaign_tool.records.intake import folder
         intake = self.root / "intake" / "intake.sqlite"
         part = self.receipt11["attachments"][0]["part"]
@@ -128,13 +129,14 @@ class CanonicalBindingDriftTests(_Base):
         try:
             value = json.loads(con.execute("SELECT locator FROM occurrences WHERE oid=?", (oid,)).fetchone()[0])
             value["mime"] = "42"
-            con.execute("UPDATE occurrences SET locator=? WHERE oid=?", (json.dumps(value), oid))
-            con.commit()
+            for sql, args in (("UPDATE occurrences SET locator=? WHERE oid=?", (json.dumps(value), oid)),
+                              ("DELETE FROM occurrences WHERE oid=?", (oid,))):
+                con.execute(sql, args)
+                con.commit()
+                report = self.adopt()
+                self.assertEqual((report["already_adopted"], report["identity_conflicts"]), (2, {}))
         finally:
             con.close()
-        # The locator feeds the canonical occurrence id, so the ledger no longer
-        # holds the expected id for that attachment.
-        self.assert_refused_conflict("identity_occurrence_mismatch")
 
     # -- evidence and verification receipt ------------------------------------
     def test_changed_verification_receipt_path_is_refused(self):
@@ -382,7 +384,7 @@ class VerifyOriginalBytesUnitTests(unittest.TestCase):
         blobs = Path("/nonexistent-cas")
         for sha, size in (("../" + "a" * 61, 1), ("A" * 64, 1), ("a" * 63, 1), (None, 1),
                           ("a" * 64, -1), ("a" * 64, True), ("a" * 64, "1")):
-            self.assertEqual(mail_adoption.verify_original_bytes(blobs, sha, size),
+            self.assertEqual(original_store.verify_original_bytes(blobs, sha, size),
                              "identity_original_blob_invalid")
 
 
