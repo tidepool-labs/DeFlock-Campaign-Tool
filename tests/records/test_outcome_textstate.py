@@ -125,6 +125,28 @@ class TextStateTests(unittest.TestCase):
             ts.write_run_textstate(self.project, "r3")
         self.assertFalse((self.project / "run-outputs" / "r3").exists())
 
+    def test_only_a_record_that_ocr_read_is_called_scanned(self):
+        """AGE-7913: every PDF page waits for a check by eye; only its method says whether OCR read it."""
+        parser, seen = ("legacy-intake:pdf", None), ("local-ocr-3", "ocr_visual_review_required")
+        ocr = ("ocr_unreviewed", "Text came from scanning (OCR) and has not been visually checked yet.", None)
+        own = ("ocr_unreviewed", "Text came from the file itself and has not been visually checked yet.", True)
+        cases = [((parser, parser), own), ((parser, ("local-ocr-3", "ocr_skipped_machine_text")), own),
+                 ((seen, seen), ocr), ((parser, seen), ocr), ((seen, parser), ocr),
+                 ((parser, ("local-vision-1", "ocr_visual_review_required")), ocr),
+                 ((parser, ("local-ocr-2", "ocr_visual_review_required")), ocr),  # an older reader
+                 ((parser, (None, None)), ocr)]  # not known how it was read: the warning stays
+        with closing(sqlite3.connect(self.processing / "ledger.sqlite")) as con, con:
+            con.executemany("INSERT INTO page_state(original_sha256,page_no,method,reason,derivative_sha256,needs_visual_review,status) "
+                            "VALUES(?,?,?,?,?,1,'ok')", [(h(n), page, *row, h(99)) for n, (rows, _) in enumerate(cases, 1)
+                                                         for page, row in enumerate(rows, 1)])
+        self.listing("r1", [self.doc(h(n), "EXTRACTED") for n in range(1, len(cases) + 1)])
+        report = ts.write_run_textstate(self.project, "r1")
+        for record, (rows, expected) in zip(report["records"], cases):
+            with self.subTest(rows=rows):
+                self.assertEqual((record["state"], record["words"], record.get("own_text")), expected)
+        self.assertEqual(report["counts"]["ocr_unreviewed"], len(cases))
+        self.assertIn("\nRecords in ocr_unreviewed whose text came from the file itself: 2.\n", self.read("r1")[1])
+
     @mock.patch("campaign_tool.records.followup_engine.run", new=lambda *args, **kwargs: None)  # needs full engine inputs; covered in test_outputs_followup_engine
     def test_outputs_carry_state_not_private_locators_and_keep_modes(self):
         absolute = str(self.project / "processing-v1" / "blobs" / "Secret.pdf")

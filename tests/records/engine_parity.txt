@@ -124,7 +124,7 @@ output run_20260105T120000Z_00000001/comparison.json run_id "run_20260105T120000
 output run_20260105T120000Z_00000001/comparison.json schema "records-agency-comparison-v1"
 output run_20260105T120000Z_00000001/comparison.md sha256 445a30b4
 output run_20260105T120000Z_00000001/outcomes/analysis-ready.json agencies []
-output run_20260105T120000Z_00000001/outcomes/analysis-ready.json inputs {"gap-proposals.json": "<gap-proposals.json>", "received-items.json": "<received-items.json>", "text-state.json": "2963635c"}
+output run_20260105T120000Z_00000001/outcomes/analysis-ready.json inputs {"gap-proposals.json": "<gap-proposals.json>", "received-items.json": "<received-items.json>", "text-state.json": "bd0aa704"}
 output run_20260105T120000Z_00000001/outcomes/analysis-ready.json review_required true
 output run_20260105T120000Z_00000001/outcomes/analysis-ready.json run_id "run_20260105T120000Z_00000001"
 output run_20260105T120000Z_00000001/outcomes/analysis-ready.json schema "records-analysis-ready-v1"
@@ -336,13 +336,13 @@ output run_20260105T120000Z_00000001/outcomes/unmatched-messages.json schema "re
 output run_20260105T120000Z_00000001/text-state.json counts {"awaiting_ocr": 1, "could_not_be_read": 1, "ocr_flagged": 0, "ocr_unreviewed": 2, "text_reviewed": 2, "unknown_state": 0, "waiting": 0}
 output run_20260105T120000Z_00000001/text-state.json records 0 {"sha256": "5ce734c0", "state": "could_not_be_read", "words": "Could not be read: the file looks damaged."}
 output run_20260105T120000Z_00000001/text-state.json records 1 {"sha256": "6283de2a", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
-output run_20260105T120000Z_00000001/text-state.json records 2 {"sha256": "9e605d36", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
-output run_20260105T120000Z_00000001/text-state.json records 3 {"sha256": "a11abf24", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
+output run_20260105T120000Z_00000001/text-state.json records 2 {"own_text": true, "sha256": "9e605d36", "state": "ocr_unreviewed", "words": "Text came from the file itself and has not been visually checked yet."}
+output run_20260105T120000Z_00000001/text-state.json records 3 {"own_text": true, "sha256": "a11abf24", "state": "ocr_unreviewed", "words": "Text came from the file itself and has not been visually checked yet."}
 output run_20260105T120000Z_00000001/text-state.json records 4 {"sha256": "d0c0a02c", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
 output run_20260105T120000Z_00000001/text-state.json records 5 {"sha256": "ebf246a3", "state": "awaiting_ocr", "words": "A scan with no text yet; waiting for OCR."}
 output run_20260105T120000Z_00000001/text-state.json run_id "run_20260105T120000Z_00000001"
 output run_20260105T120000Z_00000001/text-state.json schema "records-text-state-v1"
-output run_20260105T120000Z_00000001/text-state.md sha256 65d7f553
+output run_20260105T120000Z_00000001/text-state.md sha256 0c526be4
 output run_20260106T120000Z_00000002.json mail_messages 3
 output run_20260106T120000Z_00000002.json originals 7
 output run_20260106T120000Z_00000002.json portal_items 1
@@ -387,7 +387,7 @@ output run_20260106T120000Z_00000002/comparison.json run_id "run_20260106T120000
 output run_20260106T120000Z_00000002/comparison.json schema "records-agency-comparison-v1"
 output run_20260106T120000Z_00000002/comparison.md sha256 a10116c0
 output run_20260106T120000Z_00000002/outcomes/analysis-ready.json agencies []
-output run_20260106T120000Z_00000002/outcomes/analysis-ready.json inputs {"gap-proposals.json": "<gap-proposals.json>", "received-items.json": "<received-items.json>", "text-state.json": "6a17dab6"}
+output run_20260106T120000Z_00000002/outcomes/analysis-ready.json inputs {"gap-proposals.json": "<gap-proposals.json>", "received-items.json": "<received-items.json>", "text-state.json": "3f5b3d67"}
 output run_20260106T120000Z_00000002/outcomes/analysis-ready.json review_required true
 output run_20260106T120000Z_00000002/outcomes/analysis-ready.json run_id "run_20260106T120000Z_00000002"
 output run_20260106T120000Z_00000002/outcomes/analysis-ready.json schema "records-analysis-ready-v1"
@@ -624,13 +624,13 @@ output run_20260106T120000Z_00000002/text-state.json counts {"awaiting_ocr": 1, 
 output run_20260106T120000Z_00000002/text-state.json records 0 {"sha256": "4370ceef", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
 output run_20260106T120000Z_00000002/text-state.json records 1 {"sha256": "5ce734c0", "state": "could_not_be_read", "words": "Could not be read: the file looks damaged."}
 output run_20260106T120000Z_00000002/text-state.json records 2 {"sha256": "6283de2a", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
-output run_20260106T120000Z_00000002/text-state.json records 3 {"sha256": "9e605d36", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
-output run_20260106T120000Z_00000002/text-state.json records 4 {"sha256": "a11abf24", "state": "ocr_unreviewed", "words": "Text came from scanning (OCR) and has not been visually checked yet."}
+output run_20260106T120000Z_00000002/text-state.json records 3 {"own_text": true, "sha256": "9e605d36", "state": "ocr_unreviewed", "words": "Text came from the file itself and has not been visually checked yet."}
+output run_20260106T120000Z_00000002/text-state.json records 4 {"own_text": true, "sha256": "a11abf24", "state": "ocr_unreviewed", "words": "Text came from the file itself and has not been visually checked yet."}
 output run_20260106T120000Z_00000002/text-state.json records 5 {"sha256": "d0c0a02c", "state": "text_reviewed", "words": "Text extracted and passed the extraction checks."}
 output run_20260106T120000Z_00000002/text-state.json records 6 {"sha256": "ebf246a3", "state": "awaiting_ocr", "words": "A scan with no text yet; waiting for OCR."}
 output run_20260106T120000Z_00000002/text-state.json run_id "run_20260106T120000Z_00000002"
 output run_20260106T120000Z_00000002/text-state.json schema "records-text-state-v1"
-output run_20260106T120000Z_00000002/text-state.md sha256 6c02584a
+output run_20260106T120000Z_00000002/text-state.md sha256 1b6626b5
 run 1 exit code 0
 run 1 report draft_queue_counts {"followup_clock": 0, "followup_engine": 0, "message_links": 6, "next_steps": null, "received_items": 0}
 run 1 report duration_seconds "<duration_seconds>"
