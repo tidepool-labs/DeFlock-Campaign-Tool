@@ -23,7 +23,7 @@ class EvidenceDuplicate(ValueError):
         super().__init__("EVIDENCE_DUPLICATE")
 
 
-def _read_receipt(path, *, max_bytes=None):
+def _read_receipt(path):
     # Parse and hash the same byte snapshot (including whitespace and newlines).
     path = Path(path)
     with golive_gate._parent_fd(path) as (parent, name):
@@ -31,9 +31,7 @@ def _read_receipt(path, *, max_bytes=None):
         with os.fdopen(fd, "rb") as stream:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise ValueError("receipt is not a regular file")
-            raw = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
-    if max_bytes is not None and len(raw) > max_bytes:
-        raise ValueError(f"receipt exceeds {max_bytes} bytes")
+            raw = stream.read()
     try:
         receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=golive_evidence._unique_object)
     except (ValueError, RecursionError):
@@ -146,7 +144,7 @@ PASS_LIMITATIONS = {"A3": frozenset({"CONSOLE_LOOPBACK_ONLY"})}
 def from_live(path, now):
     """Return the live rows of one adapter ``--json`` array, validated together.
 
-    The adapters (for example golive_adapt_facts, golive_adapt_gaps) already
+    The adapters (for example golive_adapt_access, golive_followup_join) already
     bind each row to the output file they read; this only checks the rows and
     refuses anything that is not plainly live evidence. Nothing is returned
     unless every row is valid, so a bad row never leaves a partial record.

@@ -1,4 +1,4 @@
-"""Stage 17 producer: a G-signed packet becomes a staged proposal the stage-17 adapter accepts, and nothing else does.
+"""Stage 17 producer: a G-signed packet becomes a staged proposal, and nothing else does.
 
 Synthetic throughout (temporary project, stand-in SSH verifier, real publish API). Each test names the bug it catches.
 """
@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 from campaign_tool import approval
-from campaign_tool.records import cli, golive_adapt_staging as ga, packet_staging as ps, public_packets as pp, publish
+from campaign_tool.records import cli, packet_staging as ps, public_packets as pp, publish
 from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline
 
@@ -66,8 +66,8 @@ class PacketStagingTests(unittest.TestCase):
         with closing(sqlite3.connect(self.root / "ledger.sqlite")) as con, con:
             return con.execute("SELECT id,owner_approval FROM proposals").fetchall()
 
-    def test_signed_finding_is_staged_and_counts_for_stage_17(self):
-        """Bug: an approved finding packet never reaches publish's staging journal, so stage 17 can never go live."""
+    def test_signed_finding_is_staged(self):
+        """Bug: an approved finding packet never reaches publish's staging journal."""
         ident = self.signed()
         out = ps.stage(str(self.project), ident, staging=self.staging)
         prop = ps.proposal_id(ident, 0)
@@ -77,9 +77,6 @@ class PacketStagingTests(unittest.TestCase):
                                  b"poles on 2026-11-03.\n\nSources:\n- Cal. Gov. Code 7920.000\n")
         self.assertEqual((self.staging / "content" / (prop + ".md")).read_bytes(), public)
         self.assertEqual(self.proposals(), [(prop, "approved")])
-        row, counts = ga.assess(self.root, self.staging, prop, datetime.now(timezone.utc))
-        self.assertEqual((row["stage"], row["kind"], row["result"]), ("17", "live", "pass"))
-        self.assertEqual(counts["rollback_version"], None)
         again = ps.stage(str(self.project), ident, staging=self.staging)
         self.assertEqual((again["version"], again["reused"]), (out["version"], True))
 

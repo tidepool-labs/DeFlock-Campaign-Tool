@@ -154,8 +154,8 @@ class GoLiveLedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger(evidence=matching)["3"],
                          row("3", "Arrival trigger", rehearsed=PASS, gate=PASS, state="GATED", next_kind="live"))
 
-    def test_portal_and_packet_rehearsals_match_the_live_engine(self):
-        """Model the two qualified driver receipts without running either driver."""
+    def test_rehearsals_match_the_live_engine(self):
+        """Model two qualified driver receipts without running either driver."""
         # Engine equality is the contract; these fictional revisions need no real checkout.
         installed = ENGINE
         other = "b" * 40
@@ -164,8 +164,8 @@ class GoLiveLedgerTests(unittest.TestCase):
         # A driver receipt must retain its own engine when projected into the ledger;
         # otherwise a rehearsal on a different checkout could falsely advance to gate.
         for stage, module, steps in (
-            ("4", "rehearse_portal", ("start_stub", "policy", "fetch", "ledger")),
-            ("17", "rehearse_packets", ("propose", "approve_signed", "stage_release", "staged_files", "withdraw")),
+            ("15", "rehearse_engine_switch", ("render_pairs", "preswitch", "switch", "stub_run", "rollback")),
+            ("A3", "rehearse_console", ("build_export", "serve")),
         ):
             receipt = self.evidence.parent / f"{module}.json"
             for engine, cell, state, next_kind in (
