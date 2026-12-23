@@ -92,10 +92,11 @@ def facts(report, diagnostic, now=None):
     if diagnostic is not None:  # an invalid report is never summarised as ok
         return {"run_id": run_id, "valid": False, "diagnostic": diagnostic, "status": 1}, 1
     stubbed = {item["stage"] for item in report["needs_g"] if item["code"] == STUB_CODE}
-    work = report["stages"][:-1]
+    stages = {s["name"]: s for s in report["stages"]}
+    work = [s for s in report["stages"] if s["name"] != "notify"]
     known = {s["name"]: s["status"] in ("ok", "warn") and s["name"] not in stubbed for s in work}
-    outcomes = work[4].get("outcomes", [])
-    notify, ocr = report["stages"][-1]["status"], report.get("ocr")
+    outcomes = stages["extract"].get("outcomes", [])
+    notify, ocr = stages["notify"]["status"], report.get("ocr")
     awaiting = coverage_counts(report)["awaiting_ocr"]
     seconds = (now - _parse(report["finished_at"])).total_seconds() if now is not None else 0
     status = 1 if any(s["status"] == "fail" for s in work) or seconds < 0 else 0

@@ -103,9 +103,27 @@
     },
     "stages": {
       "type": "array",
-      "description": "Exactly one entry per stage, in pipeline order: sync, delta, adoption, portal, extract, digest_gates, outputs, notify.",
-      "minItems": 8,
-      "maxItems": 8,
+      "description": "Exactly one entry per stage, in pipeline order, in one of two lists: all eight stages, or the six without delta and digest_gates.",
+      "oneOf": [
+        {"minItems": 8, "maxItems": 8, "prefixItems": [
+          {"properties": {"name": {"const": "sync"}}},
+          {"properties": {"name": {"const": "delta"}}},
+          {"properties": {"name": {"const": "adoption"}}},
+          {"properties": {"name": {"const": "portal"}}},
+          {"properties": {"name": {"const": "extract"}}},
+          {"properties": {"name": {"const": "digest_gates"}}},
+          {"properties": {"name": {"const": "outputs"}}},
+          {"properties": {"name": {"const": "notify"}}}
+        ]},
+        {"minItems": 6, "maxItems": 6, "prefixItems": [
+          {"properties": {"name": {"const": "sync"}}},
+          {"properties": {"name": {"const": "adoption"}}},
+          {"properties": {"name": {"const": "portal"}}},
+          {"properties": {"name": {"const": "extract"}}},
+          {"properties": {"name": {"const": "outputs"}}},
+          {"properties": {"name": {"const": "notify"}}}
+        ]}
+      ],
       "items": {"$ref": "#/$defs/stage"}
     },
     "new_data": {
