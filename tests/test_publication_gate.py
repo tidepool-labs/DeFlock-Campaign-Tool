@@ -113,7 +113,7 @@ class EnumCases(unittest.TestCase):
 
     def test_approver_unnamed(self):
         for who in ("", "   ", "-", "n/a", "tbd", "auto", "system", "agent", "Auto", "SYSTEM", "claude-opus-5-5",
-                    "opus-coder", "sol-reviewer", "gpt-5-codex", "qwen3", None, 7, "\u200b"):
+                    "claude", "opus-coder", "sol-reviewer", "gpt-5-codex", "qwen3", None, 7, "\u200b"):
             with self.subTest(who=who):
                 self.assertEqual(refusal(approvals=[approval(approved_by=who)]).reason, "approver_unnamed")
 
