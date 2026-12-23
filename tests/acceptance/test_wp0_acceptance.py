@@ -1,6 +1,5 @@
 """WP0 source CLI acceptance; wheel installation is additionally exercised in CI."""
 import json
-from pathlib import Path
 import subprocess
 import sys
 import unittest
