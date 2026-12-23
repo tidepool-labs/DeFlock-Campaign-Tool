@@ -5,7 +5,7 @@ from datetime import datetime
 from urllib.parse import parse_qs, quote
 from zoneinfo import ZoneInfo
 
-from . import console_layout, console_runs_model as model, golive_stages
+from . import console_layout, console_runs_model as model, golive_stages, run_report
 from .console_page_golive import NAMES
 from .console_page_runs import UNAVAILABLE
 from .outcomes.reading import esc
@@ -141,8 +141,9 @@ def _why(row):
         row.get("last_proven_run") and type(after) is int and after > 0) else ""
     if row.get("state") == "not proven":
         return last.strip() or "It has not passed in any real update yet."
-    if row.get("state") == "not reported" and last:  # an update without this stage came after its last proof
-        return "The last real update did not check it." + last
+    rule = golive_stages.STAGES.get(row.get("stage"))
+    if row.get("state") == "not reported" and rule and rule.source in run_report.STAGE_ORDER:  # the last update ran without it
+        return "The last real update did not check it." + (last or " It has not passed in any real update yet.")
     return WHY.get(row.get("state"), "It did not pass its check.") + last
 
 

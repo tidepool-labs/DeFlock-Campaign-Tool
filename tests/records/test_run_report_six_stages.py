@@ -11,6 +11,7 @@ from pathlib import Path
 
 from campaign_tool.records import console_automation, golive_ledger, golive_next, golive_stages, holds, notify_text
 from campaign_tool.records import pipeline_health, run_coverage, run_orchestrator, run_report, schedule_snapshot
+from campaign_tool.records.console_page_stages import NAMES
 from tests.records.test_arrival_summary import load_notify
 from tests.records.test_console_copy import visible_text
 from tests.records.test_console_snapshot import Panel
@@ -202,17 +203,24 @@ class SixStages(Readers):
         self.assertIn("In the last update, 3 later steps did not run.", visible_text(six["/automation"]))
         self.assertEqual(re.findall(r"stale:(\w+)", six["stage_stale_check"]), ["adoption", "extract", "outputs", "portal"])
 
-    def test_a_stage_that_left_keeps_its_last_proof(self):
-        runs = made(EIGHT, hour=6), made(EIGHT, hour=9), made(SIX, hour=12)
-        for run in runs[:2]:
-            run["stages"][5].update(counts=dict(input=1, output=1, failed=0, skipped=0),
-                                    outcomes=[{"code": "GATE_COMPLETED_THIS_RUN", "count": 1}])
-        found = self.answers(*runs)
-        shown = visible_text(found["/stages"])
-        self.assertIn("The last real update did not check it. Last passed 1 real update ago.", shown)
-        self.assertNotIn("No real update has checked it yet. Last passed", shown)
-        for reader in ("golive_stages", "golive_ledger"):
-            self.assertRegex(found[reader], r"(?m)^8 .*run_20260101T090000Z")
+    def test_a_stage_that_left_keeps_its_history(self):
+        gone, never = "The last real update did not check it. ", "It has not passed in any real update yet."
+        for status, words in (("ok", gone + "Last passed 1 real update ago."), ("fail", gone + never), (None, gone + never)):
+            runs = [made(EIGHT if status else SIX, hour=6), made(EIGHT if status else SIX, hour=9), made(SIX, hour=12)]
+            for run in runs[:2] if status else ():
+                run["stages"][5].update(status=status, error_code="GATES_FAILED" if status == "fail" else None)
+                if status == "ok":
+                    run["stages"][5].update(counts=dict(input=1, output=1, failed=0, skipped=0),
+                                            outcomes=[{"code": "GATE_COMPLETED_THIS_RUN", "count": 1}])
+                run["overall_status"] = status
+            with self.subTest(status=status):
+                found = self.answers(*runs)
+                listed = dict(re.findall(r"<li><strong>(.*?)</strong><span>(.*?)</span></li>", found["/stages"]))
+                self.assertEqual(listed[NAMES["8"]], words)
+                self.assertEqual(listed[NAMES["16"]], "No real update has checked it yet.")  # no report ever has this step
+                if status == "ok":
+                    for reader in ("golive_stages", "golive_ledger"):
+                        self.assertRegex(found[reader], r"(?m)^8 .*run_20260101T090000Z")
 
     def test_without_a_report_the_automation_page_lists_the_stages_of_the_run(self):
         page = "".join(console_automation._technical(dict(console_automation.load(None, units=()), now=NOW.isoformat())))
