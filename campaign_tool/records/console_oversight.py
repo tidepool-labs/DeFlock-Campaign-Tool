@@ -840,7 +840,7 @@ def serve(handler):
     if path.path == "/oversight":
         from .admin_panel import parse_as_of  # both import this module
         from .console_page_health import _backup
-        model["backup"] = _backup(handler.server.backup_alerts_dir, parse_as_of(handler.options.get("as_of"))[0])[0]
+        model["backup"] = _backup(handler.server.backup_alerts_dir, parse_as_of(handler.options.get("as_of")))[0]
     handler._send(200, render_oversight(model) if path.path == "/oversight" else render_public(model, handler.csrf_token()))
     return True
 
