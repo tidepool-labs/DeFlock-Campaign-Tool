@@ -579,6 +579,12 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
         raise HealthError("now_naive")
     now = now.astimezone(timezone.utc)
     target_dir = _target_dir(runtime_dir, target)
+    if console_daily_poll and schedule_snapshot_path is None:
+        # The console judges the schedule from the host snapshot that records-health reads: its exported ledger
+        # copy does not list the timer's runs, so it showed a missed update while the health check did not.
+        snapshot = target_dir / "schedule-snapshot-v2.json"
+        if os.path.lexists(snapshot):
+            schedule_snapshot_path = snapshot
     backlog, waiting, age = _arrival_backlog(runtime_dir, now, limits)
     last_run, latest = _last_run(target_dir, now, limits, spec)
     poll = _daily_poll(runtime_dir, now) if console_daily_poll else _mail_poll(mail_store, now, limits)
