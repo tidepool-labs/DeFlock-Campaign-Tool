@@ -11,6 +11,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from campaign_tool.records import console_documents as cd
 from campaign_tool.records import console_packets as packets
@@ -74,7 +75,8 @@ class SystemPages(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             for source, task in ((Copy(), "Nothing was waiting when this copy was saved."),
-                                 (None, "Nothing can be signed on this page.")):
+                                 (SimpleNamespace(packets_pending=list, packets_status=lambda: {"switch": "OFF"}),
+                                  "Nothing can be signed on this page.")):
                 page = packets.render(tmp, None, source=source)
                 self.assertIn(task, page)
                 box = page.split("<summary>About this data</summary>", 1)[1].split("</details>", 1)[0]

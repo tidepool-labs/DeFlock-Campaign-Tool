@@ -685,7 +685,6 @@ class FactSheetsTests(unittest.TestCase):
             self.assertEqual(raw, cp.encode(expected))  # the staged copy gives the live answer, in the one serialization
             source = console_snapshot.SnapshotSource(console_snapshot.Pin(dest, "test-run", pid, "name", "t"))
             self.assertEqual(source.cited_pages("test-run"), expected)
-        self.assertEqual(console_snapshot.LiveSource(str(self.project)).cited_pages("test-run"), expected)
         self.assertEqual([r["page"] for r in expected["pages"]], [1, 2])
 
 

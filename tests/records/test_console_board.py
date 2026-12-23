@@ -16,7 +16,7 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap, approval_queue
 from campaign_tool.records import console_board as cb
 from campaign_tool.records.outcomes import timeline as tl
-from tests.records.export_console import serve_export
+from tests.records.export_console import exported, serve_export
 from tests.records.reviewed_mail import reviewed_mail
 
 RUN = "run_1"
@@ -1458,9 +1458,9 @@ class AgencySections(unittest.TestCase):
         th.fixture(home_project)
 
         def render_all():
-            page = oversight.render_oversight(oversight.load(self.project, RUN))
+            page = oversight.render_oversight(oversight.load(**exported(self, self.project, RUN)))
             self.assertIn("<h1", page)
-            self.assertIn("Requests", th.home.render_home(th.home.load(home_project, RUN, now=th.NOW), "t"))
+            self.assertIn("Requests", th.home.render_home(th.home.load(**exported(self, home_project, RUN, th.NOW)), "t"))
 
         (home_project / "agency-retention.csv").write_text(self.retention_path.read_text())
         render_all()  # with the file

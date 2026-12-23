@@ -12,6 +12,7 @@ from campaign_tool.records import approval_queue as aq, console_home as home, co
 from campaign_tool.records.console_layout import plain, unavailable_note
 from campaign_tool.records import public_updates as pu, site_prs
 from tests.records import test_admin_panel as panel
+from tests.records.export_console import exported
 from tests.records.test_console_board import build, put, RUN
 from tests.records.test_console_copy import banned_words, served, visible_text
 from tests.records import test_console_calendar as cal
@@ -50,6 +51,7 @@ def fixture(project):
         events.append({"schema": pu.SCHEMA, "event": "line", "id": line["id"], "ts": NOW.timestamp() - 3600, "line": line})
         if state == "holding":
             events.append({"schema": pu.SCHEMA, "event": "hold", "id": line["id"], "hold_until": NOW.timestamp() + 21600})
+    pu.init(project)  # its switch file: without one an export says the updates are not available
     (project / pu.JOURNAL).write_text("".join(json.dumps(e) + "\n" for e in events))
     packet = {"kind": "summary", "agency_key": "alpha-pd", "request_id": "R-1", "source": "fixture",
               "title": "Synthetic summary", "text": "PACKET-TEXT-SENTINEL-1", "documents": [{"sha256": "a" * 64,
@@ -68,7 +70,7 @@ class Home(unittest.TestCase):
         self.packet = fixture(self.project)
 
     def model(self, **kwargs):
-        model = home.load(self.project, RUN, now=NOW, **kwargs)
+        model = home.load(**exported(self, self.project, RUN, NOW), **kwargs)
         model["site_prs"] = site_prs.unavailable("site_prs_missing")  # no sidecar: Home says unavailable, never zero
         return model
 
@@ -332,9 +334,8 @@ class Home(unittest.TestCase):
     def test_approval_state_is_said_in_plain_words_and_only_a_wait_reaches_the_top(self):
         # AGE-3184: the approval check reads as Settings says it, in System under More detail. Only "your approvals
         # wait" changes what G should expect, so only that state is also said above Needs you.
-        model = self.model()  # live source: no pinned export
-        self.assertEqual((model["approval_anchor"], model["approval_anchor_pinned"]), ("unknown", False))
-        page = home.render_home(model, "")
+        model = self.model()
+        page = home.render_home(dict(model, approval_anchor="unknown", approval_anchor_pinned=False), "")
         self.assertIn('<li id="approval-anchor">Approvals: This page cannot tell. Each approval is still checked when '
                       'it is used.</li>', SECTION.search(page)[0])
         self.assertNotIn("approval-wait", page)
@@ -898,10 +899,11 @@ class Week(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.project = Path(tmp.name)
+        self.enterContext(cal.with_settings(self.project))
 
     def model(self):
         cal.put(self.project / cal.fc.SETTINGS_FILE, cal.settings_doc(**{'alpha-pd': 'off'}))
-        return home.load(self.project, RUN, now=NOW)
+        return home.load(**exported(self, self.project, RUN, NOW))
 
     def test_week_window_basis_links_duplicates_and_empty(self):
         rows = [cal.row("alpha-pd", "R-" + str(day), cal.clock(due=(NOW + timedelta(days=day)).date().isoformat(),
@@ -966,6 +968,7 @@ class Week(unittest.TestCase):
         self.assertIn('26 due in the next 7 days', home.render_home(model, ''))
 
     def test_week_failure_is_independent_and_escaped(self):
+        (self.project / "run-outputs" / RUN).mkdir(parents=True)  # no export without its run
         for result in (RuntimeError('private detail'), {'state': 'unavailable', 'code': '<bad>'}):
             kwargs = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
             with mock.patch.object(home.console_calendar, 'load', **kwargs):
@@ -987,7 +990,7 @@ class Week(unittest.TestCase):
         meeting = {'id': 'm1', 'body': '<Council>', 'agenda_item': '<ALPR>', 'starts_at': day,
                    'status': 'cancelled', 'stale': True}
         cal.put(meetings / 'kit/meetings.json', {'schema_version': 1, 'meetings': [meeting, meeting]})
-        model = home.load(self.project, RUN, now=datetime(2026, 11, 28, tzinfo=timezone.utc), meetings_dir=meetings)
+        model = home.load(**exported(self, self.project, RUN, datetime(2026, 11, 28, tzinfo=timezone.utc)), meetings_dir=meetings)
         self.assertEqual(len(model['calendar']['rows']), 1)
         page = home.render_home(model, '')
         self.assertIn('/calendar?month=2026-12', page)
@@ -1022,7 +1025,7 @@ class Waiting(unittest.TestCase):
 
     def page(self, requests):
         put(self.path, self.doc | {'requests': requests})
-        model = home.load(self.project, RUN, now=NOW)
+        model = home.load(**exported(self, self.project, RUN, NOW))
         return model, home.render_home(model, '')
 
     def test_a_passed_promised_date_is_named_and_the_met_answer_date_left_out(self):
@@ -1135,16 +1138,16 @@ class Waiting(unittest.TestCase):
                          '1 needs your decision · 3 due in the next 7 days · 4 waiting on agencies (1 past due)')
 
     def test_failure_stale_and_unusable_dates(self):
-        base = home.co.load(self.project, RUN, now=NOW)
+        base = home.co.load(**exported(self, self.project, RUN, NOW))
         for failure in (OSError('private detail'), ValueError('private detail')):
             with mock.patch.object(home.co, 'load', return_value=dict(base)), mock.patch.object(home.cb, 'load', side_effect=failure):
-                page = home.render_home(home.load(self.project, RUN, now=NOW), '')
+                page = home.render_home(home.load(**exported(self, self.project, RUN, NOW)), '')
             self.assertIn('Waiting on agencies: unavailable. The list of agencies could not be read.', page)
             self.assertIn('cannot tell what is waiting on agencies', page)
             self.assertNotIn('private detail', page)
         for mutate, code in (({'run_id': 'stale'}, 'run_mismatch'), ({'requests': None}, 'shape_invalid')):
             put(self.path, self.doc | mutate)
-            page = home.render_home(home.load(self.project, RUN, now=NOW), '')
+            page = home.render_home(home.load(**exported(self, self.project, RUN, NOW)), '')
             self.assertIn(unavailable_note('Waiting on agencies', code), page)
             self.assertNotIn('0 waiting on agencies', page)
         row = self.request('<request>', due='bad', agency='<Agency>', agency_key='alpha/<pd>',
@@ -1300,7 +1303,7 @@ class Waiting(unittest.TestCase):
     def test_progress_unavailable_stale_and_independent_sources(self):
         for patch, code in (({'run_id': 'stale'}, 'run_mismatch'), ({'requests': None}, 'shape_invalid')):
             put(self.path, self.doc | patch)
-            page = home.render_home(home.load(self.project, RUN, now=NOW), '')
+            page = home.render_home(home.load(**exported(self, self.project, RUN, NOW)), '')
             section = page.split('<section id="timeline">')[1].split('</section>')[0]
             self.assertEqual(section.count('<p'), 1)
             self.assertIn(unavailable_note('Timeline', code), section)
@@ -1353,6 +1356,7 @@ class Reminders(unittest.TestCase):
         from tests.records.reviewed_mail import reviewed_mail
         from tests.records.test_followup_clock import row, doc
         reviewed_mail(self, self.project)
+        self.enterContext(cal.with_settings(self.project))
         requests = [self.request(s, due="2026-10-01", overdue="2026-10-01")
                     for s in ("drafted", "approved", "rejected", "off", "wait")]
         register = [row("alpha-pd", s, due="2026-10-01") for s in ("drafted", "approved", "rejected")]
@@ -1401,10 +1405,10 @@ class Reminders(unittest.TestCase):
             self.assertIn('No reply since &lt;date&gt;. Due date: a date we have on record.', page)
             self.assertNotIn('DATED', visible_text(page))
         before = sorted((str(p), p.read_bytes()) for p in self.project.rglob('*') if p.is_file())
-        home.load(self.project, RUN, now=NOW)
+        home.load(**exported(self, self.project, RUN, NOW))
         self.assertEqual(sorted((str(p), p.read_bytes()) for p in self.project.rglob('*') if p.is_file()), before)
         with mock.patch.object(fc, 'reminder_status', side_effect=ValueError('private detail')):
-            page = home.render_home(home.load(self.project, RUN, now=NOW), '')
+            page = home.render_home(home.load(**exported(self, self.project, RUN, NOW)), '')
         self.assertIn('Reminder status not known for these agencies.', page)  # said once for every row (AGE-3184)
         self.assertEqual(page.count('Reminder status not known'), 1)
         self.assertNotIn('private detail', page)
@@ -1412,6 +1416,7 @@ class Reminders(unittest.TestCase):
     def test_reminder_column_distinguishes_confirmed_and_unknown_reply_status(self):
         from campaign_tool.records import followup_clock as fc
         from tests.records.test_followup_clock import row, doc
+        self.enterContext(cal.with_settings(self.project))
         requests = [self.request(s, due="2026-10-01", overdue="2026-10-01") for s in ("held", "unsure", "plain")]
         register = [row("alpha-pd", s, due="2026-10-01") for s in ("held", "unsure", "plain")]
         register[0]["answer_arrived"] = {"state": "arrived_unrecorded", "first_arrival": "2026-10-05T10:00:00Z", "occurrence_ids": ["o"]}

@@ -14,7 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 from campaign_tool.records import console_home as home, console_outstanding as co
-from tests.records.export_console import serve_export
+from tests.records.export_console import exported, serve_export
 from tests.records.test_console_board import build, put, RUN
 from tests.records.test_console_copy import banned_words
 
@@ -38,7 +38,7 @@ class Outstanding(unittest.TestCase):
         put(self.path, self.doc)
 
     def model(self):
-        return home.load(self.project, RUN)
+        return home.load(**exported(self, self.project, RUN))
 
     def test_group_order_counts_partial_closed_links_and_privacy(self):
         model = self.model()

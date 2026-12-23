@@ -11,13 +11,11 @@ from campaign_tool import approval
 from tests.approval_signing import Signer
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq, console_journal, console_snapshot, mail_preview, mail_send as ms, mail_drafts as md, draft_templates
-from tests.records.test_admin_panel import ServerCase, RUN, journal, tree_state
+from tests.records.test_admin_panel import ServerCase, RUN, journal
 from tests.records.test_console_copy import banned_words, visible_text
 
 
 class ReviewTests(ServerCase):
-    on_project = ("test_full", "test_editor", "test_recipient", "test_the_reason")
-
     def draft(self, n=1, body="\nTo: inside\nSubject: body only\n[EDIT ME] <b>&\n</textarea><script>x</script>"):
         return aq.add_draft(self.project, item_id=f"{n:064x}", kind="reply-extension", agency_id="alpha-pd",
                             request_id="req-1", body=body, evidence={"why": "<why>&", "limits": ["<limit>"]},
@@ -34,25 +32,24 @@ class ReviewTests(ServerCase):
                                                        "return": "review", **fields})
 
     def test_full_body_headers_payload_warnings_and_read_only_get(self):
-        before = tree_state(self.project)
         with mock.patch.object(mail_preview.mail_drafts, "_thread_for", return_value=(
-                {"reply_to": "clerk@example.test", "subject": "Synthetic subject"}, "ok")), \
-                mock.patch.object(mail_preview.mail_drafts, "load_config", return_value={"from_addr": "owner@example.test"}):
-            self.server.mail_drafts_config = self.project / "synthetic-drafts.json"
-            status, headers, page = self.get()
+                {"reply_to": "clerk@example.test", "subject": "Synthetic subject"}, "ok")):
+            self.server = self.start()  # its export holds this header
+        before = self.server.kept()
+        status, headers, page = self.get()
         self.assertEqual(status, 200)
         self.assertEqual(headers["cache-control"], "no-store")
         body = re.search(r'<textarea id="body"[^>]*>\n(.*?)</textarea>', page, re.S)[1]
         self.assertEqual(unescape(body), self.row()["body"])
         payload = re.search(r'<pre id="approval-payload">(.*?)</pre>', page, re.S)[1]
         self.assertEqual(unescape(payload).encode(), aq.approval_payload(self.project, self.draft_row["id"]))
-        for text in ("clerk@example.test", "owner@example.test", "Synthetic subject", "<dd>It answers their last email</dd>",
+        for text in ("clerk@example.test", "<dt>From</dt><dd>Your Drafts mailbox", "Synthetic subject", "<dd>It answers their last email</dd>",
                      "Attachments</dt><dd>None", "[EDIT ME] placeholder left", "Lines 2, 3:",
                      "&lt;why&gt;&amp;", "&lt;limit&gt;", "Not changed since it was written.", 'href="/">Back'):
             self.assertIn(text, page)
         self.assertNotIn("<script>", page)
         self.assertEqual(page.count('name="return" value="review"'), 2)
-        self.assertEqual(tree_state(self.project), before)
+        self.assertEqual(self.server.kept(), before)
         self.assertIn('>Review</a>', self.get("/dashboard")[2])
 
     def test_the_reason_and_limits_are_said_once(self):
@@ -67,7 +64,7 @@ class ReviewTests(ServerCase):
         current = mail_preview.review_context(self.project, self.row())
         for label, copy in (("older", dict(current, why="An older reason")),
                             ("older limits", dict(current, limits=["An older limit"]))):
-            with self.subTest(copy=label), mock.patch.object(console_snapshot.LiveSource, "review_context",
+            with self.subTest(copy=label), mock.patch.object(console_snapshot.SnapshotSource, "review_context",
                                                              return_value=copy):
                 shown = self.get()[2]
                 self.assertIn("<h2>Why this draft</h2><p>&lt;why&gt;&amp;</p>\n<p>&lt;limit&gt;</p>", shown)
@@ -91,10 +88,9 @@ class ReviewTests(ServerCase):
             self.assertEqual(page.count(text), times, text)
         old = mail_preview.review_context(self.project, self.row())  # before the address was found
         with mock.patch.object(mail_preview.mail_drafts, "_thread_for", return_value=(
-                {"reply_to": "clerk@example.test", "subject": "Synthetic subject"}, "ok")), \
-                mock.patch.object(mail_preview.mail_drafts, "load_config", return_value={"from_addr": "owner@example.test"}), \
-                mock.patch.object(console_snapshot.LiveSource, "review_context", return_value=old):
-            self.server.mail_drafts_config = self.project / "synthetic-drafts.json"
+                {"reply_to": "clerk@example.test", "subject": "Synthetic subject"}, "ok")):
+            old["preview"] = mail_preview.preview(self.project, self.row())
+        with mock.patch.object(console_snapshot.SnapshotSource, "review_context", return_value=old):
             live = self.get()[2]
         for text in ("<dt>To</dt><dd>Not known yet</dd>", "<dt>To</dt><dd>clerk@example.test</dd>",
                      "<dt>Subject</dt><dd>Re: Synthetic subject</dd>"):
@@ -167,7 +163,7 @@ class ReviewTests(ServerCase):
         # AGE-3184: Edit sits on the letter, once. With no office history to show beside the letter, the one Edit
         # link stays below it (never zero, never two).
         self.assertEqual(page.count('href="#draft-editor"'), 1)
-        with mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=None):
+        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=None):
             bare = self.get()[2]
         self.assertNotIn('class="ask-pair"', bare)
         self.assertIn("Agency history is missing", bare)

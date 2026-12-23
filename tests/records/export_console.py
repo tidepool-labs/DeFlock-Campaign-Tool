@@ -2,8 +2,9 @@
 import io
 import os
 import tempfile
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from campaign_tool.records import admin_panel, console_apply, console_export, console_journal, console_snapshot
 from tests.records.test_console_export import tree_state
@@ -81,6 +82,15 @@ def serve_export(project, run_id, **options):
     server.kept, server.saved, server.apply, close = kept, saved, apply, server.server_close
     server.server_close = lambda: (close(), base.cleanup())
     return server
+
+
+def exported(case, project, run_id, now=None):
+    """What a page gets to read on the live console, on a new export of the project, made at that time: load(**exported(...))."""
+    base = tempfile.TemporaryDirectory(prefix="export-console-", dir=MEMORY)
+    case.addCleanup(base.cleanup)
+    with mock.patch.object(console_export.time, "time", return_value=now.timestamp()) if now else nullcontext():
+        pin = _Fresh(project, run_id, Path(base.name).resolve()).pin()
+    return {"project": pin.path, "run_id": pin.run_id, "source": console_snapshot.SnapshotSource(pin), **({"now": now} if now else {})}
 
 
 def console_for(case):

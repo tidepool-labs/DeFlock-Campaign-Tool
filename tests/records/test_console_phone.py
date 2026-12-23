@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from campaign_tool.records import admin_panel as ap, console_home as home, console_layout as layout, public_updates as pu
+from tests.records.export_console import exported
 from tests.records.test_console_copy import visible_text
 from tests.records.test_console_home import NOW, RUN, fixture
 
@@ -119,7 +120,8 @@ class HomeNeverReadsAllClear(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = Path(tmp)
             project.chmod(0o700)
-            page = home.render_home(home.load(project, RUN, now=NOW), "")
+            (project / "run-outputs" / RUN).mkdir(parents=True)  # no export without its run
+            page = home.render_home(home.load(**exported(self, project, RUN, NOW)), "")
         self.assertIn("Some information could not be loaded", page)
         self.assertIn("cannot tell what is due in the next 7 days", page)
         self.assertIn("Next 7 days: not known", page)
@@ -133,7 +135,7 @@ class HomeNeverReadsAllClear(unittest.TestCase):
             project = Path(tmp)
             project.chmod(0o700)
             fixture(project)
-            page = home.render_home(home.load(project, RUN, now=NOW), "")
+            page = home.render_home(home.load(**exported(self, project, RUN, NOW)), "")
         self.assertIn("Public update: Request sent, Nov 4, 2026 (item 1 of 2)", page)
         self.assertIn("Public update: Request sent, Nov 4, 2026 (item 2 of 2)", page)
         self.assertNotIn("Reply about fees (item", page)  # a row that is not repeated stays as it was
@@ -154,7 +156,7 @@ class HomeNeverReadsAllClear(unittest.TestCase):
                 for event, ref in zip(lines, refs):
                     event["line"]["request_id"] = ref
                 journal.write_text("".join(json.dumps(e) + "\n" for e in events))
-                page = home.render_home(home.load(project, RUN, now=NOW), "")
+                page = home.render_home(home.load(**exported(self, project, RUN, NOW)), "")
             cards = page.split('<ul class="decision-cards" role="list">', 1)[1].split("</ul>", 1)[0]
             named = re.findall(r"Public update: Request sent, Nov 4, 2026 \(((?:request \d, )?)item (\d) of 2\)", cards)
             self.assertEqual({n for n, _ in named}, want)

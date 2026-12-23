@@ -90,7 +90,6 @@ class Reading(Panel):
         exported = json.loads((dest / "console-model" / "followup-reading.json").read_text())
         self.assertEqual({k: v for k, v in exported.items() if k not in ("schema", "source_project_id")}, reading)
         self.assertEqual(console_snapshot.SnapshotSource(self.pin(dest)).followup_reading(RUN), exported)
-        self.assertEqual(console_snapshot.LiveSource(self.live).followup_reading(RUN), reading)
         page = cf.render(exported, "caltrans", "req-1")
         for text in (cf.LABEL, "Asks produced</dt><dd>1<", "Asks withheld</dt><dd>2<", "Asks audit no records</dt><dd>3<",
                      "Asks other no records</dt><dd>4<", "Asks not addressed</dt><dd>5<", row["display_state"]):
@@ -120,7 +119,7 @@ class Reading(Panel):
                 route = next(r for r in routes if (r["agency_key"], r["request_id"]) == ("caltrans", "req-2"))
                 expected = (None, "vague_answer_evidence_ambiguous") if ambiguous else ("vague_answer", reason)
                 self.assertEqual((route["pattern"], route["reason"]), expected)
-                reading = console_snapshot.LiveSource(self.live).followup_reading(RUN)
+                reading = cf.read(self.live, RUN)
                 self.assertEqual(reading["state"], "ok")
                 self.assertEqual(tree_state(self.live), before)
                 ordinary = self.row(reading, "caltrans", "req-1")
@@ -271,8 +270,7 @@ class Reading(Panel):
         self.make_export()
         self.up()
         boom = AssertionError("live source touched")
-        with mock.patch.object(cf, "read", side_effect=boom), mock.patch.object(followup_route, "route_run", side_effect=boom), \
-                mock.patch.object(console_snapshot.LiveSource, "followup_reading", side_effect=boom):
+        with mock.patch.object(cf, "read", side_effect=boom), mock.patch.object(followup_route, "route_run", side_effect=boom):
             agency = self.get("/agency?agency=caltrans")
             review = self.get("/review?id=" + self.pending_id)
         for page in (agency, review):

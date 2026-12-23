@@ -269,6 +269,7 @@ class ListAndPage(OcrBase):
         self.assertNotIn("0 awaiting", page)
 
     def test_the_live_console_lists_read_only_and_creates_nothing(self):
+        cited, uncited = self.cited_and_uncited()
         server = serve_export(self.live, RUN, actor="operator", system=False, decisions_dir=None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -278,7 +279,11 @@ class ListAndPage(OcrBase):
         page = self.get("/ocr-review")
         self.assertIn("<h2>Read-only copy</h2><p>2 pages waiting to be checked. Pages can be confirmed or rejected "
                       "only on the console that saves your decisions.</p>", page)
-        self.assertNotIn("<form", self.get("/ocr-review?id=" + self.id_a))
+        self.assertEqual(self.order(page), [cited, uncited])  # in the same order as on the console that saves
+        self.assertIn("our research uses it in 3 places", page)
+        page = self.get("/ocr-review?id=" + cited)
+        self.assertIn("Our research uses this page in 3 places.", page)
+        self.assertNotIn("<form", page)
         self.assertEqual(server.kept(), before)
 
     def cited_and_uncited(self):
@@ -306,27 +311,6 @@ class ListAndPage(OcrBase):
         self.assertEqual(self.post("reject", cited)[:2], (303, "/ocr-review"))  # a decision and its journal entry are unchanged
         (entry,) = self.lines()
         self.assertEqual((entry["route"], entry["action"], entry["target_id"]), ("/ocr-review/reject", "ocr_reject", cited))
-
-    def test_the_live_console_ranks_the_same_way_and_creates_nothing(self):
-        cited, uncited = self.cited_and_uncited()
-        server = ap.build_server(str(self.live), RUN, actor="operator", system=False)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(lambda: (server.shutdown(), server.server_close(), thread.join()))
-        self.server = server
-        before = tree_state(self.live)
-        listing = self.get("/ocr-review")
-        self.assertEqual(self.order(listing), [cited, uncited])
-        self.assertIn("our research uses it in 3 places", listing)
-        self.assertIn("Our research uses this page in 3 places.", self.get("/ocr-review?id=" + cited))
-        self.assertEqual(tree_state(self.live), before)
-        victim = self.live / "run-outputs" / RUN / "agency-factsheets.json"  # a symlinked source is refused, never followed
-        victim.rename(victim.with_name("real.json"))
-        victim.symlink_to("real.json")
-        listing = self.get("/ocr-review")
-        self.assertEqual(self.order(listing), sorted((self.id_a, self.id_b)))
-        self.assertEqual(listing.count(UNKNOWN_ORDER), 1)
-        self.assertNotIn("our research uses it", listing)
 
     def test_unreadable_citation_source_keeps_old_list_order(self):
         # protects: a source that cannot be read shows unknown and today's order, never 0 (which would claim "uncited").
@@ -370,6 +354,10 @@ class ListAndPage(OcrBase):
             path.write_bytes(original)
         empty = with_(sheet_path, lambda d: d["agencies"][0]["fields"]["cost"].update(statements=[]))
         self.assertEqual(empty, {(cited[:64], 1): 2})
+        real = sheet_path.rename(outputs / "real.json")
+        sheet_path.symlink_to("real.json")  # a link is refused, never followed
+        self.assertIsNone(console_ocr._citations(self.live, RUN))
+        real.replace(sheet_path)
         gaps_path.unlink()  # an absent source is unknown too
         self.assertIsNone(console_ocr._citations(self.live, RUN))
         with mock.patch.object(console_ocr, "CITE_CAP", 10):  # oversize

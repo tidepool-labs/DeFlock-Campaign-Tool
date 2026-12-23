@@ -12,6 +12,7 @@ from pathlib import Path
 
 from campaign_tool.records import console_board as cb, console_home as home, console_standing as cs
 from campaign_tool.records.outcomes import register as reg, timeline as tl
+from tests.records.export_console import exported
 from tests.records.test_console_board import RUN, TODAY, build, put
 from tests.records.test_console_copy import banned_words, visible_text
 from datetime import date, datetime, timezone
@@ -38,11 +39,11 @@ class Standing(unittest.TestCase):
         put(path, doc)
 
     def rows(self, roster=None):
-        model = home.load(self.project, RUN, now=NOW)
+        model = home.load(**exported(self, self.project, RUN, NOW))
         return {r["key"]: r for r in cs.agency_rows(model, TODAY, roster or {"state": "absent"})}, model
 
     def page(self):
-        return cs.render_standing(home.load(self.project, RUN, now=NOW), TODAY)
+        return cs.render_standing(home.load(**exported(self, self.project, RUN, NOW)), TODAY)
 
     def test_one_row_per_agency_with_basis(self):
         rows, _ = self.rows()
@@ -145,7 +146,7 @@ class Standing(unittest.TestCase):
         for order in (0, 1):
             with self.subTest(order=order):
                 self.edit(two(order))
-                model = home.load(self.project, RUN, now=NOW)
+                model = home.load(**exported(self, self.project, RUN, NOW))
                 standing = cs.render_standing(model, TODAY)
                 self.assertTrue(lines(standing)[0].startswith(
                     "ALPHA-PD: Past due since Oct 10 (estimated from the request date on our list). "), lines(standing))
@@ -211,16 +212,17 @@ class Standing(unittest.TestCase):
 
     def test_timeline_unavailable(self):
         (self.project / "run-outputs" / RUN / "outcomes/timeline.json").unlink()
-        page = home.render_home(home.load(self.project, RUN, now=NOW), "x")
+        page = home.render_home(home.load(**exported(self, self.project, RUN, NOW)), "x")
         self.assertIn('id="standing"', page)
         self.assertIn("The request timeline: unavailable. It has not been made yet. If it is still missing after the next records update, ask the team to check it. No agency rows can be shown.", page)
         self.assertIn("Needs you", page)
 
     def test_roster(self):
-        model = home.load(self.project, RUN, now=NOW)
+        model = home.load(**exported(self, self.project, RUN, NOW))
         self.assertNotIn("roster", cs.render_standing(model, TODAY))
         roster = self.project / cs.ROSTER
         roster.write_text("agency_key\tagency\nalpha-pd\tAlpha PD\nnone-yet\tGamma Clerk\nzeta\tZeta Office\n")
+        model = home.load(**exported(self, self.project, RUN, NOW))
         page = cs.render_standing(model, TODAY)
         self.assertIn("Gamma Clerk: No request yet.", lines(page))
         self.assertIn("BETA SHERIFF / CORONER (not on the agency list): Waiting for them.", lines(page))
@@ -233,7 +235,7 @@ class Standing(unittest.TestCase):
         for bad in ("agency_key\tagency\nalpha-pd\tA\nalpha-pd\tB\n", "key\tname\nalpha-pd\tA\n",
                     "agency_key\tagency\nalpha-pd\tA\tx\n"):
             roster.write_text(bad)
-            page = cs.render_standing(model, TODAY)
+            page = cs.render_standing(home.load(**exported(self, self.project, RUN, NOW)), TODAY)
             self.assertIn("The agency list could not be read, so only agencies with a request are shown.", page)
             self.assertNotIn("roster_invalid", page)
             self.assertIn("ALPHA-PD", page)

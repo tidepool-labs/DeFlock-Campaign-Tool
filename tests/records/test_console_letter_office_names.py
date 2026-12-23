@@ -19,6 +19,7 @@ from unittest import mock
 from campaign_tool.records import approval_queue as aq, console_oversight, console_page_asks, console_page_facts as facts
 from campaign_tool.records import console_page_approve, console_page_drafts as drafts, console_snapshot
 from tests.records import test_console_facts as tcf
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import RUN as RUN_LIVE, ServerCase
 from tests.records.test_console_asks_list import office
 from tests.records.test_console_copy import banned_words
@@ -197,8 +198,7 @@ class Pages(unittest.TestCase):
 
 
 class LetterPage(ServerCase):
-    """The served letter page (live mode): its heading and the office history beside the letter."""
-    on_project = "test"
+    """The served letter page: its heading and the office history beside the letter."""
 
     def test_heading_and_history_name_the_office_as_the_list_does(self):
         row = aq.add_draft(self.project, item_id="%064x" % 91, kind="reply-extension", agency_id="alpha-pd",
@@ -207,13 +207,13 @@ class LetterPage(ServerCase):
                 "agencies": {"alpha-pd": office("Alpha")}}
         for names, shown in (({}, "Alpha"), ({"alpha-pd": "Alpha Police Department"}, "Alpha Police Department")):
             with self.subTest(shown=shown), \
-                    mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=data), \
+                    mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=data), \
                     mock.patch.object(facts, "agency_names", return_value=names) as called:
                 status, _, page = self.http.send("GET", "/review?id=" + row["id"])
                 self.assertEqual(status, 200)
                 self.assertIn("<h1>Reply to an extension for %s</h1>" % shown, page)
                 self.assertIn("<h2>%s</h2>" % shown, page)
-                called.assert_called_with(str(self.project), RUN_LIVE)
+                called.assert_called_with(self.server.pinner.good.path, RUN_LIVE)
                 self.assertEqual(data["agencies"]["alpha-pd"]["name"], "Alpha")
 
 
@@ -248,11 +248,10 @@ class BothNames(unittest.TestCase):
         import http.client
         import threading
         from contextlib import closing
-        from campaign_tool.records import admin_panel as ap
-        server = ap.build_server(self.project, self.run_id, actor="op", system=False)
+        server = serve_export(self.project, self.run_id, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            with mock.patch.object(console_snapshot.LiveSource, "ask_history", return_value=self.history), \
+            with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", return_value=self.history), \
                     closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)) as conn:
                 conn.request("GET", path)
                 response = conn.getresponse()

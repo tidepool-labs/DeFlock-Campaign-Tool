@@ -64,7 +64,6 @@ class Normalize(unittest.TestCase):
             self.assertEqual(status.from_source(FakePinned(tmp)), "unknown")  # no manifest
             os.mkdir(os.path.join(tmp, "EXPORT.json"))
             self.assertEqual(status.from_source(FakePinned(tmp)), "unknown")  # not a regular file
-        self.assertEqual(status.from_source(console_snapshot.LiveSource("/nonexistent")), "unknown")
         self.assertEqual(status.from_source(object()), "unknown")
         self.assertEqual(status.paragraph("ok", False), "Approval anchor state: unknown (no pinned export).")
 

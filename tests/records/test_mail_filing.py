@@ -213,7 +213,8 @@ class Filing(drafted.Base):
     def test_sent_before_first_drafts_poll_keeps_the_verified_placement(self):
         """An app can replace Message-ID and remove the draft between mailbox checks."""
         from unittest import mock
-        from campaign_tool.records import console_export, console_snapshot, draft_import, mail_drafts
+        from campaign_tool.records import console_export, draft_import, mail_drafts
+        from tests.records.export_console import exported
         from tests.records.test_draft_import import document
         doc = document()
         doc["envelope"].update(to="desk@agency.example", subject="Copy")
@@ -231,15 +232,13 @@ class Filing(drafted.Base):
                          ("req-1", "2026-11-06", ident, approved["revision"]))
         self.assertEqual([e["type"] for e in result["requests"][0]["events"]].count("sent"), 1)
         self.assertEqual(self.publish_run("fast"), (after, result, current))
-        live = console_snapshot.LiveSource(self.project).mail_drafts()
-        self.assertEqual(live, console_export._model_mail_drafts(self.project, None)["rows"])
-        self.assertEqual(live[0]["sent_from_mail"]["uid"], 2)
+        rows = console_export._model_mail_drafts(self.project, None)["rows"]
+        self.assertEqual(rows[0]["sent_from_mail"]["uid"], 2)
         placement, = mail_drafts.placements(self.project)
         self.assertNotIn("sent_from_mail", placement)
         with mock.patch.object(aq, "load_queue", side_effect=aq.ApprovalQueueError("queue_invalid")):
-            self.assertEqual(console_snapshot.LiveSource(self.project).mail_drafts(), [placement])
             self.assertEqual(console_export._model_mail_drafts(self.project, None)["rows"], [placement])
-        self.assertEqual(console_snapshot.LiveSource(self.project).mail_drafts(), live)
+        self.assertEqual(exported(self, self.project, "fast")["source"].mail_drafts(), rows)  # what the console reads
 
         def matched(entry=approved, placed=placement):
             found, = mail_drafts.sent_from_mail(self.project, [placed], queue=[entry])

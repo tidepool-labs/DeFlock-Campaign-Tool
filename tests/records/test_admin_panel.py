@@ -22,7 +22,7 @@ from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.ledger import store
 from tests.approval_signing import Signer
-from tests.records.export_console import console_for, serve_export
+from tests.records.export_console import console_for, exported, serve_export
 from tests.records.test_console_copy import visible_text
 
 REPO = Path(__file__).resolve().parents[2]
@@ -129,7 +129,7 @@ class Base(unittest.TestCase):
         kw.setdefault("as_of", AS_OF)
         kw.setdefault("system", False)
         kw.setdefault("run_report_path", self.project / "report.json")
-        return ap.load_dashboard(self.project, RUN, **kw)
+        return ap.load_dashboard(**{"project": self.project, "run_id": RUN, **kw})
 
 
 def journal(project):
@@ -364,8 +364,6 @@ class ServerCase(Base):
 
 
 class LiveFormTests(ServerCase):
-    on_project = "test_get_page"
-
     def test_get_page_has_token_forms_and_security_headers(self):
         status, headers, body = self.http.send("GET", "/dashboard?action=approve&id=x", headers={"Content-Length": None,
                                                                                    "Content-Type": None})
@@ -431,7 +429,6 @@ class LiveFormTests(ServerCase):
 
 
 class NextStepsPageTests(ServerCase):
-    on_project = "test_page_has"
     KINDS = (("next-social-post", "social"), ("next-site-update", "site"), ("next-followup-probe", "followup"))
 
     def setUp(self):
@@ -516,12 +513,13 @@ class NextStepsPageTests(ServerCase):
         self.assertEqual(self.server.kept(), before)
 
     def test_static_render_has_the_sections_and_no_forms_or_token(self):
-        html = ap.render_dashboard(self.load())
+        model = self.load(**exported(self, self.project, RUN))
+        html = ap.render_dashboard(model)
         self.assertEqual({"social", "site", "followup"} - parse(html).ids, set())
         self.assertIn("BODY-next-site-update", html)
         self.assertNotIn("<form", html)
         self.assertNotIn("csrf", html)
-        page = ap.render_next_steps(self.load())
+        page = ap.render_next_steps(model)
         self.assertNotIn("<form", page)
         self.assertNotIn("csrf", page)
         self.assertIn("This is a read-only copy. Nothing can be changed here.", page)
@@ -572,7 +570,7 @@ class NextStepsPageTests(ServerCase):
         self.assertNotIn("Approve or turn down each one", html)  # the box says "Read each one, then approve it ..."
         # Nearest allowed: a kind with only a decided suggestion keeps its section (0 waiting) and folded card;
         # the other kinds, with none, have no section.
-        decided = [dict(d, status="rejected", reason="not now") for d in self.load()["queue"]["drafts"]
+        decided = [dict(d, status="rejected", reason="not now") for d in self.load(**exported(self, self.project, RUN))["queue"]["drafts"]
                    if d["kind"] == "next-social-post"][:1]
         self.assertEqual(len(decided), 1)
         page = ap.render_next_steps({"queue": {"state": "ok", "drafts": decided}}, csrf_token="t")
