@@ -279,8 +279,8 @@ class SeededReplayTests(unittest.TestCase):
         self.assertEqual(detail["pages"], sorted(e2e_proof.PAGES))
         project = self.tmp / "out" / "items" / "project"
         outcomes = project / "run-outputs" / report["run_id"] / "outcomes"
-        queue, run = project / "approvals" / "queue.jsonl", project / "run-report.json"
-        saved = project / "reports" / (report["run_id"] + ".json")
+        queue, run = project / "approvals" / "queue.jsonl", project.parent / "runtime" / "run-report.json"
+        saved = run.parent / "reports" / (report["run_id"] + ".json")
         items = e2e_proof._items(project, report["run_id"], raw, run)
         server = e2e_proof._build_server(project, report["run_id"], str(run), None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)

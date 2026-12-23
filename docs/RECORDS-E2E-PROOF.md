@@ -130,7 +130,7 @@ owner approval or the wrapper deployment, reads no live config, and does not mak
 | digest_gates | digest gates run | none |
 | outputs | inventory, classification, policy comparison, gap proposals, follow-up drafts, next steps | `project/run-outputs/<run>/outcomes/*.json`, `project/approvals` |
 | next_steps | social post, website diff and follow-up probe are queued (warns, not fails, if the message has no gap) | `project/approvals` |
-| telegram_text | summary text written to a file, never sent | `telegram-summary.txt`, `project/run-report.json`, `project/reports/<run>.json` |
+| telegram_text | summary text written to a file, never sent | `telegram-summary.txt`, `project/run-report.json`, `runtime/run-report.json`, `runtime/reports/<run>.json` |
 | console | the message, each attachment, each step's status, each finding, each stated date and each draft stand on their page (see below); a Deny POST writes the decision and sends nothing | `console/*.html` |
 
 Reports: `proof-report.json` and `proof-report.md` (stage table, seconds per stage, output files, manual steps, unread originals).

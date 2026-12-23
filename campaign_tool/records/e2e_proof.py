@@ -648,10 +648,10 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
                                                arrival_summary=summary)
         text = notify_text.compose(report, "records", 0)
         (base / "telegram-summary.txt").write_text(text + "\n", encoding="utf-8")
-        (project / "reports").mkdir(mode=0o700)  # a real run keeps each report there too; the page of one run reads it
-        for path in (project / "run-report.json", project / "reports" / (run_id + ".json")):
-            path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        state["report"] = str(project / "run-report.json")
+        (runtime / "reports").mkdir(mode=0o700)  # as a real run keeps them, outside the project: /run reads reports/
+        state["report"] = str(runtime / "run-report.json")
+        for path in (project / "run-report.json", state["report"], runtime / "reports" / (run_id + ".json")):
+            Path(path).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         return "ok", None, {"lines": len(text.splitlines()), "sent": False}
 
     def console():
@@ -703,7 +703,8 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
         if state.get("followup"):
             line.run("followups", lambda: _followup_check(project, run_id, state["followup"]), [])
         line.run("next_steps", next_steps_check, ["project/approvals"])
-        line.run("telegram_text", telegram_text, ["telegram-summary.txt", "project/run-report.json", "project/reports/%s.json" % run_id])
+        line.run("telegram_text", telegram_text, ["telegram-summary.txt", "project/run-report.json", "runtime/run-report.json",
+                                                    "runtime/reports/%s.json" % run_id])
         line.run("console", console, ["console"])
     finally:
         if env_old is None:
