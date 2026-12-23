@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Flock verify: a different-family verifier's confirm/downgrade/reject per finding -> PUBLIC-OK.csv, QUESTIONS.md.
   start RUNDIR --provider P --model M  |  --check RUNDIR  |  finish RUNDIR [--golden CSV]  |  current RUNDIR [--golden CSV]
+  finish ... --marked FINDINGS_SHA256 VERIFY_SHA256  (finish reads exactly these bytes of the two tables, or writes nothing)
   current RUNDIR [--golden CSV] --json  (one flock-verify-current-v1 document: per-output state, symlink, rows; counts; errors)
   diff OLD NEW [--json]  (two runs of one agency: added/removed/changed findings, public-ok lost/gained; read-only)
   matrix RUNDIR... --out DIR  (each agency's latest run, finished -> COMPARE-MATRIX.csv, topic x agency ratings for flock_report.py region)
 Exit 1 = errors, 2 = usage, 3 = family refusal (equal, missing or unknown); for diff, 3 = a public-ok row was lost; matrix: 1 for every refusal.
 Prints ids, labels and counts only.
 start/finish RUNDIR must lie outside the repository."""
-import argparse, contextlib, csv, importlib.util, io, json, os, re, sys, tempfile
+import argparse, contextlib, csv, hashlib, importlib.util, io, json, os, re, sys, tempfile
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
@@ -47,17 +48,27 @@ def write(path, text):
         with contextlib.suppress(OSError): os.unlink(tmp)
         raise
 
-def rows(path):
-    return [r for r in compare.read_csv(path)[1:] if any(c.strip() for c in r)] if path.is_file() else []
+class Moved(Exception): pass  # a table is not the bytes the F4 mark rests on
 
-def load(run):
+def read(path, want=None):  # with want, the records come from the very bytes that were hashed, so no later writer counts
+    if want is None:
+        return compare.read_csv(path) if path.is_file() else []
+    data = path.read_bytes() if path.is_file() else b""
+    if hashlib.sha256(data).hexdigest() != want:
+        raise Moved(path.name)
+    return list(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline="")))
+
+def rows(path, want=None):
+    return [r for r in read(path, want)[1:] if any(c.strip() for c in r)]
+
+def load(run, marked=(None, None)):
     errs, agency = ["findings: " + e for e in compare.check(run)[0]], run.parents[1]
-    findings = [dict(zip(compare.HEADER, (c.strip() for c in rec))) for rec in rows(run / "FINDINGS.csv")]
+    findings = [dict(zip(compare.HEADER, (c.strip() for c in rec))) for rec in rows(run / "FINDINGS.csv", marked[0])]
     facts_path = agency / "FACTS.csv"
     facts = {r["fact_id"]: r for _, r in compare.facts_tool.load(facts_path, agency.name)[1]} if facts_path.is_file() else {}
     vendors = [(r["value"] + " " + r["verbatim_quote"]).lower() for r in facts.values() if r["fact_type"] == "vendor"]
     vigilant = any("vigilant" in v or "motorola" in v for v in vendors) and not any("flock" in v for v in vendors)
-    table = compare.read_csv(run / "VERIFY.csv") if (run / "VERIFY.csv").is_file() else []
+    table = read(run / "VERIFY.csv", marked[1])
     if not table or table[0] != HEADER:
         return errs + ["row 1: VERIFY.csv header is missing or wrong"], findings, facts, {}
     by_id, verify, rank = {f["finding_id"]: f for f in findings}, {}, compare.RANK
@@ -101,8 +112,8 @@ def start(run, provider, model):
     write(run / "VERIFY.csv", ",".join(HEADER) + "\n")
     return print("started verify run") or 0
 
-def outputs(run, golden):  # (errs, PUBLIC-OK.csv text, QUESTIONS.md text, counts) that finish would write now
-    errs, findings, facts, verify = load(run)
+def outputs(run, golden, marked=(None, None)):  # (errs, PUBLIC-OK.csv text, QUESTIONS.md text, counts) that finish would write now
+    errs, findings, facts, verify = load(run, marked)
     final = [(n, dict(f, rating=verify[f["finding_id"]]["new_rating"])) for n, f in enumerate(findings, 2)
              if not errs and verify[f["finding_id"]]["verdict"] != "reject"]
     errs += compare.golden_errors(golden, final) if golden and not errs else []
@@ -122,8 +133,11 @@ def outputs(run, golden):  # (errs, PUBLIC-OK.csv text, QUESTIONS.md text, count
     csv.writer(out, lineterminator="\n").writerows(public)
     return [], out.getvalue(), "\n".join(questions) + "\n", (len(public) - 1, len(questions) - 1, rejected)
 
-def finish(run, golden):
-    errs, public, questions, counts = outputs(run, golden)
+def finish(run, golden, marked=(None, None)):
+    try:
+        errs, public, questions, counts = outputs(run, golden, marked)
+    except Moved as exc:
+        return print("finish refused: %s is not what F4 was marked on\nerrors=1" % exc) or 1
     if errs or any((run / name).exists() for name in ("PUBLIC-OK.csv", "QUESTIONS.md")):
         errs = errs or ["finish refused: PUBLIC-OK.csv or QUESTIONS.md already exists"]
         return print("\n".join(errs + ["errors=%d" % len(errs)])) or 1
@@ -279,10 +293,11 @@ def main(argv=None):
     parser.add_argument("rundir", nargs="?")
     for name in ("--check", "--golden", "--provider", "--model"):
         parser.add_argument(name)
+    parser.add_argument("--marked", nargs=2, help="finish only: sha256 of FINDINGS.csv and of VERIFY.csv")
     parser.add_argument("--json", action="store_true", help="current only: one flock-verify-current-v1 document")
     args = parser.parse_args(argv)
     target = args.check if not args.command else args.rundir
-    if not target or (args.json and args.command != "current") or (args.check and (args.command or args.rundir or args.golden or args.provider or args.model)) or \
+    if not target or (args.marked and args.command != "finish") or (args.json and args.command != "current") or (args.check and (args.command or args.rundir or args.golden or args.provider or args.model)) or \
             (args.command == "start" and (args.golden or not (args.provider or "").strip() or not (args.model or "").strip())) or \
             (args.command in ("finish", "current") and (args.provider or args.model)):
         parser.error("usage: start RUNDIR --provider P --model M | --check RUNDIR | finish RUNDIR [--golden CSV] | current RUNDIR [--golden CSV]")
@@ -296,7 +311,7 @@ def main(argv=None):
         if args.command == "start":
             return start(run, args.provider, args.model.strip())
         if args.command == "finish":
-            return finish(run, args.golden)
+            return finish(run, args.golden, args.marked or (None, None))
         if args.command == "current":
             return current(run, args.golden, args.json)
         errs, _, _, verify = load(run)

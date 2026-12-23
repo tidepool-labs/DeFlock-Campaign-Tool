@@ -158,9 +158,11 @@ def plan(c, sid, state):  # -> (steps, stdout capture); a step is ("run", argv) 
     if sid == "f4-start":
         who = (mk.get("provider", ""), mk.get("model", ""))
         return [("identity", RUN / "VERIFY.json", *who), t("flock_verify.py", "start", RUN, "--provider", who[0], "--model", who[1])], None
-    if sid == "f4-finish":
+    if sid == "f4-finish":  # finish takes only the findings and verdicts the f4 mark rests on, whoever writes in between
+        f4 = (state["stages"].get("f4") or {}).get("mark") or {}
+        marked = (f4.get("findings") or wrote(c, state), f4.get("files", {}).get(str(RUN / "VERIFY.csv"), ""))
         return [("aside", RUN / "PUBLIC-OK.csv"), ("aside", RUN / "QUESTIONS.md"), t("flock_verify.py", "--check", RUN),
-                t("flock_verify.py", "finish", RUN, *golden)], None
+                t("flock_verify.py", "finish", RUN, *golden, "--marked", *marked)], None
     return {"inventory": ([m("inventory.py", cfg, FO)], None), "logs": ([m("log_summary.py", cfg, FO)], None),
             "roster": ([m("roster_summary.py", cfg, FO, c["roster"])], None), "ocr-logs": ([m("ocr_log_counts.py", cfg, FO, *c["ocr"])], None),
             "facts-build": ([m("facts_build.py", cfg, FO, TOOLS / "flock_facts.py", *sorted(FO.glob("drafts/*.yaml")))], None),
@@ -211,6 +213,8 @@ def out_ok(c, i, rel, h):  # an output holds if its bytes are as recorded; a fac
     path = root(c, i) / rel
     return fhash(path) == h or (IDS[i] == "facts-import" and re.fullmatch(r"store/agencies/[^/]+/FACTS\.csv", rel) is not None and facts_tool.projection_sha256(path) == h)
 def txn_pending(c, sid): return sid == "facts-import" and any(c["FO"].glob("store/agencies/*/.FACTS-TXN.json"))
+def wrote(c, state):  # FINDINGS.csv as f3-write recorded it; "" when it has no such record
+    return ((state["stages"].get("f3-write") or {}).get("outputs") or {}).get(str((c["RUN"] / "FINDINGS.csv").relative_to(c["CO"])), "")
 def f4_stands(c, state):  # F4 is marked for these findings and by this verifier: other tool bytes do not start it again; stage f4 asks about VERIFY.csv
     done, run = state["stages"], c["RUN"]
     mark, who = ((done.get(sid) or {}).get("mark") for sid in ("f4", "verify"))
@@ -385,7 +389,7 @@ def mark(c, sid, provider, model):
     state["stages"][sid] = {"status": "marked", "fp": fp, "outputs": files, "rc": None, "at": at,
                             "mark": {"provider": provider, "model": model, "family": provider, "files": files, "fp": fp, "at": at}}
     if sid == "f4":  # what these verdicts are about: f3-write's recorded bytes, not a second read another writer could change
-        state["stages"][sid]["mark"]["findings"] = state["stages"]["f3-write"]["outputs"][str((c["RUN"] / "FINDINGS.csv").relative_to(c["CO"]))]
+        state["stages"][sid]["mark"]["findings"] = wrote(c, state)
     save(c, state)
     print("marked %s files=%d" % (sid, len(files)))
     return 0

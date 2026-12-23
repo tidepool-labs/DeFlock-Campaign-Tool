@@ -195,6 +195,40 @@ class FlockReviewVerifyTest(unittest.TestCase):
             self.assertEqual((code, table.read_bytes()), (1, verdicts), out)
             self.assertIn("stage f4-start failed rc=1", out)
 
+    def test_another_writer_between_the_f4_mark_and_finish_writes_nothing(self):
+        engine = self.tmp / "engine"
+        shutil.copytree(ROOT / "tools", engine / "tools")
+        (engine / "campaign_tool").symlink_to(ROOT / "campaign_tool", target_is_directory=True)
+        golden, tool_copy = engine / "tests/fixtures/flock/morrobay-golden.csv", engine / "tools/flock_verify.py"
+        golden.parent.mkdir(parents=True)
+        shutil.copyfile(FIX / golden.name, golden)
+        source, main = tool_copy.read_text(), 'if __name__ == "__main__":'
+        with patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py"):
+            config, p, _, _ = self.reach_verify()
+            self.write_verify(p)
+            self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 3)
+            shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
+            self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+            kept = (p["out"] / "REVIEW-STATE.json").read_bytes()
+            for name, old, new in (("FINDINGS.csv", SAID, OTHER), ("VERIFY.csv", b"\n", b"\r\n")):
+                with self.subTest(name):  # the writer strikes after the runner's last look, as finish's --check step runs
+                    table = p["RUN"] / name
+                    before = table.read_bytes()
+                    hook = ("if sys.argv[1:2] == ['--check']:\n    other = Path(sys.argv[2]) / %r\n"
+                            "    other.write_bytes(other.read_bytes().replace(%r, %r))\n") % (name, old, new)
+                    tool_copy.write_text(source.replace(main, hook + main))
+                    code, out = tool("run", config, full=True)
+                    self.assertIn("stage f4-finish failed rc=1", out)
+                    self.assertNotEqual(table.read_bytes(), before)
+                    self.assertIn("%s is not what F4 was marked on" % name, (p["out"] / ".review/logs/f4-finish.log").read_text())
+                    self.assertEqual([(p["RUN"] / n).exists() for n in ("PUBLIC-OK.csv", "QUESTIONS.md")], [False, False])
+                    table.write_bytes(before)
+                    (p["out"] / "REVIEW-STATE.json").write_bytes(kept)
+            tool_copy.write_text(source)
+            self.assertEqual(tool("run", config, full=True)[0], 0)
+            self.assertTrue((p["RUN"] / "PUBLIC-OK.csv").is_file())
+
     def test_cached_report_invalidates_when_inventory_becomes_analysis_only(self):
         config, p, code, out = self.reach_verify()
         self.assertEqual(code, 3, out)
