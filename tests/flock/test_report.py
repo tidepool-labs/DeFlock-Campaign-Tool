@@ -127,6 +127,25 @@ class FlockReportTest(unittest.TestCase):
         self.assertEqual((report / ".SOURCES.json.tmp").read_text(), "stale")
         self.assertEqual({stat.S_IMODE((report / n).lstat().st_mode) for n in ("REPORT-DRAFT.md", "SOURCES.json")}, {0o600})
 
+    def test_review_file_cites(self):  # a claim row with no fact and no rule cites its review file and line, never the text
+        row = "SC-04,claim,SC-ACC-1,Sample City ALPR policy,2026-01-01,4.5,claim,sharing,The policy lists each outside agency with access,met," \
+              "Twelve outside agencies have query access.,F-76dbe8a9b4ac,1001,1001 p3,,,no,"
+        refs = lambda other: {"edit": lambda text, _: text.replace(row, row.replace("SC-ACC-1", "").replace("F-76dbe8a9b4ac", "")
+                                                                  .replace("1001 p3,,", "1001 p3,%s," % other))}
+        config, p = self.stage(**refs("facts/priorreview/minutes.txt#L12~quoted words stay out;see:SC-01"))
+        code, out = build(config)
+        self.assertEqual(code, 0, out)
+        text, sources, _ = self.outputs(p)
+        entry = next(e for e in sources if e["kind"] == "file")
+        self.assertEqual(entry["label"], "Review file minutes.txt")
+        bullet = next(line for line in text.splitlines() if "lists each outside agency" in line)
+        self.assertTrue(bullet.endswith("[%d line 12]" % entry["n"]), bullet)
+        self.assertNotIn("quoted words stay out", text + json.dumps(sources))
+        config, p = self.stage(**refs("see:SC-01"))  # no file reference: still no cite, still refused
+        code, out = build(config)
+        self.assertEqual(code, 1, out)
+        self.assertIn("row SC-04: bullet has no cite\n", out)
+
     def test_withholding(self):
         config, p = self.stage()
         self.assertEqual(build(config)[0], 0)

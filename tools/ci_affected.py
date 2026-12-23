@@ -24,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # These modules are not also run by broad source discovery.
 OWNERS = {
     'records-wp5': 'catalog_stage catalog_stage_drift ledger_catalog pipeline_composition',
-    'records-recovery': 'recovery publication_review_bridge',
     'records-runner': 'mail_delta runner export_proof runner_wp1_overlay runner_reliability',
     'records-extraction': 'extraction_routes extraction_ledger extraction_validation ocr_closed_cas workbook_policy extraction_inherited_budget reconciliation_crash_composition',
     'records-detectors': 'detectors detector_persistence',
@@ -33,7 +32,7 @@ OWNERS = {
     'records-run': 'runtime publish publish_authority proposal_provenance context_revision context_runtime native_extract rehearse_ocr t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
     'records-portal': 'portal_intake portal_legacy_approval',
 }
-PERMANENT = {'records-wp5', 'records-recovery'}
+PERMANENT = {'records-wp5'}
 SOURCE_OWNERS = {
     'tests.records.test_' + suffix: owner
     for owner, suffixes in OWNERS.items() for suffix in suffixes.split()
@@ -455,7 +454,7 @@ def self_test():
     assert select(['app/alpha.py', 'unknown'], graph, modules) == modules
     assert owner('tests.records.test_detectors', 'full') == 'records-detectors'
     assert owner('tests.records.test_detectors', 'pr') == 'offline'
-    assert owner('tests.records.test_recovery', 'pr') == 'records-recovery'
+    assert owner('tests.records.test_catalog_stage', 'pr') == 'records-wp5'
     with tempfile.TemporaryDirectory() as directory:
         paths = {}
         for name, body in {'app.alpha': 'VALUE = 1', 'app.beta': 'from .alpha import VALUE',

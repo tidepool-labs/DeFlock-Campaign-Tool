@@ -77,7 +77,7 @@ _MODULES = {
         records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.response_items records.outcomes.factsheets records.outcomes.gap_proposals records.outcomes.reading records.outcomes.register records.outcomes.timeline
         records.outcomes.textstate records.outcomes.unmatched records.pipeline_health records.project_init records.portal.download records.portal.engine records.portal.ledger_adapter
         records.portal.store records.console_apply records.console_journal records.console_manual_events records.console_phone records.public_packets records.packet_changes records.packet_staging records.public_updates records.publish records.recovery.backup
-        records.recovery.backup_v2 records.recovery.publication records.quiescence_audit records.records_backup records.daily_backup records.rehearsal_receipt records.review_bundle
+        records.recovery.backup_v2 records.quiescence_audit records.records_backup records.daily_backup records.rehearsal_receipt
         records.holds records.campaign_readiness
         records.run records.run_orchestrator records.run_stages records.runner.canonical_mail records.runner.core
         records.runner.export_proof records.runtime records.understanding.cli""",
@@ -265,10 +265,6 @@ MODULE_FUNCTIONS = {
     'records.packet_staging': ('stage',),  # AGE-744: one G-signed packet -> private proposal files + ledger rows, then publish.approve/publish to a private staging dir; nothing sent or made public
     'records.recovery.backup': ('backup', 'copy_exact', 'restore', 'snapshot_ledger', 'write_new',),
     'records.recovery.backup_v2': ('_snapshot_quiescent', 'backup_v2', 'restore_v2',),
-    'records.recovery.publication': (
-        'PublicationOutbox.__init__', 'PublicationOutbox.execute', 'PublicationOutbox.lock',
-        'atomic_public_artifact'
-    ),
     'records.rehearse_arrival': ('_claim', '_render', 'run.write_stamp',),  # synthetic stamp snapshot, claim and render outputs in the explicit sandbox only
     'records.rehearsal_receipt': ('write',),  # Synthetic receipt only, written privately to an explicit output directory.
     'records.rehearse': ('_run_driver',),  # Synthetic receipt only, inside its fresh private sandbox.
@@ -292,7 +288,6 @@ MODULE_FUNCTIONS = {
     'records.rehearse_extract': ('_Rehearsal._extract', '_Rehearsal._save', '_Rehearsal._write', '_Rehearsal.no_sends', 'run',),  # synthetic mail, extract stage results and no-send counts in the sandbox only
     'records.rehearse_ocr': ('_Rehearsal._write', '_Rehearsal.native_page_not_counted_as_ocr', '_Rehearsal.no_sends', '_Rehearsal.ocr_page_bound', '_Rehearsal.save_mail', '_Rehearsal.tools_ready', '_raster', 'run',),  # synthetic scan, real OCR receipt of fictional words, page methods and no-send counts in the sandbox only
     'records.rehearse_adoption': ('_fenced', '_flip', '_marker',),  # sandbox marker, child audit hook inside the sandbox, one flipped byte of the synthetic export
-    'records.review_bundle': ('_locked', '_new',),
     'records.run': (
         'Pipeline.stage_catalog', 'root_lock'
     ),

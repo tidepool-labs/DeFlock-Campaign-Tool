@@ -240,7 +240,6 @@ class WorkflowContract(unittest.TestCase):
             'records.yml': {'affected': tuple(f'affected ({n})' for n in range(5)),
                             'offline': ('offline (3.12)',), 'pin-guard': ('pin-guard',)},
             'records-release.yml': {'package': ('package (3.12)',)},
-            'records-recovery.yml': {'recovery-composition': ('recovery-composition (3.12)',)},
             'records-wp5.yml': {'wp5': ('wp5 (3.12)',)},
         }
         producers_seen = set()

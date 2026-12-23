@@ -14,10 +14,6 @@
       "app_id": 15368
     },
     {
-      "context": "recovery-composition (3.12)",
-      "app_id": 15368
-    },
-    {
       "context": "intake (3.12)",
       "app_id": 15368
     },
@@ -67,14 +63,6 @@
     },
     {
       "context": "records-queue (3.13)",
-      "app_id": 15368
-    },
-    {
-      "context": "recovery-composition (3.11)",
-      "app_id": 15368
-    },
-    {
-      "context": "recovery-composition (3.13)",
       "app_id": 15368
     },
     {
