@@ -428,7 +428,8 @@ class ReviewTests(ServerCase):
         copy = {"state": "placed", "message_id": "<copy 1@example.test>"}
         for row in ({**copy, "revision": self.row()["revision"] - 1}, {**copy, "state": "failed", "code": "x"}, {"state": "placed"}):
             self.write_mail_rows(md.JOURNAL, md.SCHEMA, [row])
-            self.assertNotIn("mid:", self.get()[2])
+            status, _, page = self.get()
+            self.assertEqual((status, "mid:" in page), (200, False), row)
         for state in ("placed", "found_existing"):
             self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{**copy, "state": state}])
             page = self.get()[2]
