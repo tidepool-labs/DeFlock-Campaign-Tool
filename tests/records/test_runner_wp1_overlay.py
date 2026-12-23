@@ -174,7 +174,6 @@ class WP1OverlayTests(unittest.TestCase):
             self.assertEqual(row['message_id'],str(parsed.get('Message-ID')).strip() if parsed.get('Message-ID') else None)
     def test_native_mail_collision_rolls_back_all_new_canonical_rows(self):
         from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-        import json
         backend=CanonicalMailBackend(self.fixture.delta.root,self.fixture.delta.out,self.db)
         self.fixture.invoke(backend=backend)
         with self.store.ledger(self.db) as c:
@@ -249,7 +248,6 @@ class WP1OverlayTests(unittest.TestCase):
     def test_mid_enrollment_failure_rolls_back_message_occurrence_and_projection(self):
         from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
         from campaign_tool.records.runner.adapters import LegacyIntakeBackend
-        import json
         scope=self.fixture.scopes[0];receipt=self.fixture.receipt(scope,64)
         legacy=LegacyIntakeBackend(self.fixture.delta.root,self.fixture.delta.out)
         value=legacy.preserve(receipt,'synthetic-account',scope,64)
