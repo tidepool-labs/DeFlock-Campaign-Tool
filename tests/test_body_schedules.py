@@ -73,6 +73,8 @@ class FormatTests(Base):
         self.assertEqual([r["body"] for r in rows], ["B Council", "Zed", "b council"])
         self.assertEqual(rows[2]["ordinals"], [1, 3, "last"])
         self.assertEqual(load_body_schedules(document(), today=TODAY), [])
+        self.assertEqual(load_body_schedules(document(row()), today=TODAY), [row()])  # every field comes back
+        self.refused({"schedules": []}, "schema_version")
         self.assertEqual(load_body_schedules(document(row(checked_on="2000-01-01")), today=TODAY)[0]["checked_on"],
                          "2000-01-01")  # an old date is valid (and stale)
 
