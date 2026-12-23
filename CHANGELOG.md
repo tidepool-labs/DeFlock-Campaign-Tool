@@ -7,6 +7,8 @@
 - The console's System health and Oversight pages judge the update schedule from the same host
   snapshot and timer calendar as the health check. They no longer report a planned update as not
   started when it ran. The console unit carries the calendar; render and install it again.
+- Every reader of a run report (console, health check, message, go-live rows, tools) also takes one with six stages: sync,
+  adoption, portal, extract, outputs, notify. The run still writes eight, and any other list is refused as before.
 - Remove 44 go-live tools that nothing starts: rehearsals, evidence adapters and gate
   helpers of the go-live in autumn 2026. The tag `archive-golive-tools-1222` keeps the last
   version with all of them. `records rehearse` and `records golive-next` offer what is left.

@@ -463,6 +463,8 @@ Run report
 
 `schemas/records-run-report-v1.json`, validated by
 `campaign_tool.records.run_report.validate_run_report` before every write.
+A run writes eight stages. Every reader also takes a report with exactly sync,
+adoption, portal, extract, outputs and notify, in that order, and no other list.
 It holds only enums, counts, codes and timestamps. The orchestrator writes it
 with the notify stage `skipped` / `NOTIFY_PENDING`. The notify step then
 sets that stage to `ok`, or to `fail` with `NOTIFY_<REASON>` and
@@ -628,7 +630,7 @@ external network.
 `python3 tools/stage_stale_check.py check --reports reports/ --now <UTC>` reads the run
 reports only (no ledger, no clock) and alerts `stale:<stage>` when a stage was stuck (input,
 no output), failed or skipped/stubbed in each of the last `--runs` (default 3, minimum 2)
-scheduled runs; idle stages (no input) never alert. It also flags no scheduled report for
+scheduled runs; idle stages (no input) never alert, nor does a stage that one of those reports does not have. It also flags no scheduled report for
 36 h, an invalid or unparseable newest report and duplicate run ids. Exit 3 alerts, 0 none,
 1 untrusted. It complements `records pipeline-health`. Scheduling it and delivering its alerts beyond
 stdout or `--json-out` are separate operator decisions; it installs and sends nothing.

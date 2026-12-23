@@ -220,7 +220,7 @@ def extra_criteria(report, baseline, prior, replay):
     prior_outcomes = outcome_counts(prior) if prior is not None else {}
     current_g = code_counts(report["needs_g"])
     prior_g = code_counts(prior["needs_g"]) if prior is not None else {}
-    extract = report["stages"][4]
+    extract = next(s for s in report["stages"] if s["name"] == "extract")
     refused = sum(o["count"] for o in extract.get("outcomes", []) if o["code"] == "EXTRACT_NOT_ACCEPTED")
     return [
         row(budget is not None and report["duration_seconds"] < budget - 120,

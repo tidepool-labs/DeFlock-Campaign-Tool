@@ -610,7 +610,7 @@ def record_notify_outcome(report, sent, reason=None, seconds=None):
 
 
 def notify_pending(report):
-    stage = report["stages"][-1]
+    stage = next(s for s in report["stages"] if s["name"] == "notify")
     return stage["status"] == "skipped" and stage["error_code"] == "NOTIFY_PENDING"
 
 

@@ -64,7 +64,9 @@ def read_reports(directory):  # [(bytes, parsed-or-None)]; a missing directory g
 
 
 def classify(report, name):
-    stage = next(s for s in report["stages"] if s["name"] == name)
+    stage = next((s for s in report["stages"] if s["name"] == name), None)
+    if stage is None:  # a report of six stages has no delta and no digest_gates: nothing stopped there
+        return "absent"
     if stage["status"] == "fail":
         return "failed"
     if stage["status"] == "skipped" or any(i["code"] == STUB_CODE and i["stage"] == name for i in report["needs_g"]):
@@ -130,7 +132,7 @@ def check(loaded, now, runs):
         window = scheduled[-runs:]
         for name in STAGES:
             kinds = [classify(r, name) for r in window]
-            if any(k in ("produced", "idle") for k in kinds):
+            if any(k in ("produced", "idle", "absent") for k in kinds):
                 continue
             counts = Counter(KIND_OF[k] for k in kinds)
             kind = max(TIE_ORDER, key=lambda k: (counts[k], -TIE_ORDER.index(k)))
