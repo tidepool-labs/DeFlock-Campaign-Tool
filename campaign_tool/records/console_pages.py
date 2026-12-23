@@ -16,7 +16,7 @@ from types import MappingProxyType
 EXISTING_PATHS = frozenset({
     "/", "/agency", "/automation", "/board", "/calendar", "/calendar.ics",
     "/dashboard", "/documents", "/findings/review", "/jobs", "/manual-event",
-    "/next-steps", "/ocr-review", "/oversight", "/packets", "/public-updates",
+    "/ocr-review", "/oversight", "/packets", "/public-updates",
     "/redactions", "/review", "/send", "/settings", "/site-prs",
     "/approvals/approve", "/approvals/edit", "/approvals/phone-approve", "/approvals/reject", "/phone-approve.js",
     "/findings/review/approve", "/findings/review/reject", "/message-links/relink",

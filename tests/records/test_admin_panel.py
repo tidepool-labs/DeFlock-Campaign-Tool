@@ -1,26 +1,25 @@
-"""Local records dashboard: six sources, read-only loads, loopback forms that only touch the approval queue."""
+"""The records console: its command line, its server, the approval forms and the page Next steps."""
 import hashlib
 import json
 import os
 import re
 import socket
-import sqlite3
-import stat
 import subprocess
 import sys
 import tempfile
 import threading
 from tests.records.reviewed_mail import reviewed_mail
 import unittest
-from contextlib import closing
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
 
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
+from campaign_tool.records import console_page_next_steps as steps, console_snapshot
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.ledger import store
+from campaign_tool.records import console_layout as layout
 from tests.approval_signing import Signer
 from tests.records.export_console import console_for, exported, serve_export
 from tests.records.test_console_copy import visible_text
@@ -125,12 +124,6 @@ class Base(unittest.TestCase):
         self.report()
         return self.draft()
 
-    def load(self, **kw):
-        kw.setdefault("as_of", AS_OF)
-        kw.setdefault("system", False)
-        kw.setdefault("run_report_path", self.project / "report.json")
-        return ap.load_dashboard(**{"project": self.project, "run_id": RUN, **kw})
-
 
 def journal(project):
     path = project / "approvals" / "queue.jsonl"
@@ -143,140 +136,6 @@ def tree_state(project):
         if p.is_file() and p.suffix != ".sqlite":
             out[str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
-
-
-class ReadTests(Base):
-    def test_all_six_sources_and_run_provenance(self):
-        self.full()
-        html = ap.render_dashboard(self.load())
-        self.assertEqual({"mail", "documents", "stages", "findings", "deadlines", "drafts"} - parse(html).ids, set())
-        for needle in ("msg-1", "EXTRACT_ERROR", "AWAITING_OCR", "Camera logs are not enclosed.", "caltrans",
-                       "GATE_REVIEW_REQUIRED", "2026-11-30", RUN,
-                       "reply-extension draft"):
-            self.assertIn(needle, html)
-        # one message, one attachment, three originals: counts are not conflated
-        self.assertIn("Messages in ledger: 1", html)
-        self.assertIn("Documents in ledger: 3", html)
-        self.assertIn("<td>1</td>", html)
-        for leaked in (HDR_MARK, "private-name.pdf", "/home/x"):
-            self.assertNotIn(leaked, html)
-        self.assertNotIn("<form", html)
-        self.assertIn("Static snapshot — decisions unavailable", html)
-
-    def test_reads_never_mutate(self):
-        self.full()
-        before = tree_state(self.project)
-        with closing(sqlite3.connect(self.ledger)) as con:
-            dump = "\n".join(con.iterdump())
-        with mock.patch.object(aq, "approve", side_effect=AssertionError), \
-                mock.patch.object(aq, "add_draft", side_effect=AssertionError), \
-                mock.patch.object(subprocess, "run", side_effect=AssertionError), \
-                mock.patch.object(socket.socket, "connect", side_effect=AssertionError):
-            for _ in range(2):
-                ap.render_dashboard(self.load())
-        with closing(sqlite3.connect(self.ledger)) as con:
-            self.assertEqual("\n".join(con.iterdump()), dump)
-        self.assertEqual(tree_state(self.project), before)
-        missing = Path(self.tmp.name) / "nowhere"
-        model = ap.load_dashboard(missing, RUN, as_of=AS_OF, system=False)
-        self.assertEqual(model["ledger"]["code"], "ledger_missing")
-        self.assertFalse(missing.exists())
-
-    def test_partial_sources_fail_independently(self):
-        self.full()
-        self.report().write_text("{truncated", encoding="utf-8")
-        model = self.load()
-        self.assertEqual(model["report"]["code"], "report_invalid_json")
-        self.assertEqual(model["ledger"]["state"], "ok")
-        self.assertEqual(len(model["queue"]["drafts"]), 1)
-        # a mismatched run report is stale, not healthy
-        doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
-        doc["run_id"] = "run_20260102T060000Z_0a1b2c3d"
-        self.write(self.project / "report.json", doc)
-        self.assertEqual(self.load()["report"]["code"], "report_run_mismatch")
-        # corrupt queue disables actions but keeps the rest visible
-        self.queue.write_bytes(b"{not json}\n")
-        html = ap.render_dashboard(self.load(), csrf_token="t")
-        self.assertIn("queue_invalid", html)
-        self.assertNotIn("<form", html)
-        self.assertIn("msg-1", html)
-        # DF2222-02: a denied queue write is its own admitted code, not coerced to a format fault, and has its sentence
-        with mock.patch.object(ap.console_snapshot.LiveSource, "queue_rows", side_effect=aq.ApprovalQueueError("queue_unwritable")):
-            denied = self.load()
-        self.assertEqual(denied["queue"], {"state": "unavailable", "code": "queue_unwritable"})
-        self.assertNotIn("<form", ap.render_dashboard(denied, csrf_token="t"))
-        self.assertEqual(ap.console_layout.unavailable_note("Suggested drafts", "queue_unwritable"),
-                         "Suggested drafts: unavailable. The list of drafts could not be saved. Ask the team to "
-                         "check it.")
-        # AGE-3184 RETURN at a963a4c3: the failed writer may be the records runner and the store is the private
-        # list of drafts, not the mail Drafts folder, so the words name neither a folder nor an access change.
-        unwritable = ap.console_layout.reason("queue_unwritable").lower()
-        for wrong in ("folder", "access", "console cannot", "records system"):
-            self.assertNotIn(wrong, unwritable)
-        self.assertNotEqual(unwritable, ap.console_layout.reason("queue_io").lower())  # saving, not reading
-        # bad inputs per source
-        target = self.outputs / "received-items.json"
-        for bad in ('{"a":1,"a":2}', '{"schema":"records-received-item-v1","items":[NaN]}', '"\\ud800"'):
-            target.write_text(bad, encoding="utf-8")
-            self.assertEqual(self.load()["received"]["code"], "received_invalid_json", bad)
-        target.write_bytes(b"\xff\xfe")
-        self.assertEqual(self.load()["received"]["code"], "received_invalid_json")
-        target.write_bytes(b" " * (ap.MAX_JSON + 1))
-        self.assertEqual(self.load()["received"]["code"], "received_oversize")
-        target.unlink()
-        os.mkfifo(target)
-        self.assertEqual(self.load()["received"]["code"], "received_unsafe_path")
-        target.unlink()
-        real = self.write(self.project / "real.json", {})
-        target.symlink_to(real)
-        self.assertEqual(self.load()["received"]["code"], "received_unsafe_path")
-        self.assertEqual(self.load(run_report_path=self.project / "absent.json")["report"]["code"], "report_missing")
-        # ledger schema failure
-        self.ledger.write_bytes(b"not sqlite")
-        self.assertEqual(self.load()["ledger"]["state"], "unavailable")
-        self.assertEqual(len(self.load()["queue"]["state"]), len("unavailable"))
-
-    def test_unreadable_directories_are_per_source_diagnostics(self):
-        self.full()
-        locked = self.project / "run-outputs"
-        os.chmod(locked, 0)
-        self.addCleanup(os.chmod, locked, 0o700)
-        model = self.load()
-        self.assertEqual(model["received"]["code"], "received_unreadable")
-        self.assertFalse(model["run_outputs_present"])
-        self.assertEqual(model["ledger"]["state"], "ok")
-
-    def test_missing_run_is_unavailable_not_empty(self):
-        self.build_ledger()
-        html = ap.render_dashboard(self.load(run_report_path=None))
-        self.assertIn("run_outputs_missing", html)
-        self.assertIn("received_missing", html)
-        self.assertIn("Run report: not configured", html)
-
-    def test_deadlines_use_existing_semantics(self):
-        self.full()
-        html = ap.render_dashboard(self.load())
-        # dates stated in received mail: passed first, never a legal deadline
-        self.assertLess(html.index("Earlier date."), html.index("We will reply by November 30."))
-
-    def test_untrusted_plaintext_and_accessibility(self):
-        self.full()
-        self.write(self.outputs / "received-items.json", {
-            "schema": "records-received-item-v1", "run_id": RUN, "diagnostics": [],
-            "items": [{"item_id": sha(1), "agency_id": "<script>a</script>", "request_id": "r", "kind": "x",
-                       "findings": [{"rating": "gap", "page": 1,
-                                     "quote": '<img src="https://evil.invalid/x"> javascript:alert(1)'}]}]})
-        html = ap.render_dashboard(self.load(), csrf_token="tok")
-        p = parse(html)
-        self.assertNotIn("script", p.tags)
-        self.assertNotIn("img", p.tags)
-        self.assertFalse([a for a in p.attrs if a.startswith("on")])
-        self.assertEqual(len(p.forms), 2)
-        self.assertIn("&lt;/textarea&gt;&lt;script&gt;", html)
-        self.assertEqual(html.count("</textarea>"), 2)  # signature + edit only; draft text stays inert
-        self.assertIn("focus-visible", html)
-        self.assertIn('aria-label="Dashboard sections"', html)
-        self.assertEqual({i.split("-")[0] for i in p.ids if "-" in i}, {"rej", "ed"})
 
 
 class Http:
@@ -350,9 +209,10 @@ class ServerCase(Base):
         ident = self.draft_row["id"]
         aq.approve(self.project, ident, {"kind": "ssh", "signature": self.signer.sign(aq.approval_payload(self.project, ident))})
 
-    def form_revision(self, ident=None, path="/dashboard"):
-        """The expected_revision a real GET of ``path`` puts in this draft's one edit form (a captured page)."""
+    def form_revision(self, ident=None, path=None):
+        """The expected_revision a real GET of ``path`` (its own page) puts in this draft's one edit form (a captured page)."""
         ident = ident or self.draft_row["id"]
+        path = path or "/review?id=" + ident
         status, _, page = self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
         self.assertEqual(status, 200)
         forms = [f for f in re.findall(r'<form method="post" action="/approvals/edit">.*?</form>', page, re.S)
@@ -365,15 +225,16 @@ class ServerCase(Base):
 
 class LiveFormTests(ServerCase):
     def test_get_page_has_token_forms_and_security_headers(self):
-        status, headers, body = self.http.send("GET", "/dashboard?action=approve&id=x", headers={"Content-Length": None,
-                                                                                   "Content-Type": None})
+        bare, before = {"Content-Length": None, "Content-Type": None}, self.server.kept()
+        self.assertEqual(self.http.send("GET", "/?action=approve&id=" + self.draft_row["id"], headers=bare)[0], 200)
+        status, headers, body = self.http.send("GET", "/review?id=" + self.draft_row["id"], headers=bare)
         self.assertEqual(status, 200)
         self.assertIn(self.tok, body)
         self.assertEqual(headers["cache-control"], "no-store")
         self.assertIn("default-src 'none'", headers["content-security-policy"])
         self.assertEqual(headers["x-content-type-options"], "nosniff")
         self.assertEqual(headers["referrer-policy"], "same-origin")
-        self.assertEqual(self.row()["status"], "pending")
+        self.assertEqual((self.row()["status"], self.server.kept()), ("pending", before))
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
     def test_decision_pages_preserve_same_origin_browser_posts(self):
@@ -466,11 +327,17 @@ class NextStepsPageTests(ServerCase):
         self.assertIn("all their requests", html)
         self.assertIn("<dt>Request</dt><dd>agency-wide</dd>", html)  # the raw value, under Technical details
         self.assertEqual(sum(1 for f in parse(html).forms if f["action"] == "/approvals/reject"), 3)
-        self.assertEqual(sum(1 for f in parse(html).forms if f["action"] == "/approvals/approve"), 3)
-        self.assertIn('href="/next-steps"', self.get("/dashboard")[2])
+        approve = re.findall(r'<form[^>]* action="/approvals/approve".*?</form>', html, re.S)
+        self.assertEqual(len(approve), 3)
+        for form, (kind, _) in zip(approve, self.KINDS):  # the text and version that were read are what is approved
+            self.assertIn('name="expected_revision" value="0"', form)
+            self.assertIn('name="body" value="BODY-%s"' % kind, form)
+        self.assertIn('href="/next-steps"', self.get("/")[2])
         before = journal(self.project)
         self.get()
         self.assertEqual(journal(self.project), before)  # GET never creates or changes drafts
+        with mock.patch.object(console_snapshot.SnapshotSource, "review_context", side_effect=ValueError):
+            self.assertEqual(self.get()[2], html)  # a letter in the queue that cannot be read is not this page's matter
 
     def test_approve_and_deny_return_to_the_page_and_change_status(self):
         social, site, followup = (self.steps[kind]["id"] for kind, _ in self.KINDS)
@@ -512,17 +379,59 @@ class NextStepsPageTests(ServerCase):
         self.assertEqual(self.http.send("POST", "/next-steps")[0], 404)
         self.assertEqual(self.server.kept(), before)
 
-    def test_static_render_has_the_sections_and_no_forms_or_token(self):
-        model = self.load(**exported(self, self.project, RUN))
-        html = ap.render_dashboard(model)
-        self.assertEqual({"social", "site", "followup"} - parse(html).ids, set())
-        self.assertIn("BODY-next-site-update", html)
-        self.assertNotIn("<form", html)
-        self.assertNotIn("csrf", html)
-        page = ap.render_next_steps(model)
+    def drafts(self):
+        """What the page gets to read of the project's drafts."""
+        where = exported(self, self.project, RUN)
+        return steps._load_queue(where["project"], where["source"])
+
+    def test_a_read_only_copy_has_the_sections_and_no_forms_or_token(self):
+        page = steps.render_next_steps({"queue": self.drafts()})
+        self.assertEqual({"social", "site", "followup"} - parse(page).ids, set())
+        self.assertIn("BODY-next-site-update", page)
         self.assertNotIn("<form", page)
         self.assertNotIn("csrf", page)
         self.assertIn("This is a read-only copy. Nothing can be changed here.", page)
+
+    def test_a_list_that_cannot_be_read_says_its_code_and_offers_no_form(self):
+        # DF2222-02: each code the queue or the export gives is said as it is, not coerced to a format fault; one it
+        # does not know, and a failing disk, become a known one. None of them leaves a form on the page.
+        codes = ("queue_invalid", "queue_io", "queue_unwritable", "unknown_id", "invalid_transition", "approval_required",
+                 "invalid_draft", "invalid_actor", "source_invalid", "source_conflict", "console_model_missing",
+                 "console_model_invalid", "console_model_mismatch")
+        for error, code in (*((aq.ApprovalQueueError(code), code) for code in codes),
+                            (aq.ApprovalQueueError("<b>other</b>"), "queue_invalid"), (OSError("/x"), "queue_io")):
+            with self.subTest(error=repr(error)):
+                source = mock.Mock()
+                source.queue_rows.side_effect = error
+                unread = steps._load_queue(self.project, source)
+                self.assertEqual(unread, {"state": "unavailable", "code": code})
+                page = steps.render_next_steps({"queue": unread}, csrf_token="t")
+                self.assertIn("Approval queue: unavailable (%s)." % code, page)
+                self.assertNotIn("<form", page)
+        self.assertEqual(layout.unavailable_note("Suggested drafts", "queue_unwritable"),
+                         "Suggested drafts: unavailable. The list of drafts could not be saved. Ask the team to "
+                         "check it.")
+        # AGE-3184 RETURN at a963a4c3: the failed writer may be the records runner and the store is the private
+        # list of drafts, not the mail Drafts folder, so the words name neither a folder nor an access change.
+        unwritable = layout.reason("queue_unwritable").lower()
+        for wrong in ("folder", "access", "console cannot", "records system"):
+            self.assertNotIn(wrong, unwritable)
+        self.assertNotEqual(unwritable, layout.reason("queue_io").lower())  # saving, not reading
+
+    def test_a_suggestion_with_markup_stays_text(self):
+        bad = 'Hello\n</textarea><script>alert(1)</script> "q" <img src="https://evil.invalid/x" onerror=x>'
+        (row,) = [d for d in self.drafts()["drafts"] if d["kind"] == "next-social-post"]
+        row = dict(row, body=bad, agency_id=bad, payload=bad,
+                   evidence={"why": bad, "proposals": [{"type": bad, "page": 1, "quote": bad, "item_id": bad}]})
+        for status in ("pending", "rejected"):
+            page = steps.render_next_steps({"queue": {"state": "ok", "drafts": [dict(row, status=status, reason=bad, actor=bad)]}},
+                                           csrf_token="tok")
+            found = parse(page)
+            self.assertEqual({"script", "img"} & set(found.tags), set())
+            self.assertFalse([a for a in found.attrs if a.startswith("on")])
+            self.assertIn("&lt;/textarea&gt;&lt;script&gt;", page)
+            self.assertEqual(len(found.forms), 2 if status == "pending" else 0)
+            self.assertEqual(page.count("</textarea>"), len(found.forms) // 2)  # the signature's own; the text stays inert
 
     def test_next_steps_in_plain_words_with_one_main_button(self):
         # Contract (AGE-3184, G 12-12): /next-steps speaks plain words with one main button to the first suggestion
@@ -532,7 +441,7 @@ class NextStepsPageTests(ServerCase):
         # "policy_gap on page 3, record <64 hex>" and "Approve (approved-to-publish only)".
         from tests.records.test_console_copy import banned_words
         html = self.get()[2]
-        self.assertIn("<h1>Next steps</h1>", html)  # e2e_proof finds the page by this heading
+        self.assertIn("<h1>Next steps</h1>", html)
         self.assertIn("<h2>3 suggestions wait for you</h2>", html)
         self.assertEqual(html.count('class="task-primary"'), 1)
         self.assertIn('class="task-primary" href="#step-1">Read the first one</a>', html)
@@ -547,14 +456,14 @@ class NextStepsPageTests(ServerCase):
         self.assertNotIn("approved-to-publish only", html)
         # the fixture's own bodies and reasons (BODY-next-site-update, WHY-...) carry the kind code on purpose
         self.assertEqual([w for w in banned_words(html) if not w.startswith(("BODY-", "WHY-"))], [])
-        unread = ap.render_next_steps({"queue": {"state": "unavailable", "code": "queue_io"}}, csrf_token="t")
+        unread = steps.render_next_steps({"queue": {"state": "unavailable", "code": "queue_io"}}, csrf_token="t")
         self.assertIn("<h2>The suggestions could not be read</h2>", unread)  # never "Nothing needs you"
         self.assertNotIn("Nothing needs you", unread)
         self.assertNotIn("0 waiting", unread)
         self.assertIn("Approval queue: unavailable (queue_io)", unread)  # the code, folded
         self.assertEqual(banned_words(unread), [])
         self.assertNotIn("Not known", visible_text(unread))  # the box says it once; no empty sections repeat it
-        empty = ap.render_next_steps({"queue": {"state": "ok", "drafts": []}}, csrf_token="t")
+        empty = steps.render_next_steps({"queue": {"state": "ok", "drafts": []}}, csrf_token="t")
         self.assertIn("<h2>Nothing needs you</h2>", empty)
         self.assertNotIn('class="task-primary"', empty)
         # AGE-3184 live 12-15: no "Social media posts: 0 waiting / No suggested posts." x3 under "Nothing needs you".
@@ -566,23 +475,23 @@ class NextStepsPageTests(ServerCase):
         for page in (empty, unread):
             self.assertNotIn("Approving records", page)
             self.assertNotIn("Approve or turn down each one", page)
-        self.assertIn(ap.NEXT_CAVEAT, html)
+        self.assertIn(steps.NEXT_CAVEAT, html)
         self.assertNotIn("Approve or turn down each one", html)  # the box says "Read each one, then approve it ..."
         # Nearest allowed: a kind with only a decided suggestion keeps its section (0 waiting) and folded card;
         # the other kinds, with none, have no section.
-        decided = [dict(d, status="rejected", reason="not now") for d in self.load(**exported(self, self.project, RUN))["queue"]["drafts"]
+        decided = [dict(d, status="rejected", reason="not now") for d in self.drafts()["drafts"]
                    if d["kind"] == "next-social-post"][:1]
         self.assertEqual(len(decided), 1)
-        page = ap.render_next_steps({"queue": {"state": "ok", "drafts": decided}}, csrf_token="t")
+        page = steps.render_next_steps({"queue": {"state": "ok", "drafts": decided}}, csrf_token="t")
         self.assertIn("<h2>Social media posts: 0 waiting</h2>", page)
         self.assertEqual(page.count('class="task-list"'), 1)
         self.assertIn('<details class="fold">', page)
-        self.assertIn(ap.NEXT_CAVEAT, page)  # a decided card can read "Approved to post": still say nothing is posted
+        self.assertIn(steps.NEXT_CAVEAT, page)  # a decided card can read "Approved to post": still say nothing is posted
 
     def test_a_saved_choice_on_a_suggestion_keeps_its_status_and_is_never_promised(self):
         # AGE-3184 (sibling of the #2372 RETURN): the next records update can defer or refuse a saved choice (a stale
         # revision), so the card never says it "takes effect"; the card's own status stays first.
-        card = lambda note: ap._step_card({"kind": "next-followup-letter", "id": "d" * 64, "agency_id": "caltrans",
+        card = lambda note: steps._step_card({"kind": "next-followup-letter", "id": "d" * 64, "agency_id": "caltrans",
                                            "request_id": "agency-wide", "status": "pending",
                                            "body": "B", "evidence": {"wording": "template"}, "pending_apply": note},
                                           1, "approved-to-send", None)
@@ -597,7 +506,7 @@ class NextStepsPageTests(ServerCase):
 
     def test_who_approved_or_turned_down_a_suggestion_reads_as_the_address(self):
         # AGE-3184: a console sign-in is stored as "<email> via Access"; the card names the address only.
-        card = lambda **row: ap._step_card({"kind": "next-followup-letter", "id": "d" * 64, "agency_id": "caltrans",
+        card = lambda **row: steps._step_card({"kind": "next-followup-letter", "id": "d" * 64, "agency_id": "caltrans",
                                             "request_id": "agency-wide", "body": "B", "evidence": {}} | row,
                                            1, "approved-to-send", None)
         signed_in = ap.access_actor("owner@example.invalid")
@@ -627,7 +536,7 @@ class NextStepsPageTests(ServerCase):
 
 
 class MailboxPanelTests(ServerCase):
-    """The Mailbox cell and the optional post-approve placement hook (fake IMAP, nothing is sent)."""
+    """The optional post-approve placement hook and what the letter's page says of it (fake IMAP, nothing is sent)."""
     on_project = ("test_approve", "test_placement", "test_an_unconfirmed", "test_next", "test_without")
 
     def setUp(self):
@@ -664,8 +573,8 @@ class MailboxPanelTests(ServerCase):
         self.addCleanup(patch.stop)
 
     def page(self, server):
-        return Http(server.server_address[1]).send("GET", "/dashboard", headers={"Content-Length": None,
-                                                                        "Content-Type": None})[2]
+        return Http(server.server_address[1]).send("GET", "/review?id=" + self.draft_row["id"],
+                                                   headers={"Content-Length": None, "Content-Type": None})[2]
 
     def approve(self, server):
         ident = self.draft_row["id"]
@@ -675,19 +584,18 @@ class MailboxPanelTests(ServerCase):
         return Http(server.server_address[1]).post("/approvals/approve", {"body": self.row(ident)["body"], "expected_revision": str(self.row(ident)["revision"]), 
             "csrf_token": server.csrf_token, "id": ident, "signature": sig})
 
-    def test_approve_places_one_draft_and_the_cell_shows_it(self):
+    def test_approve_places_one_draft_and_the_page_says_so(self):
         server = self.start(mail_drafts_config=str(self.cfg))
-        self.assertNotIn("<dt>Mailbox</dt>", self.page(server))  # pending, nothing placed
+        self.assertNotIn("Drafts folder", visible_text(self.page(server)))  # pending, nothing placed
         status, headers, _ = self.approve(server)
         self.assertEqual((status, headers["location"]), (303, "/"))
         self.assertEqual(self.row()["status"], "approved")
         self.assertEqual(len(self.appended), 1)
         self.assertEqual((self.appended[0][0], self.appended[0][1]), ('"Drafts"', "(\\Draft)"))
         page = self.page(server)
-        self.assertIn("In Drafts (not threaded: thread_not_found)", page)
-        self.assertIn("Draft only. Nothing has been sent.", page)
-        self.assertIn(md.placements(self.project)[0]["fingerprint"], page)
-        self.assertIn('href="mid:rec-', page)
+        self.assertIn("Approved, not sent. A copy went to your Drafts folder.", page)
+        self.assertEqual([(p["state"], p["threaded"], p["thread_reason"]) for p in md.placements(self.project)],
+                         [("placed", False, "thread_not_found")])
         # replaying the same signature makes no second draft
         self.assertEqual(self.approve(server)[0], 303)
         self.assertEqual(len(self.appended), 1)
@@ -697,7 +605,7 @@ class MailboxPanelTests(ServerCase):
         self.assertEqual(self.approve(server)[0], 303)
         self.assertEqual(self.row()["status"], "approved")
         self.assertEqual(self.appended, [])
-        self.assertIn("Placement failed: config_unavailable", self.page(server))
+        self.assertIn("Approved, not sent. It is not in your Drafts folder yet (config unavailable).", self.page(server))
 
     def test_an_unconfirmed_placement_record_is_never_a_plain_success(self):
         """#2232 RETURN x5 (2): the Drafts APPEND ran and its journal row is committed, but the directory sync after
@@ -737,92 +645,34 @@ class MailboxPanelTests(ServerCase):
         self.assertEqual(self.row()["status"], "approved")
         self.place_mock.assert_not_called()
         self.assertFalse((self.project / "approvals" / "mail-drafts.jsonl").exists())
-        self.assertIn("Not placed yet", self.page(server))
-
-    def test_cell_for_each_journal_state(self):
-        ident = self.draft_row["id"]
-        self.approve_in_queue()
-        base = {"schema": md.SCHEMA, "queue_id": ident, "at": "2026-11-05T00:00:00Z"}
-        rev = self.row()["revision"]
-        rows = [dict(base, revision=rev, state="placed", message_id="<rec-x@c.example>", folder="Drafts",
-                     fingerprint="f" * 64, threaded=True, thread_reason=None),
-                dict(base, revision=rev - 1, state="superseded", superseded_by=rev)]
-        path = self.project / "approvals" / "mail-drafts.jsonl"
-        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        path.chmod(0o600)
-        page = ap.render_dashboard(self.load())
-        self.assertIn("In Drafts (threaded)", page)
-        self.assertIn("superseded by revision %d" % rev, page)
-        # an edited (pending) row says its earlier revision is in Drafts and that the new text is not placed
-        aq.edit(self.project, ident, "op", "newer text")
-        self.assertIn("is in Drafts; the edited text is not placed until it is approved",
-                      ap.render_dashboard(self.load()))
-        # a corrupt journal is a named, content-free diagnostic and does not hide the queue
-        path.write_text("{bad")
-        self.assertIn("journal_invalid", ap.render_dashboard(self.load()))
+        self.assertIn("Approved, not sent. We have not seen a copy in your Drafts folder yet.", self.page(server))
 
 
-class StaticAndCliTests(Base):
+class CommandLineTests(Base):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records", "panel", *args], cwd=REPO,
                               capture_output=True, text=True, timeout=120)
-
-    def test_static_render_cli_no_socket_or_actions(self):
-        self.full()
-        out = Path(self.tmp.name) / "snap.html"
-        args = ["--project", str(self.project), "--run-id", RUN, "--run-report", str(self.project / "report.json"),
-                "--as-of", AS_OF, "--no-system", "--render", str(out)]
-        done = self.run_cli(*args)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        first = out.read_bytes()
-        self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
-        html = first.decode()
-        self.assertRegex(html, r'</header><div class="data-age"[^>]*>'
-                         r'Live project data · Static snapshot rendered 16:00 PT, 2026-11-04</div>')
-        self.assertEqual(html.count('class="data-age"'), 1)
-        self.assertEqual({"mail", "documents", "stages", "findings", "deadlines", "drafts"} - parse(html).ids, set())
-        self.assertNotIn("<form", html)
-        self.assertNotIn("csrf", html)
-        self.assertNotIn("<textarea", html)
-        self.assertIn("Static snapshot — decisions unavailable", html)
-        for bound in ("1", "168"):
-            self.assertEqual(self.run_cli(*args, "--stale-hours", bound).returncode, 0)
-        self.assertEqual(out.read_bytes(), first)  # deterministic with fixed inputs
-        self.assertEqual([p.name for p in out.parent.iterdir() if p.name.startswith(".snap")], [])
-        # refusals leave sources and any existing output untouched
-        before = tree_state(self.project)
-        link = Path(self.tmp.name) / "link.html"
-        link.symlink_to(out)
-        fifo = Path(self.tmp.name) / "fifo.html"
-        os.mkfifo(fifo)
-        for target in (link, fifo, self.queue, self.project / "report.json",
-                       self.outputs / "received-items.json", self.ledger):
-            bad = self.run_cli(*args[:-1], str(target))
-            self.assertEqual(bad.returncode, 1, target)
-        self.assertEqual(tree_state(self.project), before)
-        self.assertEqual(out.read_bytes(), first)
-        linked = Path(self.tmp.name) / "d"
-        linked.symlink_to(self.tmp.name)
-        self.assertEqual(self.run_cli(*args[:-1], str(linked / "x.html")).returncode, 1)
 
     def test_help_and_invalid_args_do_no_io(self):
         done = self.run_cli("--help")
         self.assertEqual(done.returncode, 0)
         self.assertIn("docs/RECORDS-ADMIN-PANEL.md", done.stdout)
-        self.assertIn("--stale-hours", done.stdout)
+        self.assertIn("--export-root", done.stdout)
         missing = Path(self.tmp.name) / "nope"
-        for extra in (["--run-id", "../x"], ["--run-id", "."], ["--run-id", RUN, "--as-of", "2026-13-40"],
+        for extra in (["--run-id", "../x"], ["--run-id", "."],
                       ["--run-id", RUN, "--port", "99999", "--actor", "me"], ["--run-id", RUN],
                       ["--run-id", RUN, "--actor", "bad\x07", "--port", "9"]):
             bad = self.run_cli("--project", str(missing), *extra)
             self.assertEqual(bad.returncode, 2, extra)
         self.assertFalse(missing.exists())
         out = Path(self.tmp.name) / "snap.html"
-        for value in ("0", "169", "2.5"):
-            bad = self.run_cli("--project", str(missing), "--run-id", RUN, "--no-system",
-                               "--render", str(out), "--stale-hours", value)
-            self.assertEqual(bad.returncode, 2, value)
-            self.assertFalse(out.exists())
+        for option, value in (("--render", str(out)), ("--as-of", AS_OF), ("--stale-hours", "24"),
+                              ("--kit-root", str(missing))):  # went with the old overview page
+            self.assertNotIn(option, done.stdout)
+            bad = self.run_cli("--project", str(missing), "--run-id", RUN, "--no-system", option, value)
+            self.assertEqual(bad.returncode, 2, option)
+            self.assertIn("unrecognized arguments: %s %s" % (option, value), bad.stderr)
+        self.assertFalse(out.exists())
 
     def test_build_server_is_loopback_only(self):
         self.outputs.mkdir(parents=True)
@@ -839,7 +689,11 @@ class StaticAndCliTests(Base):
             for value in (0, 169, 2.5, "13", True):
                 with self.assertRaisesRegex(ap.PanelError, "stale_hours_invalid"):
                     serve_export(self.project, RUN, actor="me", stale_hours=value)
+            with self.assertRaisesRegex(ap.PanelError, "as_of_invalid"):
+                serve_export(self.project, RUN, actor="me", as_of="2026-13-40")
             bind.assert_not_called()
+        for value in (1, 168):
+            serve_export(self.project, RUN, actor="me", stale_hours=value).server_close()
 
 
 if __name__ == "__main__":

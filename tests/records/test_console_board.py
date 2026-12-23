@@ -169,6 +169,13 @@ class Boards(unittest.TestCase):
         self.assertIn("From a note added by someone</span>", cb._event_line(dict(event, source={"kind": "manual"}),
                                                                            "/documents"))
 
+    def test_a_sent_letter_links_to_its_mail(self):
+        source = {"kind": "outbox_receipt", "message_id": "<a b&c@example.test>"}
+        self.assertIn('From our <a href="mid:a%20b%26c@example.test">sent email</a></span>',
+                      cb._event_line({"type": "sent", "date": "2026-11-01", "source": source}, "/documents"))
+        self.assertEqual(cb._source(source, "/documents"),
+                         'message <a href="mid:a%20b%26c@example.test">&lt;a b&amp;c@example.test&gt;</a>')
+
     def test_the_same_dated_event_in_a_row_is_said_once_with_how_many_times(self):
         # AGE-3184 live 12-15: one agency's history said "Oct 29, 2026 Something arrived from them" 19 times in a row.
         arrived = {"type": "received", "date": "2026-10-29", "source": {"kind": "received_item"}}

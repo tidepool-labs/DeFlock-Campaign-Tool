@@ -29,7 +29,8 @@ GET_PATHS = (
     "/timeline", "/calendar", "/calendar.ics", "/asks", "/changes", "/decisions", "/documents", "/document", "/page",
     "/ocr-review", "/facts", "/comparison", "/packets", "/public-updates", "/site-prs", "/oversight", "/settings",
     "/holds", "/health", "/runs", "/run", "/coverage", "/automation", "/jobs", "/golive", "/stages", "/redactions",
-    "/manual-event", "/phone-approve.js", "/dashboard", "/motion")
+    "/manual-event", "/phone-approve.js", "/motion")
+GONE = {"/dashboard": "/"}  # an address of a page that left, and the page that opens instead
 POST_PATHS = (
     "/approvals/approve", "/approvals/reject", "/approvals/edit", "/approvals/edit-click-approve",
     "/approvals/phone-approve", "/message-links/relink", "/packets/approve", "/packets/reject",
@@ -47,7 +48,6 @@ MESSAGE, OTHER = "ab" * 32, "f" * 64
 PHONE = {"authenticator_data": "cGhvbmUtZGF0YQ", "client_data": "cGhvbmUtY2xpZW50", "signature": "cGhvbmUtc2lnbmF0dXJl"}
 LETTER = ("/approvals/edit Save edit", "/approvals/approve Approve. It is not sent. Sending is not set up on this console.",
           "/approvals/phone-approve Approve with phone", "/approvals/reject Turn down")
-OLD_VIEW = ("/approvals/reject Reject", "/approvals/edit Save edit", "/approvals/approve Approve (marks approved-to-send only)")
 UPDATE = ("/public-updates/retract Stop this update", "/public-updates/approve-line Approve this update")
 STOP = "/public-updates/kill Emergency stop: stop all posting and every update not yet posted"
 
@@ -181,7 +181,7 @@ class Routes(Console):
         before = self.kept()
         served = {method: {path for path in named if self.ask(method, path, fields)[0] != 404}
                   for method, fields in (("GET", None), ("POST", {}))}
-        self.assertEqual(served, {"GET": set(GET_PATHS), "POST": {*POST_PATHS, "/manual-event"}})  # the last one: see REFUSED
+        self.assertEqual(served, {"GET": {*GET_PATHS, *GONE}, "POST": {*POST_PATHS, "/manual-event"}})  # the last one: see REFUSED
         self.assertEqual({path for path, *_ in self.buttons()}, set(POST_PATHS))
         self.assertEqual(set(reads.GET_PATHS), set(GET_PATHS))  # the guard opens the same pages
         self.assertEqual(self.kept(), before)
@@ -205,8 +205,7 @@ class Routes(Console):
             "/ocr-review?id=" + "a" * 64 + "-1": ["/ocr-review/confirm Confirm this page", "/ocr-review/reject Reject this page"],
             "/packets": ["/packets/approve Approve", "/packets/reject Turn down", "/packets/reject Turn down"],
             "/public-updates": [*UPDATE, STOP],
-            "/redactions": ["/redactions/signoff Sign"],
-            "/dashboard": [*OLD_VIEW, *OLD_VIEW, *OLD_VIEW[:2], *OLD_VIEW]}
+            "/redactions": ["/redactions/signoff Sign"]}
 
     def test_every_button_is_on_its_page(self):
         want, sent = self.on_pages(), set()
@@ -240,7 +239,7 @@ class Routes(Console):
                     self.assertEqual((headers["Cache-Control"], headers["X-Content-Type-Options"]), ("no-store", "nosniff"))
                     self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
                     if path not in NOT_HTML:
-                        self.assertEqual(page.count("<h1"), 2 if path == "/dashboard" else 1)  # the old view is folded inside
+                        self.assertEqual(page.count("<h1"), 1)
                         self.assertEqual(page.count('<nav aria-label="Sections"'), 1)
                         self.assertNotIn("<i>PD", page)
                         self.assertNotIn("<script>alert", page)
@@ -291,6 +290,16 @@ class Routes(Console):
             page = self.get(target)
             self.assertNotIn("BEGIN SSH", page, target)
             self.assertNotIn(PHONE["signature"], page, target)
+
+    def test_the_address_of_a_page_that_left_opens_another(self):
+        for path, instead in GONE.items():
+            status, headers, page = self.ask("GET", path)
+            self.assertEqual((status, dict(headers)["Location"], page), (303, instead, ""))
+            self.assertIn(instead, GET_PATHS)
+            self.refused(403, "GET", path, host="other.example.test")
+            self.refused(403, "GET", path, signed=False)
+            for target in (*self.targets().values(), *self.pages):
+                self.assertNotIn('href="%s' % path, self.get(target), target)
 
     def test_refused_paths_and_values(self):
         for method, path, status in REFUSED:

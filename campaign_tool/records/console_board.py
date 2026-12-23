@@ -1008,8 +1008,7 @@ def _event_line(e, docs_href, times=1):
     source = e.get("source") or {}
     kind = source.get("kind")
     if kind == "outbox_receipt" and source.get("message_id"):
-        mid = str(source["message_id"])
-        where = 'our <a href="mid:%s">sent email</a>' % esc(urllib.parse.quote(mid.strip("<>"), safe="@"))
+        where = "our " + console_layout.mail_link(source["message_id"], "sent email")
     elif kind == "sent_mail":
         where = "our Sent folder"
     elif kind == "received_item":
@@ -1397,8 +1396,7 @@ def _plain_compare(line, rows):
 def _source(src, docs_href):
     kind = src.get("kind")
     if kind == "outbox_receipt" and src.get("message_id"):
-        mid = str(src["message_id"])
-        return 'message <a href="mid:%s">%s</a>' % (esc(urllib.parse.quote(mid.strip("<>"), safe="@")), esc(mid))
+        return "message " + console_layout.mail_link(src["message_id"], src["message_id"])
     if kind == "received_item":
         return 'received item <a href="%s">%s</a>' % (esc(docs_href), esc(src.get("item_id")))
     if kind == "sent_mail":

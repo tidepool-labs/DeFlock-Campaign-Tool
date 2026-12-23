@@ -1,14 +1,13 @@
 # Records admin panel (`records panel`)
 
-A private, local, stdlib-only dashboard over the records pipeline. It **sends nothing, publishes nothing and runs
+A private, local, stdlib-only console over the records pipeline. It **sends nothing, publishes nothing and runs
 nothing**. Approving a mail draft only marks it approved-to-send in the approval queue; a human sends separately.
 Review-copy approval is a draft-copy decision only, never permission to send or publish. It is
 not installed, enabled or started by this repository.
 
 ```sh
-records panel --project PROJECT --run-id RUN_ID [--run-report FILE] [--as-of YYYY-MM-DD] \
+records panel --project PROJECT --run-id RUN_ID [--run-report FILE] \
               [--port 8765] --actor LABEL [--timer-unit records-run.timer] [--no-system]
-records panel --project PROJECT --run-id RUN_ID ... --render out.html     # static snapshot, no socket
 ```
 
 ## Prepared export review context (CONDRAFT-03)
@@ -29,7 +28,7 @@ resolved shows **To: Not known yet / Email address: Not ready to email**; a miss
 citation list says **Sources not given**, not zero citations. A resolved recipient is
 not send authorization ("Found. You still send it yourself.").
 
-Home's queue index, dashboard queue and `/review?id=...` show every citation and
+Home's queue index and `/review?id=...` show every citation and
 its original/tracker type, locator, as-of, verification and supplied caveats outside
 the signing JSON, in plain words (AGE-3184): "Board minutes pp. 1-2. Public record.
 Checked, as of Dec 11, 2026." An unknown field is shown as given. The exact citation
@@ -246,19 +245,11 @@ site-PR review gates remain separate and unchanged.
 - `RUN_ID` must be a literal safe id; a missing run shows as unavailable, never as an empty success.
 - The page labels current ledger state and the selected run's outcomes as separate sources.
 
-## Sections (one page, `GET /`)
+## Pages and their sources
 
-| id | source |
-| --- | --- |
-| `mail` | ledger `mail_messages`; attachment counts only from ledger occurrences |
-| `documents` | ledger originals (corrected effective fields), per-document stage state, blocked stages by recorded cause, page state |
-| `stages` | validated run report (the eight orchestration stages, `needs_g` unchanged), canonical seven evidence stages, `schedule.health` (last run, status), timer state (`systemctl --user is-active`, read only) and disk |
-| `findings` | `run-outputs/RUN_ID/outcomes/received-items.json`: agency/request/item ids, page + quote, rule/policy refs, documentary rating |
-| `deadlines` | dates stated in received mail, passed first |
-| `drafts` | approval queue projection with audit line (last actor and time, revision, creation time) |
+[RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md) lists every page with its source and its buttons.
 
-Each source fails on its own with a fixed code (`ledger_missing`, `report_invalid_json`, `received_oversize`,
-`queue_invalid`, ...). Missing, skipped, held or unknown is never shown as passed. `gap` is documentary, not a legal
+Each source fails on its own with a fixed code (`queue_invalid`, `queue_io`, ...). Missing, skipped, held or unknown is never shown as passed. `gap` is documentary, not a legal
 finding; a blank findings list means none reported in that source and run, not compliance. Dates stated in mail
 are provisional and are not a legal deadline calculation. Mail text, quotes, reasons and drafts are escaped
 plain text; no document-supplied link is clickable. The panel reads no raw `.eml`, document bytes or portal links.
@@ -281,7 +272,7 @@ approval alone does not make a working draft ready to send.
 
 ## Review page
 
-Open a pending draft from Home or the dashboard's **Review** link at
+Open a pending draft from Home, Approve or the list of drafts at
 `/review?id=DRAFT_ID`. The page shows the full editable body, read-only placement
 headers (using the server's Drafts configuration), threading, attachment names,
 residue warnings and body-header line warnings. Attachment names are evidence
@@ -297,10 +288,10 @@ which is shown whole in the closed **Text to sign** box with the signing command
 A signature from before an edit is refused. No key is held here and approval does
 not send or publish. Approved/rejected drafts have a read-only body and no forms.
 Raw address and sender notes, the approval's project, update time, version and
-signature fingerprint also sit in closed **Technical details** boxes (AGE-3184).
+signature fingerprint also sit in closed **Technical details** boxes (AGE-3184). So does,
+while an approved letter waits in the Drafts folder, the link that opens that copy in your mail.
 **Back** returns Home. These forms use the existing decision routes and CSRF/Origin
-checks; only the literal `return=review` adds a new success redirect. Static
-`--render` output is unchanged and includes no editor.
+checks; only the literal `return=review` adds a new success redirect.
 
 ## Import one correspondence draft (queue only)
 
@@ -393,7 +384,7 @@ read timeout. Responses are `no-store` with a strict CSP; request logging is off
 `Host: admin.example.test` with POST `Origin: https://admin.example.test`. Loopback GETs remain available.
 In public mode only the public pair can POST. The hostname must be lowercase DNS with at least two labels; no port,
 path, query, fragment or trailing dot is accepted. Missing or duplicate Host/POST Origin is refused.
-The bind stays literal `127.0.0.1`; `--render` ignores this flag.
+The bind stays literal `127.0.0.1`.
 This is only safe behind Cloudflare Access with **cloudflared Access JWT validation**.
 `--access-config FILE` is required with `--public-origin` (and refused without it): an owner-only (0600, regular,
 non-symlink, at most 4096 bytes) JSON object with exactly `aud` (64 lowercase hex), `email` and `team_domain`
@@ -403,13 +394,6 @@ The console also requires `--access-keys FILE` for every public origin, includin
 It verifies the signature on every public GET and every POST. Loopback GETs are exempt.
 Keep all real values outside the repository. Preserve the original Origin header and existing CSRF and action checks.
 See “Hosted decisions” below for the file requirements.
-
-## Static snapshot
-
-`--render out.html` writes the same view with no forms, token or endpoint links, banner "Static snapshot — decisions
-unavailable". Output is owner-only 0600, replaced atomically in an existing symlink-free directory; it refuses
-symlink/FIFO outputs and any path that is a source file. `--no-system` skips the timer and disk checks for
-deterministic output.
 
 ## Errors
 
@@ -421,7 +405,7 @@ a missing CSRF token gets a plain "form expired" message with nothing echoed. Ot
 
 ## Next steps
 
-The `/next-steps` page lists recommended social, site and follow-up drafts with Approve and Deny; see [RECORDS-NEXT-STEPS.md](RECORDS-NEXT-STEPS.md). Static `--render` includes the same sections without forms.
+The `/next-steps` page lists recommended social, site and follow-up drafts with Approve and Deny; see [RECORDS-NEXT-STEPS.md](RECORDS-NEXT-STEPS.md).
 
 ### Manual events with a read-only snapshot
 
@@ -443,9 +427,8 @@ Public updates, Packets, and Drafts and next steps. On narrow screens the nav
 stacks above the page; overdue notices are bold red (on our records, not a legal finding).
 A short phone guide to every page, its sources, buttons and options is in [RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md). More: Changes (`GET /changes`) shows what is new in the selected run against the newest older installed export (or, live, the previous settled run), read-only. It opens on one count of changes with one "Open <agency>" button for the first agency whose request changed, then one collapsed box per section in plain words (Requests, Documents received, Statements in the records, Policy checks, Suggested follow-ups) with the raw rows under Technical details; a request is named by its number on that agency's page ("a request" when that page does not list it); run ids, times and counts sit under Run details.
 
-The old all-in-one `GET /dashboard` is retired from the navigation (AGE-3184 audit). It still answers 200 for old
-links, forms and `records e2e`: one box with one button to Home, and the old view folded whole, byte for byte, under
-Technical details for debugging. The static `--render` file keeps the old layout.
+The old all-in-one page `/dashboard` is gone. Its address opens Home (303), for a saved link and for a form of it that is
+still open in a browser; a decision made in such a form is saved as always.
 
 ## Jobs
 
@@ -536,8 +519,8 @@ notify/backstop reserve inside the unit timeout; a run or arrival follow-up that
 ### Serving an export (DFGL-16A)
 
 `records panel --export-root DIR --run-id auto --actor NAME` serves the export `DIR/current` points at; `--project` is not given.
-It is refused (`export_mode_invalid`, exit 2) with `--project`, `--run-id` other than `auto`, `--mail-drafts-config` or
-`--render`, and when `DIR` is not absolute, not owner-only 0700 or not its own `realpath` (a symlink). `--manual-events DIR2` is allowed
+It is refused (`export_mode_invalid`, exit 2) with `--project`, `--run-id` other than `auto` or
+`--mail-drafts-config`, and when `DIR` is not absolute, not owner-only 0700 or not its own `realpath` (a symlink). `--manual-events DIR2` is allowed
 only when `DIR2` is disjoint from `DIR`; without it the manual-event POST is refused like every other POST.
 
 **One export per request.** Each request reads `current` once (it must be exactly `exports/<name>`), opens `DIR`, `exports`, `<name>`
@@ -595,7 +578,7 @@ ask G to sign, with its `project:` line the live project id.
 
 **Pending apply.** On each request the journal is read (an unreadable or corrupt one answers 503 `journal_unavailable`; a half-written
 last line is ignored). Each entry of this project not listed in the pinned `EXPORT.json.applied_journal_ids` shows `pending apply: <action>`
-on its row (review, dashboard and next steps, packets, public updates); a later entry for the same target replaces the text, and every
+on its row (review, next steps, packets, public updates); a later entry for the same target replaces the text, and every
 entry stays in the journal. An entry in `EXPORT.json.apply_outcomes` as `{"refusal": "<code>"}` shows `not applied: <code>`. This survives
 export swaps because the journal lives outside the export. OFF and kill add that they take effect at the next apply (records run); for an
 immediate stop run `records public-updates off|kill --project <live project> --actor NAME` on the host that owns the project.
@@ -636,8 +619,7 @@ option the page says configuration is required. The approve form (pasted signatu
 `--export-root` and `--decisions-dir`; a POST needs the same origin, Access and CSRF checks as every decision, re-reads the finding and
 refuses a changed one (409) or a pending decision for it, and only appends a `finding_review` journal entry (nothing in ROOT is created or
 changed). Apply it with `records analysis-tick --root ROOT --from-journal J/decisions.jsonl` (see CON-FIND-1 in
-`docs/RECORDS-CONSOLE-APPROVALS.md`). `--render OUT.html --project P --run-id RUN --analysis-root ROOT` writes the same list with no form, token or
-submit URL; OUT must be outside ROOT.
+`docs/RECORDS-CONSOLE-APPROVALS.md`).
 
 ### Redaction sign-off (DF2007-08)
 

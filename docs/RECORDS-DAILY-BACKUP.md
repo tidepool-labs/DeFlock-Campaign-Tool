@@ -31,9 +31,10 @@ Exit 0 means the code ends in `_OK`. Only codes and counts are printed, never a 
 
 Credential names; `*.sqlite-shm`; `*.lock`; a database log (`-wal`, `-journal`) that is replayed into its database; the run copies `processing-v1/backups/<run>/{ledger,intake}.sqlite`; what a run builds
 again (`run-outputs/`, `run-report.json`, `processing-v1/runs/` without its `mail-seen-*.json`, `processing-v1/extract/extract-*/`);
-the folders of `outside.txt`. Everything else is copied, also a kind of file nobody knows yet (`new_kinds` counts those). Files
-outside the project come in when a database row names them with their hash, or with `--also` (a plain file, no database).
-Empty folders are not kept.
+the folders of `outside.txt`; a link that leads to a place in the project (rule `link`; that place is judged under its own name).
+Everything else is copied, also a kind of file nobody knows yet (`new_kinds` counts those). Files outside the project come in when
+a database row names them with their hash, or with `--also` (a plain file, no database). When a later run does not see the folder
+of such a row's file at all, that is no gap as long as a set has the bytes. Empty folders are not kept.
 
 ## Codes
 
@@ -49,8 +50,9 @@ Empty folders are not kept.
 | `...:also_database` | `--also` names a `*.sqlite`. Its log would stay behind; only plain files can come in this way |
 | `...:folders_overlap`, `...:path_unsafe` | DIR or NEW lies in the project (or the other way round), or a path is not absolute and plain |
 
-Gap codes: `missing`, `unreadable`, `changed` (the hash is not the one a name or a row gives), `not_a_file` (a link or special
-file), `path_unsafe`, `credential_named`, `hash_unknown` (a row names a file without its hash), `table_missing`, `database_damaged`.
+Gap codes: `missing`, `unreadable`, `changed` (the hash is not the one a name or a row gives), `not_a_file` (a special file, or
+a link that leads out of the project), `path_unsafe`, `credential_named`, `hash_unknown` (a row names a file without its hash),
+`table_missing`, `database_damaged`.
 
 ## Restore, step by step
 

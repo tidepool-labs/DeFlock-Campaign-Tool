@@ -785,7 +785,7 @@ With `BACKUP_DIR` these values are required, and one that is missing or does not
 | `BACKUP_HOST_DIR` | the backup folder on the host. The log is in `BACKUP_HOST_DIR-alerts` |
 | `RECORDS_ROOT` | must end in `processing-v1`; the folder that holds it is the project, mounted at `CONTAINER_PROJECT_DIR` |
 | `ANALYSIS_ROOT` (`--analysis-root`), `DECISIONS_DIR` | the two decision files |
-| `BACKUP_ROOTS` (optional) | `HOST:CONTAINER[,HOST:CONTAINER...]`: the folders outside the project that database rows name |
+| `BACKUP_ROOTS` (optional) | `HOST:CONTAINER[,HOST:CONTAINER...]`: the folders outside the project that database rows name. Without it a file there that no set has yet is a gap |
 
 **ATTENDED first use** (operator), in this order. Steps 1 to 3 come before the new unit is installed: on a host whose timer already
 runs, the next 06:10 would otherwise copy the whole legacy tree.
