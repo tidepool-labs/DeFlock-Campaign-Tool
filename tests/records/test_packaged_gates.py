@@ -70,8 +70,8 @@ class PackagedGateTests(unittest.TestCase):
         for value in (None, {"reviews": None}, {"approved": True}):
             with self.subTest(value=value):
                 self.assertEqual(ask(value), (1, "ValueError: input must be an array or object with reviews"))
-        # Reviews inside the finding count too and do not change what was reviewed; they hide no failed collection.
-        findings.write_text(json.dumps([{**fixture.f, "reviews": passing}]))
+        # Reviews inside the finding count too, and like its status they do not change what was reviewed; they hide no failed collection.
+        findings.write_text(json.dumps([{**fixture.f, "reviews": passing, "publication_status": "other", "gate_report": {}}]))
         self.assertEqual(ask([])[1]["ready"], 1)
         self.assertEqual(ask({"reviews": [], "collection_errors": ["synthetic"]})[1]["ready"], 0)
 

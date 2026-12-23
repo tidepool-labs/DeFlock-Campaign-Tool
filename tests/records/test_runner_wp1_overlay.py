@@ -286,5 +286,24 @@ class WP1OverlayTests(unittest.TestCase):
         subject=self.fixture.delta.receipt['original_eml']['sha256']
         blob=self.fixture.delta.out/'blobs'/subject;blob.chmod(0o600);blob.write_bytes(b'corrupt synthetic object')
         with self.assertRaises(ValueError):self.backend.preserve(receipt,'synthetic-account',scope,64)
+    def test_moved_store_keeps_its_accepted_proof_and_takes_no_invented_place(self):
+        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
+        out,item=self.fixture.delta.out,self.fixture.delta.receipt
+        self.fixture.invoke(backend=CanonicalMailBackend(self.fixture.delta.root,out,self.db))
+        moved=out.rename(out.with_name('moved-intake'))
+        with self.store.ledger(self.db) as c:
+            trigger=c.execute("SELECT sql FROM sqlite_master WHERE name='immutable_originals_update'").fetchone()[0]
+            c.execute('DROP TRIGGER immutable_originals_update')
+            c.execute('UPDATE originals SET storage_path=replace(storage_path,?,?)',(str(out),str(moved)))
+            c.execute('UPDATE occurrences SET evidence=replace(evidence,?,?)',(str(out),str(moved)))
+            c.execute(trigger);c.commit()
+        backend=CanonicalMailBackend(self.fixture.delta.root,moved,self.db)
+        for subject in (item['original_eml']['sha256'],item['attachments'][0]['sha256']):
+            context=backend._existing_preservation_context(subject);proof=context['preservation_evidence']
+            self.assertEqual(proof['storage_ref'],str(out/'blobs'/subject))
+            self.assertTrue(backend._validator(context))
+            forged=dict(proof,storage_ref='/synthetic/other/blobs/'+subject)
+            self.assertFalse(backend._validator(dict(context,preservation_evidence=forged)))
+            self.assertFalse(backend._validator(dict(context,preservation_evidence=forged,content=json.dumps(forged).encode())))
 
 if __name__=='__main__':unittest.main()
