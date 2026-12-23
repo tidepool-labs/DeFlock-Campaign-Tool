@@ -227,6 +227,16 @@ def pages(db):
         'FROM page_state WHERE needs_visual_review=1 ORDER BY original_sha256,page_no')]
 
 
+NATIVE_METHODS = ('legacy-intake:pdf', 'pypdf')  # the parser read the file's own text
+
+
+def scanned(db):
+    """The originals with a page that OCR read. Every PDF page carries the mark needs_visual_review; only its method says
+    how it was read. A page OCR skipped keeps the file's own text; a method we do not know counts as OCR."""
+    return {sha for sha, method, reason in db.execute('SELECT original_sha256,method,reason FROM page_state')
+            if method not in NATIVE_METHODS and reason != 'ocr_skipped_machine_text'}
+
+
 def pending(db, reviews):
     reviewed = {binding(r) for r in read_reviews(reviews)} | {binding(r) for r in read_corrections(reviews)}
     return [r for r in pages(db) if binding(r) not in reviewed]

@@ -74,9 +74,10 @@ visually reviewed)`, `(text state: <words>)`, or `(text state not recorded)` whe
 linked, oversize or invalid file is a `config:` error and nothing is written. Invalid means: not UTF-8 JSON of the
 `records-text-state-v1` shape, any record whose `sha256` is not unique lowercase 64-hex (even if no citation uses it), a
 duplicate member name at any depth, a `NaN`/`Infinity`/`-Infinity` token, or nesting beyond the parser limit. Extra
-members (`run_id`, `counts`) stay optional and ignored; an empty `records` list is valid. The label never changes which findings are
-included. Operators should point live report configs at the latest text-state file; without the key a report makes no
-claim about text state.
+members (`run_id`, `counts`, a record's `own_text`) stay optional and ignored; an empty `records` list is valid. The label
+never changes which findings are included. Point the config of a new review at the latest text-state file; without the key a
+report makes no claim about text state. Leave the config of a finished review alone: it belongs to every stage, so all of
+them would start again. To get newer words there, build from a copy of the config into another folder (`--out`).
 
 ## Store write lock
 
