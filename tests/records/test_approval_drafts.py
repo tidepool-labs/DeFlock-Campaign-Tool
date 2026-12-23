@@ -21,7 +21,6 @@ from unittest import mock
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import draft_templates as dt
 from campaign_tool.records import followup_engine, run_stages
-from campaign_tool import kit_track
 from tests.approval_signing import Signer
 from tests.test_records_run_stages import StageTestCase, synthetic_ledger
 
@@ -113,7 +112,7 @@ class RendererTests(Base):
 
     def test_denial_reuses_existing_template_constants(self):
         body = dt.render(item(2, "denial"))[1]
-        self.assertIn(kit_track.ASK_REST, body)
+        self.assertIn(dt.ASK_REST, body)
         self.assertIn("Send the parts of the requested records that are not exempt", body)
         self.assertIn("Draft only. Not legal advice.", body)
 

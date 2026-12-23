@@ -3,7 +3,7 @@
 `records backup-daily` copies a whole records project beside its working writers and proves the copy. It stops nothing,
 waits for no lock and only reads the project. The unit `records-backup-check` runs it every day at 06:10, and the System health
 page shows the last run and its age. A run that Docker did not start or that systemd ended leaves no row in the log. How the
-unit's last run ended stands in `DIR-alerts/last-run`, and no row is called good unless that says `success`. A host gets that with the steps under "Backup check" in
+unit's last run ended stands in `RUNTIME_DIR/backup/last-run`, and no row is called good unless that says `success`. A host gets that with the steps under "Backup check" in
 [the runtime README](../deploy/records-runtime/README.md): import the newest old set, read `outside.txt`, take the first set by hand,
 then the timer. The go-live proof still reads the attended sets of [RECORDS-BACKUP-OPERATIONS.md](RECORDS-BACKUP-OPERATIONS.md).
 
@@ -19,10 +19,10 @@ Exit 0 means the code ends in `_OK`. Only codes and counts are printed, never a 
 
 - `DIR/objects/<sha256>`: the bytes, equal bytes once. `DIR/sets/set-<utc>.json`: the private list of one set, with the path,
   hash, size and mode of each file, `gaps`, and `skipped` (what was left out, by which rule, and how many files).
-- `DIR-alerts/backup-digests.jsonl` (the LOG): one row per run. A set counts only with its row here. Rows of the import carry
-  `"imported": true`; System health passes over them.
-- `DIR-alerts/last-run`: how the unit's last run ended: `began` while it runs, then systemd's word (`success`, `exit-code`, `timeout`,
-  `signal`). A run by hand past the unit does not change it.
+- `DIR-alerts/backup-digests.jsonl` (the LOG): one row per run. A set counts only with its row here.
+- `RUNTIME_DIR/backup/` on the host belongs to the user of the unit, and System health reads it. `backup-digests.jsonl` has the row of
+  each run of the unit once more, out of reach for the user in the container. `last-run` says how the last one ended: `began` while it
+  runs, then systemd's word (`success`, `exit-code`, `timeout`, `signal`). An import or a run by hand changes neither.
 - `DIR-alerts/outside.txt`: the legacy folders that are left out on purpose, one name per line. Only folders: a file is copied
   even when its name stands there. Without this file nothing is left out as legacy.
 - Nothing deletes a set or an object. BYTES is the space that must stay free: twice the `MIN_FREE_BYTES` of the engine.
@@ -42,7 +42,7 @@ Empty folders are not kept.
 | `BACKUP_OK` | whole and checked |
 | `BACKUP_GAPS` | the set exists, but a file is missing or damaged, in the project or in the set; a decision file that did not arrive whole counts too. The paths are under `gaps` in the list |
 | `BACKUP_IMPORTED` | an old set, brought over whole by `tools/import_backup_v2.py`. If it had gaps, the answer is `BACKUP_GAPS` |
-| `BACKUP_FAILED:already_running` | another run holds the log. No row |
+| `BACKUP_FAILED:already_running` | another run holds the log. No row in the LOG |
 | `BACKUP_FAILED:disk_low` | too little space above BYTES. Nothing new is stored, older sets are whole |
 | `BACKUP_FAILED:project_never_quiet` | no moment without a change in 30 minutes. The next run tries again |
 | `...:object_damaged:<12 characters>` | that object rotted. Move it out of `DIR/objects`; the next run stores it again from the project |
@@ -67,7 +67,7 @@ Run this from a checkout of the engine, as a user who can read the backup folder
    ```
 
 2. Show the good sets, newest last. Take the last one from before the damage and compare the first 12 characters of its
-   `manifest_sha256` with what the Health page or the journal showed that day.
+   `manifest_sha256` with what the Health page showed that day, or with the row in `RUNTIME_DIR/backup/`.
 
    ```sh
    grep BACKUP_OK "$LOG"
@@ -101,7 +101,7 @@ Run this from a checkout of the engine, as a user who can read the backup folder
 The daily set needs nothing from here: the rendered unit holds its whole line, and `systemctl --user start
 records-backup-check.service` takes a set by hand. The line below is for the import, a restore and a drill. `HOST_` is a path on the
 machine, `C_` the path the live container uses (rows name files by it). Both backup folders exist, have mode 0700 and belong to
-CONTAINER_USER. HOST_CHECKOUT is a checkout of merged main.
+CONTAINER_USER. HOST_CHECKOUT is a checkout of merged main that others can read (`umask 022` before it is made).
 
 ```
 docker run --rm --init --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
@@ -116,5 +116,6 @@ docker run --rm --init --network none --read-only --tmpfs /tmp --cap-drop ALL --
   `tools/import_backup_v2.py --into C_BACKUP_DIR --set C_BACKUP_DIR/set-<utc> --floor TWICE_MIN_FREE`. The
   first import writes `outside.txt`; without it the first daily set copies the whole legacy tree. Read it before you go on.
   C_BACKUP_DIR must be the path the old rows name, else the answer is `digest_not_trusted`.
-- **Restore:** mount the folder that will hold NEW as `dst=/restore`. COMMAND is the one of step 3 with `--to /restore/NEW`.
+- **Restore:** mount a folder that belongs to CONTAINER_USER as `dst=/restore` (`docker exec -u CONTAINER_USER CONTAINER mkdir -m 0700`
+  makes one). COMMAND is the one of step 3 with `--to /restore/NEW`.
 - **Drill:** add `--mount type=bind,src=HOST_NEW/project,dst=C_PROJECT,readonly`. COMMAND is the one of step 5 with C_PROJECT.

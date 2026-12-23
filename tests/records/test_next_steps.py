@@ -9,7 +9,6 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool import social
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import next_steps as ns
 
@@ -126,7 +125,7 @@ class GeneratorTests(Base):
     def test_social_is_short_and_has_no_quote_name_of_person_or_contact(self):
         self.run_ns()
         text = self.rows()[ns.SOCIAL]["body"]
-        self.assertLessEqual(social.post_length(text, "x"), 280)
+        self.assertLessEqual(ns.post_length(text, "x"), 280)
         self.assertIn("Caltrans", text)
         self.assertIn(pid(101)[:12], text)  # the source record id
         self.assertNotIn("Camera logs", text)
@@ -136,7 +135,7 @@ class GeneratorTests(Base):
         self.write_proposals(doc(("ca-caltrans", "req-1", props)))
         self.run_ns()
         text = self.rows()[ns.SOCIAL]["body"]
-        self.assertLessEqual(social.post_length(text, "x"), 280)
+        self.assertLessEqual(ns.post_length(text, "x"), 280)
         self.assertIn("29 questions", text)
 
     def test_privacy_and_legal_claim_refusals_name_category_not_text(self):
@@ -325,6 +324,13 @@ class ProbeWordingTests(Base):
         self.assertEqual(report["skipped_low"], 2)
         probe = next(d for d in report["drafts"] if d["kind"] == ns.PROBE)
         self.assertEqual(probe["item_id"], "8699d1b68f36fc6d6896caf72e78f35420a54c2f48a53dd657af9809a13fe446")  # value before this change
+
+
+class PostLengthTests(unittest.TestCase):
+    def test_links_and_wide_letters_count_as_each_platform_counts_them(self):
+        link = "https://example.org/" + "x" * 100
+        self.assertEqual([ns.post_length("a " + link, name) for name in ("x", "mastodon", "bluesky")], [25, 25, 122])
+        self.assertEqual([ns.post_length("\u6f22", name) for name in ("x", "mastodon", "bluesky")], [2, 1, 1])
 
 
 if __name__ == "__main__":

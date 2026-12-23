@@ -1016,7 +1016,7 @@ class RendererTests(unittest.TestCase):
                          set(written) - {p.relative_to(plain).as_posix() for p in plain.rglob("*") if p.is_file()})
         for path in plain.rglob("*"):
             if path.is_file():
-                more = b" --backup-alerts-dir /srv/backups-alerts\n" if path.name == "records-console.service" else b"\n"
+                more = b" --backup-alerts-dir /srv/runtime/backup\n" if path.name == "records-console.service" else b"\n"
                 self.assertEqual(path.read_bytes().replace(b"--actor G\n", b"--actor G" + more),
                                  (with_dir / path.relative_to(plain)).read_bytes(), path.name)
         timer = (with_dir / "records-backup-check.timer").read_text().splitlines()
