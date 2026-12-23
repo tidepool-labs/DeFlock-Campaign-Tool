@@ -71,7 +71,7 @@ class PublishTests(unittest.TestCase):
         current = json.loads((self.staging / "current.json").read_bytes())
         self.assertEqual(current["proposals"][self.policy]["content_sha256"], result["content_sha256"])
         manifest = json.loads((self.staging / "releases" / result["version"] / "manifest.json").read_bytes())
-        self.assertEqual(manifest["action"], "publish")
+        self.assertEqual((manifest["schema"], manifest["action"]), ("records-staging-release-v2", "publish"))  # rollback reads no other
         self.assertIsNone(manifest["previous_version"])
         # Replay is a no-op.
         again = publish.publish(self.root, self.policy, staging=self.staging)

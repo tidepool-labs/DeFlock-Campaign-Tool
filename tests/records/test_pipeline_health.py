@@ -174,7 +174,7 @@ class CheckTests(Base):
     def test_all_ok(self):
         self.seed_history()
         report = self.assess()
-        self.assertEqual((report["state"], report["exit_code"]), ("ok", 0))
+        self.assertEqual((report["schema"], report["state"], report["exit_code"]), ("records-health-v1", "ok", 0))
         self.assertEqual(ph.status_line(report), "Run health: ok - last run 60 min ago, 0 waiting")
 
     def test_arrival_not_consumed(self):

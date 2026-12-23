@@ -229,7 +229,9 @@ class WP1PortalTests(unittest.TestCase):
         self.assertEqual(self.count('stage_state'),14)
         self.adapter.record_original(old,path)
         with self.store.ledger(self.database,readonly=True) as con:
-            self.assertNotEqual(con.execute('SELECT original_sha256 FROM portal_items').fetchone()[0],old['sha256'])
+            sha,state=con.execute('SELECT original_sha256,retrieval_status FROM portal_items').fetchone()
+            self.assertNotEqual(sha,old['sha256'])
+            self.assertEqual(state,'bytes_verified_stage_pending')
 
     def test_no_trusted_stage_adapter_no_promotion(self):
         self.fetch()
@@ -294,7 +296,7 @@ class WP1PortalTests(unittest.TestCase):
         with self.store.ledger(self.database,readonly=True) as con:
             self.assertEqual(dict(con.execute('SELECT * FROM originals WHERE sha256=?',(sha,)).fetchone()),before)
             self.assertEqual(con.execute("SELECT count(*) FROM occurrences WHERE original_sha256=? AND kind='portal'",(sha,)).fetchone()[0],1)
-            self.assertEqual(con.execute('SELECT original_sha256 FROM portal_items').fetchone()[0],sha)
+            self.assertEqual(tuple(con.execute('SELECT original_sha256,retrieval_status FROM portal_items').fetchone()),(sha,'bytes_verified_stage_pending'))
         self.assertEqual(self.count('originals'),1)
         self.assertEqual(self.count('stage_state'),7)
         self.assertEqual((self.adapter.cas/sha).read_bytes(),PDF)
