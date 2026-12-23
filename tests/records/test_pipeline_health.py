@@ -174,8 +174,17 @@ class CheckTests(Base):
     def test_all_ok(self):
         self.seed_history()
         report = self.assess()
-        self.assertEqual((report["state"], report["exit_code"]), ("ok", 0))
+        self.assertEqual((report["schema"], report["state"], report["exit_code"]), ("records-health-v1", "ok", 0))
         self.assertEqual(ph.status_line(report), "Run health: ok - last run 60 min ago, 0 waiting")
+
+    def test_console_reads_the_schedule_snapshot_that_the_health_check_reads(self):
+        (self.target_dir / "schedule-snapshot-v2.json").write_text(json.dumps({
+            "schema": "records-schedule-snapshot-v1", "generated_at": NOW.isoformat(),
+            "runs": [{"started_at": (NOW - timedelta(minutes=90)).isoformat(),
+                      "ended_at": (NOW - timedelta(minutes=89)).isoformat(), "status": "failed"}]}))
+        item = self.check(self.assess(console_daily_poll=True), "schedule")
+        self.assertEqual((item["state"], item["reason_code"]), ("stop", "schedule_failed"))
+        self.assertEqual(self.check(self.assess(), "schedule")["reason_code"], "schedule_ok")  # no path: the ledger
 
     def test_arrival_not_consumed(self):
         self.write_stamp(NOW - timedelta(minutes=31))
@@ -200,10 +209,12 @@ class CheckTests(Base):
     def test_mail_poll_stale_bounds(self):
         def state(delta):
             self.write_poll(NOW - delta)
-            return self.check(self.assess(), "mail_poll")["state"]
-        self.assertEqual(state(timedelta(hours=5, minutes=59)), "ok")
-        self.assertEqual(state(timedelta(hours=6, minutes=1)), "warn")
-        self.assertEqual(state(timedelta(hours=24, minutes=1)), "stop")
+            item = self.check(self.assess(), "mail_poll")
+            self.assertEqual(item["since"], (NOW - delta).isoformat())
+            return item["state"], item["reason_code"]
+        self.assertEqual(state(timedelta(hours=5, minutes=59)), ("ok", "mail_poll_recent"))
+        self.assertEqual(state(timedelta(hours=6, minutes=1)), ("warn", "mail_poll_stale"))
+        self.assertEqual(state(timedelta(hours=24, minutes=1)), ("stop", "mail_poll_stale"))
         (self.store / "mail-poll" / "state.json").unlink()
         item = self.check(self.assess(), "mail_poll")
         self.assertEqual((item["state"], item["reason_code"]), ("unknown", "mail_poll_never"))
@@ -599,9 +610,12 @@ class AlertTests(Base):
         self.assertEqual(oct(os.lstat(alerts / files[0]).st_mode & 0o777), "0o600")
         for path in (self.runtime / "arrival").iterdir():
             path.unlink()
-        self.assertEqual(ph.write_alerts(self.assess(), alerts), 0)
-        self.assertEqual(sorted(os.listdir(alerts)),
-                         ["health-arrival_backlog-arrival_not_consumed.cleared.json", "notify-failed-run_x.json"])
+        healthy = self.assess()
+        self.assertEqual(ph.write_alerts(healthy, alerts), 0)
+        files = sorted(os.listdir(alerts))
+        self.assertEqual(files, ["health-arrival_backlog-arrival_not_consumed.cleared.json", "notify-failed-run_x.json"])
+        self.assertEqual(json.loads((alerts / files[0]).read_text()),
+                         dict(data, state="cleared", cleared_at=healthy["now"]))
         self.assertEqual(wrapper.read_text(), '{"wrapper": 1}')
         ph.write_alerts(self.assess(), alerts)  # still healthy: no new file
         self.assertEqual(len(os.listdir(alerts)), 2)

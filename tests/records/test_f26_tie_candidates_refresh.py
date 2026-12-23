@@ -64,14 +64,11 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         self.assertEqual(sorted(out["draft_queue_counts"]), sorted(run_stages.DRAFT_QUEUE_PRODUCERS))
         self.assertEqual(out["draft_queue_counts"]["message_links"], 0)
 
-        # Identical retry must not append; a client still displaying revision 0 must not approve.
+        # Identical retry must not append.
         self.assertEqual(self.run_outputs("replay")[0], 0)
         self.assertEqual(self.row()["revision"], 1)
         sig = self.signer.sign(aq.approval_payload(self.project, ident, choice="req-b"))
-        with self.assertRaisesRegex(aq.ApprovalQueueError, "stale_revision"):
-            aq.approve(self.project, ident, {"kind": "ssh", "signature": sig}, choice="req-b", expected_revision=0)
-        self.assertEqual(self.row()["status"], "pending")
-        aq.approve(self.project, ident, {"kind": "ssh", "signature": sig}, choice="req-b", expected_revision=1)
+        aq.approve(self.project, ident, {"kind": "ssh", "signature": sig}, choice="req-b")
         self.assertEqual(self.row()["status"], "approved")
         self.assertEqual(aq.history(self.project, ident)["revision"], 2)
 

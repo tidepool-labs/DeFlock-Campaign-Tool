@@ -236,9 +236,10 @@ class RecordsBackupCli(unittest.TestCase):
         (entry,) = [json.loads(l) for l in digests.read_text().splitlines()]
         self.assertEqual(entry["set"], str(target))
         self.assertEqual(entry["evidence_sha256"], hashlib.sha256(Path(evidence).read_bytes()).hexdigest())
-        self.assertEqual(v2.verify_v2(str(target), manifest_sha256=entry["manifest_sha256"])["files"], line["files"])
+        report = v2.verify_v2(str(target), manifest_sha256=entry["manifest_sha256"])
+        self.assertEqual(report["files"], line["files"])
         code, line = self.run_cli("backup-verify", "--set", str(target), "--digests", str(digests))
-        self.assertEqual((code, line["code"]), (0, "OK"))
+        self.assertEqual((code, line), (0, {"code": "OK", **{k: report[k] for k in ("files", "sqlite_snapshots")}}))
         code, line = self.run_cli("backup-verify", "--set", str(target), "--digests", str(self.work / "missing.jsonl"))
         self.assertEqual((code, line["code"]), (1, "DIGESTS_UNREADABLE"))
         other = self.work / "other.jsonl"
@@ -272,7 +273,7 @@ class RecordsBackupCli(unittest.TestCase):
         raw[len(raw) // 2] ^= 1
         victim.write_bytes(bytes(raw))
         code, line = self.run_cli("backup-verify", "--set", str(target), "--digests", str(sets / "backup-digests.jsonl"))
-        self.assertEqual((code, line["code"]), (1, "VERIFY_FAILED"))
+        self.assertEqual((code, line["code"], line["reason"]), (1, "VERIFY_FAILED", "member_hash_or_size_mismatch"))
 
     def test_destination_inside_project_is_refused(self):
         code, line = self.run_cli("backup", "--project", str(self.project), "--into", str(self.project / "sets"),

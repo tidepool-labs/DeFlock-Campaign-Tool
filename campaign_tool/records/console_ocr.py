@@ -36,7 +36,6 @@ MAX_ROWS = 1000
 MAX_PAGE_TEXT = 20000
 MAX_TOTAL_TEXT = 32 * 1024 * 1024
 CITE_CAP = 64 * 1024 * 1024  # the producers' own output cap, per citation source file
-REFUSED = "Not saved: this copy of the console cannot save choices about scanned pages"
 LATER = "A later records update may use it or turn it down."  # never a promise that it applies (AGE-3184 #2375)
 NOTE = "Your choice is saved here. %s Nothing is sent or published." % LATER
 SHOWN = 10  # pages listed open on /ocr-review; the rest sit in one folded list (AGE-3184: one job, short page)
@@ -573,7 +572,7 @@ def serve(handler):
         handler._fail(400)
         return True
     options = handler.options
-    form_ok = handler.pin is not None and handler.server.decisions_dir is not None
+    form_ok = handler.server.decisions_dir is not None
     token = handler.csrf_token() if form_ok else None
     try:
         doc = options["source"].ocr_pages()
@@ -606,9 +605,6 @@ def post(handler):
     from . import console_journal, console_origin
     if not console_origin.request_ok(handler, post=True):
         handler._fail(403)
-        return True
-    if handler.pin is None or handler.server.decisions_dir is None:  # no pinned export and journal: nothing is read or decided
-        handler._fail(503, REFUSED)
         return True
     fields = handler._body()
     if isinstance(fields, int):

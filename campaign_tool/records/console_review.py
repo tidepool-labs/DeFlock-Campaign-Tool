@@ -4,7 +4,7 @@ import urllib.parse
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, console_followups, console_journal, console_layout, console_phone, console_snapshot, draft_templates, mail_drafts, mail_preview, mail_send
+from . import approval_queue, console_followups, console_journal, console_layout, console_phone, draft_templates, mail_drafts, mail_preview, mail_send
 from .outcomes.reading import esc
 from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clock
 
@@ -219,10 +219,9 @@ def approval_label(row):
     return "Approve. It is not sent. " + NOT_SENT
 
 
-def approval_status(project, row, source=None, delivery_block=None):
+def approval_status(row, source, delivery_block=None):
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS:
         return esc("Approved. Nothing is posted, sent or published.")
-    source = source or console_snapshot.LiveSource(project)
     if row["kind"] in draft_templates.NEXT_STEP_KINDS:
         return esc("Approved. Nothing is posted or sent.")
     result = next((r for r in reversed(source.send_results())
@@ -396,7 +395,7 @@ def waiting_in_drafts(rows, source):
     return out
 
 
-def refusal_panel(project, row, run_id, source=None):
+def refusal_panel(project, row, run_id, source):
     if row["kind"] not in ("appeal-denial", "followup-playbook"):
         return ""
     log = denial_log.load(project, run_id, source)
@@ -439,16 +438,15 @@ def refusal_panel(project, row, run_id, source=None):
     return "\n".join(out + ['</ul></section>'])
 
 
-def machine_reading(project, row, run_id, source, export):
+def machine_reading(row, run_id, source):
     """The selected run's machine reading for this draft's request (FLK-REC-8); a failure is contained here as 'unknown'.
     AGE-3184: G reads it in plain sentences; the raw reading (run, state and route codes) stays in a closed box. With
     no reading for this request the page makes no claim, and only the closed box remains. When the reading loaded
     and simply has no entry for this request (a first letter, or a request with no reply yet), there is nothing to
     read and nothing to check, so the page shows nothing at all (AGE-3184 live census 12-15: every new records
     request read "Computer reading of their reply: not available")."""
-    selected = export.run_id if export is not None else run_id  # a pinned export's own run, never the draft's older run
     try:
-        reading = (source or console_snapshot.LiveSource(project)).followup_reading(selected) if selected else None
+        reading = source.followup_reading(run_id)  # the pinned export's own run, never the draft's older run
     except Exception:
         reading = None
     raw = console_followups.render(reading, row["agency_id"], row["request_id"], draft_run_id=row.get("source_run_id"))
@@ -555,7 +553,7 @@ def offered(row, candidate):
     return line == f"choice: {request_id} (agency {agency_id})"
 
 
-def request_names(project, run_id, source=None):
+def request_names(project, run_id, source):
     """{(agency key, request id): (agency name or None, day the request was first sent or None)} from this run's request
     timeline, so a choice reads "Caltrans District 5, request sent Nov 5, 2026". {} when it cannot be read: the choices
     still work, each named by its agency key in words."""
@@ -777,14 +775,13 @@ def approval_queue_line(row, choice):
         return None
 
 
-def render(project, row, history, preview, token, payload, *, run_id=None, refusal=None, source=None,
-           export=None, journal=False, context=None, pending_rows=(), phone="", queue_header=None,
+def render(project, row, history, preview, token, payload, *, run_id, source, refusal=None,
+           journal=False, context=None, pending_rows=(), phone="", queue_header=None,
            review_model=None, today=None, click_available=False):
     from . import admin_panel as ap
     from . import console_page_asks
     from .console_page_approve import MAIL_KINDS, send_yourself
 
-    source = source or console_snapshot.LiveSource(project)
     prior = source.ask_history() if row["kind"] in MAIL_KINDS else None
     office, name = ask_ledger.display_office(prior, row)
     if name is not None:  # AGE-3184: the office as the Agencies list names it (display only; `prior` is not changed)
@@ -810,7 +807,7 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
     unverified = row.get("approval_unverified")
     decisions = pending and not unverified and ask_gate.eligible(prior, row) and payload is not None
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
-    status = approval_status(project, row, source, None if unsent else delivery) if row["status"] == "approved" else esc(
+    status = approval_status(row, source, None if unsent else delivery) if row["status"] == "approved" else esc(
         "Waiting for you." if pending else "Turned down: " + str(row.get("reason") or ""))
     held = pending and row["kind"] in MAIL_KINDS and not ask_gate.eligible(prior, row)
     if held:
@@ -825,14 +822,13 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
     if unverified:
         status = esc("An approval is on record, but it cannot be checked now. This is not a new draft.")
     message, field_name, typed = refusal or (None, None, None)
-    live = export is None or journal  # a read-only export (no journal) renders no form
     # AGE-3184 live census 12-18 (390 px): "Waiting for you." stood over the letter; the one button G presses is under
     # it. When that button is on the page, the status line says what to do.
-    one_tap = simple and decisions and live and click_available and not row.get("edit_pending")
+    one_tap = simple and decisions and journal and click_available and not row.get("edit_pending")
     if one_tap and status == esc("Waiting for you."):
         status = esc(READ_THEN_APPROVE)
     revise = row["status"] == "approved" and unsent
-    editable = live and unsent and (pending or revise)
+    editable = journal and unsent and (pending or revise)  # a read-only export (no journal) renders no form
     edit_link = ('<a class="draft-editor-link" href="#draft-editor">%s</a>' % (
         "Revise draft" if revise else "Edit draft")) if editable else ""
     out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
@@ -908,8 +904,7 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
             out.append(GUIDE)
     else:
         out.append(queue_return_link(row))
-    if export is not None:
-        out.append(export_note(export))
+    out.append(export_note(source.pin))
     if unverified:
         out.append(recovery_note(unverified))
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS + draft_templates.NEXT_STEP_KINDS:
@@ -927,11 +922,11 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
     if revise or unverified:
         out.append("<p>Saving keeps the original and the earlier approval on record. The changed draft needs a new "
                    "check and a new approval: save, wait for the next records update, then approve it again.</p>")
-    if export is not None and row["status"] == "approved":
+    if row["status"] == "approved":
         # AGE-3184: who approved and how, in words; the project, update time, version and signature fingerprint
         # are kept for checking in a closed Technical details box.
         proof = row.get("approval_evidence") or {}
-        tech = [("Project", export.source_project_id), ("Records update", export.exported_at)]
+        tech = [("Project", source.pin.source_project_id), ("Records update", source.pin.exported_at)]
         if proof.get("click"):
             out.append("<p>Approved for Drafts placement, not sent. Send it yourself from Drafts.</p>")
             tech = []
@@ -976,7 +971,7 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
     # AGE-3184: the envelope in words; the raw address and sender notes (codes such as "placement will be
     # unthreaded") follow in a closed Technical details box.
     mailbox = preview["from_note"] == "set by the Drafts mailbox config"
-    header = [] if copy or (export is not None and context is None) else [
+    header = [] if copy or context is None else [
         ("To", preview["to"] or "Not known yet"),
         ("From", preview["from"] or ("Your Drafts mailbox's address" if mailbox else "Not known yet")),
         ("Subject", preview["subject"] or "Not given"),
@@ -1011,8 +1006,8 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
             if not said or str((context or {}).get("reason") or "") != preview["to_note"]:
                 notes.insert(0, ("Address note", preview["to_note"]))
             out.append(_tech(notes))
-    out.append(refusal_panel(project, row, run_id or row["source_run_id"], source))
-    out.append(machine_reading(project, row, run_id, source, export))
+    out.append(refusal_panel(project, row, run_id, source))
+    out.append(machine_reading(row, run_id, source))
     warnings = [RESIDUE[code] for code in preview["residue"]]
     if not copy and preview["body_header_lines"]:
         warnings.append("Lines %s: the draft text has its own To, Subject or From lines. The real ones are shown above" %
@@ -1095,7 +1090,7 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
     sign_box = '<details class="tech"><summary>Text to sign</summary><pre id="approval-payload">%s</pre>%s</details>'
     command = ("<p>Sign these exact words with your approval key (<code>ssh-keygen -Y sign -n deflock-approval</code>) "
                "and paste the signature below. The console holds no key and never signs.</p>")
-    if decisions and not live:
+    if decisions and not journal:
         out.append('<h2>Approve</h2>%s<p>%s</p>' % (sign_box % (esc(payload.decode("utf-8")), ""), READ_ONLY))
     elif decisions and row.get("edit_pending"):
         out.append('<h2>Approve</h2><p role="status">%s %s When the new text shows here, check it and '
@@ -1117,7 +1112,7 @@ def render(project, row, history, preview, token, payload, *, run_id=None, refus
         out.append(phone)
         if in_queue:
             out.append('<p>Nothing is sent. After you approve, the next letter shows here.</p>')
-    if pending and not unverified and live and not in_queue:
+    if pending and not unverified and journal and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
                             '<label for="reason">Why not? (required)</label>'
                             '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
@@ -1185,7 +1180,7 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
     from . import admin_panel as ap
 
     options = handler.options
-    project, source, pin = options["project"], options["source"], handler.pin
+    project, source = options["project"], options["source"]
     journal = handler.server.decisions_dir is not None
     try:
         if rows is None:
@@ -1213,10 +1208,10 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
                             raise
                         withheld = True  # an older export: no signable text for this candidate
             phone = (console_phone.section(handler, row, payload, choice)
-                     if journal and pin is not None and payload is not None and not row.get("approval_unverified") else "")
+                     if journal and payload is not None and not row.get("approval_unverified") else "")
             evidence = tie_evidence(source, row) if row["status"] == "pending" else None
             handler._send(status, render_link(row, handler.csrf_token(), payload, refusal,
-                                              read_only=pin is not None and not journal, choice=choice, withheld=withheld,
+                                              read_only=not journal, choice=choice, withheld=withheld,
                                               phone=phone, evidence=evidence,
                                               names=request_names(project, options.get("run_id"), source)))
             return True
@@ -1225,25 +1220,21 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
             return True
         history = source.queue_history(ids[0])
         context = source.review_context(ident)
-        if source.snapshot:
-            preview = context["preview"] if context is not None else {
-                "to": None, "to_note": mail_preview.REFRESH, "from": None, "from_note": "Not exported",
-                "subject": None, "threaded": False, "attachments": [], "residue": [], "body_header_lines": []}
-        else:
-            preview = (mail_preview.preview(project, row, handler.server.mail_drafts_config)
-                       if handler.server.mail_drafts_config is not None else context["preview"])
+        preview = context["preview"] if context is not None else {
+            "to": None, "to_note": mail_preview.REFRESH, "from": None, "from_note": "Not exported",
+            "subject": None, "threaded": False, "attachments": [], "residue": [], "body_header_lines": []}
         permitted = row["status"] == "pending" and not row.get("approval_unverified") and (
             row["kind"] not in ask_gate.MAIL or ask_gate.eligible(source.ask_history(), row))
         payload = source.queue_payload(ids[0]) if permitted else None
         phone = (console_phone.section(handler, row, payload, in_queue=queue_header is not None)
-                 if journal and pin is not None and payload is not None and not row.get("edit_pending") else "")
+                 if journal and payload is not None and not row.get("edit_pending") else "")
         review_model, today = None, None
         if row["kind"] == approval_queue.CORRESPONDENCE:
             from . import console_board
             review_model = console_board.load(project, options["run_id"], source)
-            today = ap.parse_as_of(options.get("as_of"))[0].astimezone(ZoneInfo(mail_send.TZ)).date()
+            today = ap.parse_as_of(options.get("as_of")).astimezone(ZoneInfo(mail_send.TZ)).date()
         page = render(project, row, history, preview, handler.csrf_token(), payload,
-                      run_id=options["run_id"], refusal=refusal, source=source, export=pin,
+                      run_id=options["run_id"], refusal=refusal, source=source,
                       journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,
                       review_model=review_model, today=today,
                       click_available=journal and handler.server.access_keys is not None)

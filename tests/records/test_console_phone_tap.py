@@ -351,7 +351,8 @@ class PhoneTap(Apply):
         self.assertEqual(self.tap(ident, envelope, choice="req-b")[0], 409)  # signed for req-a, posted as req-b
         self.assertEqual(self.tap(ident, envelope)[0], 400)  # a tie needs its choice
         self.assertEqual(self.lines(), [])
-        status, _, page = self.tap(ident, envelope, choice="req-a")
+        with mock.patch.object(console_snapshot.SnapshotSource, "ask_history", side_effect=ValueError):  # only a letter needs it
+            status, _, page = self.tap(ident, envelope, choice="req-a")
         self.assertEqual(status, 200)  # a message is not a letter: its own saved page, in plain words, no promise
         self.assertIn(console_phone.RECORDED, page)
         self.assertEqual(banned_words(page.split("<main", 1)[1]), [])

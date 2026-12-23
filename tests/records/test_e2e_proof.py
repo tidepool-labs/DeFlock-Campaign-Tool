@@ -17,6 +17,7 @@ from unittest import mock
 
 from campaign_tool import law
 from campaign_tool.records import approval_queue, console_documents, e2e_proof, native_extract, notify_text, run_stages
+from tests.records.export_console import _Fresh
 from tests.records.mail_fixture import synthetic_email
 
 
@@ -89,6 +90,7 @@ class E2EProofTests(unittest.TestCase):
                 "telegram_text", "console"])
         self.assertTrue((self.tmp / "out" / "one" / "telegram-summary.txt").is_file())
         self.assertTrue((self.tmp / "out" / "one" / "proof-report.md").is_file())
+        shutil.rmtree(self.tmp / "out" / "one")  # nothing read-only is left in it, such as the console's copy
 
     def test_replay_refuses_existing_output_dir(self):
         e2e_proof.replay(self.message, self.tmp / "out", self.campaign, label="one")
@@ -181,6 +183,20 @@ class E2EProofTests(unittest.TestCase):
         step = next(s for s in report["stages"] if s["stage"] == "next_steps")
         self.assertEqual((step["status"], step["code"]), ("warn", "NO_NEXT_STEPS_FOR_THIS_MESSAGE"))
         self.assertEqual((report["result"], report["manual_steps"]), ("PASS", []))
+
+    def test_a_reply_that_a_person_must_route_is_named_as_that(self):
+        outcomes = self.tmp / "run-outputs" / "run-1" / "outcomes"
+        outcomes.mkdir(parents=True)
+        (outcomes / "received-items.json").write_text(json.dumps(
+            {"schema": e2e_proof.received_items.SCHEMA, "run_id": "run-1", "items": []}))
+        route = {"agency_key": "a", "request_id": "r", "handled_by": "manual", "pattern": None, "extra_patterns": [],
+                 "asks_for": []}
+        with mock.patch.object(e2e_proof.followup_route, "route_run", return_value=[route]), \
+                mock.patch.object(e2e_proof.approval_queue, "load_queue", return_value=[]):
+            status, code, detail = e2e_proof._followup_check(
+                self.tmp, "run-1", {"agency_id": "a", "request_id": "r", "autonomy": "draft"})
+        self.assertEqual((status, code, detail["requests"][0]["status"]),
+                         ("warn", "FOLLOWUP_MANUAL_REVIEW_REQUIRED", "manual"))
 
     def test_unfinished_work_codes_and_clean_counts(self):
         def extract(**counts):
@@ -282,7 +298,8 @@ class SeededReplayTests(unittest.TestCase):
         queue, run = project / "approvals" / "queue.jsonl", project.parent / "runtime" / "run-report.json"
         saved = run.parent / "reports" / (report["run_id"] + ".json")
         items = e2e_proof._items(project, report["run_id"], raw, run)
-        server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        server = e2e_proof._build_server(project, report["run_id"], str(run), None, self.tmp)
+        server.pinner = _Fresh(project, report["run_id"], self.tmp)  # each change of the project is exported again
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -346,7 +363,8 @@ class SeededReplayTests(unittest.TestCase):
             self.assertEqual((console["status"], console["code"], console["detail"].get("items", {}).get("deadlines")), said)
         project, run = (self.tmp / "out/loose-None" / rel for rel in ("project", "runtime/run-report.json"))
         items = e2e_proof._items(project, report["run_id"], raw, run)
-        server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        server = e2e_proof._build_server(project, report["run_id"], str(run), None, self.tmp)
+        server.pinner = _Fresh(project, report["run_id"], self.tmp)  # each change of the project is exported again
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

@@ -153,29 +153,19 @@ incomplete messages or open runs; an apply whose `after` still has work or confl
 messages alone never means success. After exit 3 change nothing by hand: run it again only for a passing cause, such as a
 live lease; never edit the ledger or the intake catalog, and never delete the marker.
 
-## Check on a TEST copy (`scripts/verify_adoption_test.py`)
+## Check on a copy
 
-The script runs the dry run, the apply and a second apply on a frozen copy and compares every count, the SQL totals and
-the file trees. It writes no config and refuses a folder whose name does not end in `-TEST`:
+Run the dry run on a frozen copy of `processing-v1/` and `mail-history/`:
 
-    python3 -B <engine>/scripts/verify_adoption_test.py \
-        --test-root <copy ending in -TEST> --config <owner-only config> \
-        --expect-coded-gaps <accepted gaps of this copy> \
-        --receipt <new file outside the copy> [--dry-run-only]
+    python3 -m campaign_tool.records adopt-mail --root <copy>/processing-v1 \
+        --mail-history <copy>/mail-history --config <owner-only config>
 
-- `processing-v1/` and `mail-history/` are fixed children of the test root. The caller must own the ledger.
-- The expected totals (154 messages, 82 attachments) are those of one old snapshot: give the measured ones of your copy
-  with `--expect-messages` and `--expect-attachments`.
-- It stops before the apply when a dry-run condition fails, and before the second apply when an apply condition fails.
-- Exit `0`: all checks passed and the receipt is written; `1`: a check failed or an operational error, see `stopped_at`
-  and `failed_checks`; `2`: refused before anything ran; `3`: all passed, but the receipt could not be written.
-
-The receipt holds numbers, booleans and fixed codes only. Which config is final, and whether adoption stays enabled, is
-G's written decision.
+It writes nothing and prints the counts above; compare them by hand with what you measured on the copy. The command does
+not check that the folder is a copy, so leave `--apply` out. Which config is final, and whether adoption stays enabled,
+is G's written decision.
 
 ## Tests (synthetic only)
 
     python3 -B -m unittest tests.records.test_mail_adoption tests.records.test_mail_path_parity tests.records.test_original_store \
         tests.records.test_mail_adoption_regression tests.records.test_mail_adoption_recovery \
-        tests.records.test_mail_adoption_bindings tests.records.test_mail_adoption_coded_gaps \
-        tests.records.test_verify_adoption_test_script
+        tests.records.test_mail_adoption_bindings tests.records.test_mail_adoption_coded_gaps

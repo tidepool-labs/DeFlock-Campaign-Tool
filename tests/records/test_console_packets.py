@@ -104,6 +104,7 @@ class Packets(Base):
         self.assertNotIn('Reject', visible_text(page))
         tech = page.split('<summary>Technical details</summary>', 1)[1].split('</details>', 1)[0]
         self.assertIn('<dt>id</dt><dd>%s</dd>' % self.ident, tech)
+        self.assertIn('<dt>status</dt><dd>proposed</dd>', tech)
         self.assertNotIn(self.ident, page.replace(tech, '').replace(exact, '').replace(
             'value="%s"' % self.ident, ''))  # the id appears only in the box, the text to sign and the forms
         about = page.split('<summary>About this data</summary>', 1)[1]
@@ -124,7 +125,7 @@ class PacketWords(unittest.TestCase):
     def page(self, rows, token='T'):
         source = SimpleNamespace(packets_pending=lambda: rows, packets_status=lambda: {'switch': 'OFF'},
                                  packet_payload=lambda _: self.PAYLOAD)
-        return console_packets.render('/nonexistent', token, source)
+        return console_packets.render(token, source)
 
     def row(self, **extra):
         return {'id': 'p1', 'revision': 0, 'status': 'proposed', 'kind': 'summary', 'agency_key': 'beta-so',
@@ -199,7 +200,7 @@ class PacketWords(unittest.TestCase):
         def page(rows, names=None):
             source = SimpleNamespace(packets_pending=lambda: rows, packets_status=lambda: {'switch': 'OFF'},
                                      packet_payload=lambda _: self.PAYLOAD)
-            return console_packets.render('/nonexistent', 'T', source, names)
+            return console_packets.render('T', source, names)
 
         coded = self.row(id='p1', title='deployment-authorization')
         other = self.row(id='p2', title='Beta summary', agency_key='gamma-pd')

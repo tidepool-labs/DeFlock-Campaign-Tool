@@ -267,4 +267,4 @@ def for_page(options):
     if not options.get("project"):
         return None
     from . import admin_panel
-    return assess(options["project"], options.get("run_id"), admin_panel.parse_as_of(options.get("as_of"))[0])
+    return assess(options["project"], options.get("run_id"), admin_panel.parse_as_of(options.get("as_of")))

@@ -579,19 +579,21 @@ def _current_flags(root, slug, agency, shas):
     """
     synced = {e["run_id"]: e["outcome"] for e in _ledger(root) if e.get("kind") == "sync" and e.get("agency_id") == agency}
     inputs, current = root / "agencies" / slug / "review" / "inputs" / "records", {}
-    for run in _runs(root):
+    left = set(shas)
+    for run in reversed(_runs(root)):  # newest first: the first run that says something of a record decides it (AGE-8259)
+        if not left:
+            break  # an older run cannot change a decided record, and reading every retained run took the finding pages a minute
         if synced.get(run) not in ("SYNCED", "UNCHANGED"):
             continue
         try:
             files = _load(root / ".analysis" / "runs" / run)
-            rows = [r for r in _rows(files.get("TEXTS.csv")) if r["agency_id"] == agency and r["state"] == "exported"]
+            rows = {r["original_sha256"]: r for r in _rows(files.get("TEXTS.csv"))
+                    if r["agency_id"] == agency and r["state"] == "exported"}
         except (OSError, ValueError, AttributeError, TypeError, csv.Error):
-            current.update(dict.fromkeys(shas))  # an unreadable newest run: hold what we cannot show
-            continue
-        for r in rows:
-            sha = r["original_sha256"]
-            if sha not in shas:
-                continue
+            current.update(dict.fromkeys(left))  # an unreadable run: hold what no newer run showed
+            break
+        for sha in left & rows.keys():
+            r = rows[sha]
             try:
                 evidence = files["texts/%s.txt" % sha].decode("utf-8")
                 same = ae.unflagged(evidence) == ae.unflagged((inputs / (sha + ".txt")).read_text(encoding="utf-8"))
@@ -599,6 +601,7 @@ def _current_flags(root, slug, agency, shas):
             except (KeyError, OSError, UnicodeDecodeError):
                 same = consistent = False
             current[sha] = frozenset(r["flags"]) if same and consistent else None
+        left -= rows.keys()
     return current
 
 
@@ -680,9 +683,10 @@ def _evaluate(root, slug, config, gate=None):
     for r in _table(out / "inputs" / "SOURCES.csv"):
         sources.setdefault(r["original_sha256"], []).append(r)
     ref, package, law_code = _law_package(root, agency)
-    flags = _current_flags(root, slug, agency, set(sources)) if agency and sources else {}
     cited = {facts[i]["source_sha256"] for row in ok for i in (findings.get(row["finding_id"]) or {}).get("fact_ids", "").split(";")
              if i in facts}
+    # only a cited record's flags can hold a finding (_flag_hold), so only those are read
+    flags = _current_flags(root, slug, agency, cited & set(sources)) if agency and sources else {}
     places = _row_places(out / "inputs", sources, cited & set(sources))
     results = []
     for row in ok:

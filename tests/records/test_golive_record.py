@@ -144,6 +144,7 @@ class GoLiveRecordTests(unittest.TestCase):
             ({"checks": [dict(good["checks"][0], state="unknown")]}, "inconsistent gate verdict"),
             ({"checks": []}, "invalid gate receipt"),
             ({"schema": "other"}, "invalid gate receipt"),
+            ({"extra": "field"}, "invalid gate receipt"),
             ({"stages": ["unknown"]}, r"\$\.stage: invalid value"),
             ({"evaluated_at": "2026-01-05T20:30:00"}, "invalid gate timestamp"),
             ({"inputs": {"copy": "not-a-digest"}}, "invalid gate input digest"),
@@ -250,6 +251,18 @@ class GoLiveRecordTests(unittest.TestCase):
                 golive_record.append(dict(self.expected(), **changes), self.evidence)
             self.assertIs(type(caught.exception), ValueError)
         self.assertEqual(list(self.evidence.iterdir()), [])
+
+    def test_c3_a_duplicate_needs_no_free_slot(self):
+        """C3: In a full directory a replay and a filename collision are still named duplicates."""
+        self.save(self.gate())
+        record = self.expected()
+        digest = record["source"]["sha256"]
+        collision = dict(record, source=dict(record["source"], sha256=digest[:8] + ("1" if digest[8] == "0" else "0") * 56))
+        golive_record.append(record, self.evidence)
+        for again in (dict(record, recorded_at="2026-01-05T20:30:01Z"), collision):
+            with self.subTest(again=again), patch.object(golive_evidence, "_MAX_FILES", 1), \
+                    self.assertRaises(golive_record.EvidenceDuplicate):
+                golive_record.append(again, self.evidence)
 
     def test_c3_full_directory_refused(self):
         """C3: The next append must not exceed the reader's 5000-entry bound."""

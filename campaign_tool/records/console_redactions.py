@@ -348,7 +348,7 @@ def serve(handler):
     if store is None:
         handler._send(200, render_page(None, None))
         return True
-    form_ok = handler.pin is not None and handler.server.decisions_dir is not None
+    form_ok = handler.server.decisions_dir is not None
     doc, held, last, token = load(store), frozenset(), {}, handler.csrf_token() if form_ok else None
     if form_ok:
         try:
@@ -368,7 +368,7 @@ def post(handler):
         handler._fail(403)
         return True
     store = getattr(handler.server, "flock_store", None)
-    if handler.pin is None or handler.server.decisions_dir is None or store is None:
+    if store is None:
         handler._fail(503, REFUSED)
         return True
     fields = handler._body()

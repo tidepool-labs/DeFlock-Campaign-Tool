@@ -13,7 +13,7 @@ from unittest.mock import patch
 from campaign_tool.records import console_board as cb
 from campaign_tool.records import console_manual_events as cm
 from campaign_tool.records.outcomes import timeline as tl
-from tests.records.export_console import console_for, serve_export
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 
 RUN = "run_1"
@@ -42,21 +42,16 @@ def setup(project, agency="agency-one", request="REF-1"):
 
 
 class ManualEvents(unittest.TestCase):
-    on_project = "test_refresh"
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.project = Path(self.tmp.name) / "project"
         self.project.mkdir(mode=0o700)
         setup(self.project)
-        self.journal = self.project / "manual-events.jsonl"
-        options = {}
-        if console_for(self) is serve_export:  # it takes a note only with a folder for notes
-            options["manual_events_dir"] = Path(self.tmp.name) / "notes"
-            options["manual_events_dir"].mkdir(mode=0o700)
-            self.journal = options["manual_events_dir"] / "manual-events.jsonl"
-        self.server = console_for(self)(self.project, RUN, actor="Operator <one>", system=False, **options)
+        notes = Path(self.tmp.name) / "notes"  # it takes a note only with a folder for notes
+        notes.mkdir(mode=0o700)
+        self.journal = notes / "manual-events.jsonl"
+        self.server = serve_export(self.project, RUN, actor="Operator <one>", system=False, manual_events_dir=notes)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.close_server)
@@ -316,16 +311,6 @@ class ManualEvents(unittest.TestCase):
             self.refused(403, fields, headers)
         self.assertEqual(self.request("DELETE", "/manual-event")[0], 405)
         self.assertFalse(self.journal.exists())
-
-    def test_refresh_failure_retry_never_duplicates_durable_event(self):
-        fields = self.form()
-        with patch.object(tl, "write_run_timeline", side_effect=OSError("unavailable")):
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 503)
-        self.assertEqual(len(tl.read_manual_events(self.journal)), 1)
-        status, _, headers = self.request("POST", "/manual-event", fields)
-        self.assertEqual((status, headers["Location"]), (303, "/agency?agency=agency-one"))
-        self.assertEqual(len(tl.read_manual_events(self.journal)), 1)
-        self.assertIn("Portal checked &lt;private&gt;", self.request("GET", "/agency?agency=agency-one")[1])  # at once
 
 
 if __name__ == "__main__":

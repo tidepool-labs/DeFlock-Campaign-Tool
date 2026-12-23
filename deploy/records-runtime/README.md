@@ -455,32 +455,9 @@ supports `exit_code`, `sleep_seconds` and `emit: invalid|none`. Every stub
 result adds `STUB_STAGE_BACKEND` (info) to needs_g, so a stub run is never
 mistaken for real coverage.
 
-TEST harness (T12s). `scripts/run_t11i_test_harness.py` runs the real stage
-plan against a sandbox copy of TEST, never against TEST itself or live. It
-needs explicit expectations, for example `--expect-adopted 36
---expect-coded-gaps 115` on the restored TEST baseline (option c), and it
-fails on any of these:
-
-- a run that exits non-zero;
-- a failed or skipped work stage;
-- a warning outside the expected-gap set (the defaults plus `--allow-warn
-  STAGE:CODE`);
-- adoption that does not match the expectations or is not conserved
-  (adopted + coded gaps == pending, ledger growth == adopted);
-- a rerun that adopts anything;
-- integrity that is not ok;
-- no `EXTRACTED` outcome on the first run, or extract outcomes that do not sum
-  to the input;
-- `PARSER_MISSING` while `--require-native-parsers` is on (the default);
-- a required fault that was not exercised and detected. The required faults
-  are telegram down, duplicate receipt, portal 404, corrupt PDF and docker
-  down.
-
-The portal 404 and corrupt PDF faults go in through the engine's own
-adapters (`scripts/t12_fault_inject.py`, refused without the sandbox
-marker). The real portal and extract stages then have to detect them. The
-receipt carries `target_mode: TEST_SANDBOX_EVIDENCE` and `live_acceptance:
-false`: it is TEST evidence, not live acceptance.
+The real stages run in order on a synthetic project, with a duplicate receipt, a portal
+404, a damaged PDF and an unreadable sync status, in
+`tests/records/test_t12_harness_strictness.py`.
 
 Run report
 
@@ -822,8 +799,8 @@ RUNTIME_DIR/SCHEDULED_TARGET/run-report.json --port PORT --actor G`), `records-c
 console-check --port PORT --export-root ROOT --max-age-hours 36`) and an hourly `records-console-check.timer`.
 `console_decisions_dir` (optional, absolute) adds `--decisions-dir`; without it every POST is refused. Neither key alone,
 a decisions directory without the pair, any send/bind-style key, a console port equal to another rendered unit's listener,
-or a port outside the range is refused before any file is written. The panel binds 127.0.0.1 only and is never given
-`--send-config`. Without the keys the output is unchanged. Rendering and `systemd-analyze --user verify` are syntax and
+or a port outside the range is refused before any file is written. The panel binds 127.0.0.1 only.
+Without the keys the output is unchanged. Rendering and `systemd-analyze --user verify` are syntax and
 argv evidence only, not a phone or host run.
 
 - **ATTENDED install** (operator, after the target values are chosen): copy the three rendered units into

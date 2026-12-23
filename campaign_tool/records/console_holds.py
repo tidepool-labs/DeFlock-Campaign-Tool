@@ -3,7 +3,7 @@
 ``records console-export`` writes ``console-model/holds.json`` inside the container from the existing ``records holds``
 listing (``holds.build``, routes on, mail history at ``PROJECT/mail-history``): per outcome and fixed detail code the count,
 and per item only the 12-hex prefix, outcome, detail code, attempt count and preservation route. No path, file name, text
-or full hash is kept. ``GET /holds`` shows it; the live console computes the same rows. Nothing here releases, retries or
+or full hash is kept. ``GET /holds`` shows it. Nothing here releases, retries or
 writes: the attended ``records holds release`` and the coordinator own the documents. An export without the file
 reads ``holds: unavailable``, never an empty list.
 """

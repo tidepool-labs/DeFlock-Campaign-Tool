@@ -165,11 +165,11 @@ class Unpinned(unittest.TestCase):
                 if not merged:  # the footer's own fold sits at the top of the box, as before
                     self.assertIn("</div>" + '<footer class="muted">' + TECH + "<p>Run run_1", out)
 
-    def test_no_pin_leaves_the_footer_and_live_label_alone(self):
+    def test_no_pin_leaves_the_footer_alone(self):
         body = '<header></header><main>x<footer class="muted"><p>Run r</p></footer></main>'
-        self.assertEqual(age.insert(body, live=True),
+        self.assertEqual(age.insert(body),
                          '<header></header><div class="data-age" style="grid-column:1/-1;overflow-wrap:anywhere">'
-                         'Live project data</div><main>x<footer class="muted"><p>Run r</p></footer></main>')
+                         'Last updated: unknown</div><main>x<footer class="muted"><p>Run r</p></footer></main>')
         pin = SimpleNamespace(run_id="run_1", name="e", exported_at="2026-11-10T20:00:00+00:00")
         out = age.insert(body, pin=pin, now=datetime(2026, 11, 11, tzinfo=timezone.utc))
         self.assertIn("Last updated Nov 10, 12:00 PM (4 hours ago)", out)

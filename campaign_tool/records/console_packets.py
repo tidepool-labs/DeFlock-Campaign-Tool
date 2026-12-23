@@ -5,8 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import console_journal, public_packets as pp
-from .console_oversight import _journal_actor
-from .console_snapshot import LiveSource, SnapshotSource
+from .console_snapshot import SnapshotSource
 from .outcomes.reading import esc
 from . import console_layout
 from .console_page_facts import agency_name, agency_names
@@ -16,7 +15,7 @@ ROUTES = {"/packets/approve": "signature", "/packets/reject": "reason"}
 # ---- plain words for G (AGE-3184) ---------------------------------------------------------------------------
 PURPOSE = "Updates proposed for the public site. None goes out without your signature. Signing does not publish it."
 KIND_WORDS = {"document": "Document", "summary": "Summary", "finding": "Finding", "site_update": "Site update"}
-# The exact text G signs stays visible and word for word: the read-only rehearsal (rehearse_findings) checks it.
+# The exact text G signs stays visible and word for word.
 STYLE = """
 .packet{border-top:1px solid var(--line);padding:.25rem 0 1rem}.says{white-space:pre-wrap}
 .packet pre{font-size:.85rem;background:var(--paper);border-radius:.5rem;padding:.75rem}
@@ -161,10 +160,9 @@ def _packet(row, number, token, source, names=None, signed_line='You signed this
     return ''.join(out) + '</section>'
 
 
-def render(project, token, source=None, names=None):
+def render(token, source, names=None):
     """token None (a read-only export) renders the packets and their exact payloads without any form. names:
     console_page_facts.agency_names(), so each agency reads by its own name; None or {} keeps the key as words."""
-    source = source or LiveSource(project)
     rows = source.packets_pending()
     switch = source.packets_status()["switch"]
     pinned_read_only = token is None and isinstance(source, SnapshotSource)
@@ -203,7 +201,7 @@ def serve(handler):
         return False
     try:
         options = handler.options
-        page = render(options['project'], handler.csrf_token(), options['source'], _names(options))
+        page = render(handler.csrf_token(), options['source'], _names(options))
     except (pp.PacketError, OSError, ValueError, KeyError, TypeError):
         handler._send(503, console_layout.start('Update packets', 'Packets', task=True) +
                       '<h1>Update packets</h1><p class="diag" role="status">The update packets could not be read. '
@@ -235,22 +233,6 @@ def post(handler):
     if not pp.PACKET_ID.fullmatch(fields['id']) or not fields['revision'].isascii() or not fields['revision'].isdigit() or len(fields['revision']) > 10:
         handler._fail(400)
         return True
-    if handler.server.decisions_dir is not None:  # journal mode: checked against the snapshot, journaled, never written
-        if console_journal.packet(handler, field, fields['id'], int(fields['revision']), fields[field].replace('\r\n', '\n')):
-            handler._send(303, '', location='/packets')
-        return True
-    try:
-        project, revision = handler.server.options['project'], int(fields['revision'])
-        if field == 'signature':
-            pp.approve(project, fields['id'], fields[field].replace('\r\n', '\n'), revision=revision)
-        else:
-            pp.decide(project, fields['id'], 'rejected', _journal_actor(handler.actor or handler.server.actor),
-                      revision=revision, reason=fields[field])
-    except pp.PacketError as error:
-        handler._fail(403 if error.code == 'approval_required' else 400 if error.code == 'reason_invalid' else
-                      409 if error.code in ('packet_unknown', 'packet_stale', 'packet_not_open', 'packet_expired') else 503)
-    except OSError:
-        handler._fail(503)
-    else:
+    if console_journal.packet(handler, field, fields['id'], int(fields['revision']), fields[field].replace('\r\n', '\n')):
         handler._send(303, '', location='/packets')
     return True

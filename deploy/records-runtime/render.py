@@ -34,7 +34,7 @@ does not read or import the packet outbox.
 
 Opt-in console units (DFCON17-15): VALUES.json keys console_port (1024..65535, not 8781) and console_export_root
 (absolute), required together, optionally console_decisions_dir, also render records-console.service (loopback
-panel, never --send-config) and records-console-check.service/.timer (hourly `records console-check`). Any other
+panel) and records-console-check.service/.timer (hourly `records console-check`). Any other
 send/bind/console key, a port equal to another rendered listener, a half pair, or a console_decisions_dir different
 from DECISIONS_DIR (approvals journaled where the wrapper never replays them) is refused before any write.
 console_check_port (instead of console_port, with console_export_root, without console_decisions_dir) renders ONLY
@@ -96,7 +96,7 @@ ANALYSIS_PACKET_BEGIN = "# ANALYSIS-PACKET-IMPORT-BEGIN\n"
 ANALYSIS_PACKET_END = "# ANALYSIS-PACKET-IMPORT-END\n"
 # DFCON17-15: rendered only when console_port and console_export_root are both given (lower-case keys, popped
 # from VALUES before the shell-safe check; console_decisions_dir is optional). The panel is hard-bound to
-# 127.0.0.1 and has no bind option, so no value may add a bind, --send-config or any other panel flag.
+# 127.0.0.1 and has no bind option, so no value may add a bind or any other panel flag.
 CONSOLE_TEMPLATES = (("records-console.service.in", "records-console.service", 0o600),
                      ("records-console-check.service.in", "records-console-check.service", 0o600),
                      ("records-console-check.timer.in", "records-console-check.timer", 0o600))
@@ -248,10 +248,10 @@ def check_console_listener(port, files):
 
 
 def check_console_service(text):
-    """The rendered panel argv may only carry the expected flags: never --send-config, never a bind."""
+    """The rendered panel argv may only carry the expected flags, never a bind."""
     start = next((line for line in text.splitlines() if line.startswith("ExecStart=")), "")
     flags = {token.split("=", 1)[0] for token in start.split() if token.startswith("--")}
-    if flags - CONSOLE_PANEL_FLAGS or "--send-config" in start:
+    if flags - CONSOLE_PANEL_FLAGS:
         raise RenderError(f"console service: unexpected flag(s) {sorted(flags - CONSOLE_PANEL_FLAGS)}")
 
 
@@ -542,12 +542,13 @@ def render(values, targets, out, *, analysis_findings_only=False):
     if console:  # opt-in console group; the other units above are untouched
         check_only = console.pop("CHECK_ONLY")
         console["CONSOLE_BACKUP_ARGS"] = f" --backup-alerts-dir {values['RUNTIME_DIR']}/backup" if backup else ""
+        calendar = {"HEALTH_DAYS": timer.days_spec, "HEALTH_TIMES": timer.times_spec, "HEALTH_TIMEZONE": timer.timezone}
         if not check_only:
             check_console_listener(console["CONSOLE_PORT"], files)
         for template, output, mode in CONSOLE_CHECK_TEMPLATES if check_only else CONSOLE_TEMPLATES:
             text = (HERE / template).read_text(encoding="utf-8")
             used.update(PLACEHOLDER.findall(text))
-            files.append((output, substitute(text, {**values, **console}, template), mode))
+            files.append((output, substitute(text, {**values, **console, **calendar}, template), mode))
         if not check_only:
             check_console_service(next(text for output, text, _ in files if output == "records-console.service"))
         check_health_timer(next(text for output, text, _ in files if output == "records-console-check.timer"))

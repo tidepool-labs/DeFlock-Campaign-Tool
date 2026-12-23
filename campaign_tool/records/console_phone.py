@@ -113,7 +113,7 @@ def _b64url(data):
 def section(handler, row, payload, choice=None, *, in_queue=False):
     """The "Approve with phone" block for one pending row over ``payload`` (the pinned export's exact approval bytes),
     or "" when this console takes no journaled decision. Rendering it allows the page's one same-origin script."""
-    if handler.server.decisions_dir is None or handler.pin is None or payload is None:
+    if handler.server.decisions_dir is None or payload is None:
         return ""
     issued = int(_now())
     envelope = phone_approval.envelope(row["id"], payload, issued, secrets.token_hex(16), phone_approval.DEFAULT_TTL)
@@ -177,9 +177,6 @@ def post(handler):
     if handler.path != ROUTE:
         return False
     from . import admin_panel as ap
-    if handler.server.decisions_dir is None or handler.pin is None:
-        handler._fail(404)  # journal mode only: a live console keeps the typed path
-        return True
     fields = handler._body()
     if isinstance(fields, int):
         handler._fail(fields)

@@ -134,22 +134,22 @@ inputs. Rollback: new report only; queue and source roots unchanged.
 ## S6 — Adoption dry run on a frozen -TEST copy
 Matrix row: S6
 
-Purpose: qualification on copies only, using the pinned engine's adoption verifier.
+Purpose: qualification on copies only, using the pinned engine's own dry run.
 HELD until the custodian supplies engine pin, owner-only config and frozen
 mail-history plus processing-v1 copy ending in -TEST, with its receipt.
 
 ```sh
-python3 -B scripts/verify_adoption_test.py --test-root </private/frozen-TEST> --config </private/owner-only-adoption.json> --receipt </private/new-test-receipt.json> --dry-run-only
+python3 -m campaign_tool.records adopt-mail --root </private/frozen-TEST/processing-v1> --mail-history </private/frozen-TEST/mail-history> --config </private/owner-only-adoption.json>
 ```
 
-STOP if the engine checkout is not pinned, TEST receipt is absent or verification
-fails. Reconcile expected coded gaps with the frozen baseline (116 or explained
-drift); the tool's default expectations are not an attestation of this corpus.
+STOP if the engine checkout is not pinned, the command exits with anything but 0,
+or `gate.open` is not true. Exit 0 still allows accepted coded gaps: reconcile their
+number by hand with the frozen baseline (116 or explained drift).
 Post only the coded-gap histogram and counts, not receipt contents. T14 is an
 extract-only tool, not this adoption dry run; its real-corpus STOP is not replayed.
 Credentials: G or custodian only; agents never read the owner-only config.
-Backup: TEST copy only, output receipt outside it. Rollback: no apply, live root
-untouched; retain the TEST evidence privately.
+Backup: TEST copy only. Rollback: without `--apply` nothing is written; live root
+untouched. Keep the printed report privately.
 
 ## S7 — Engine pin and portal enable
 Matrix row: S7

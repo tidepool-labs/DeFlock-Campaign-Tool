@@ -120,25 +120,6 @@ class SpecificGateRegressions(unittest.TestCase):
                 self.reviews[0]["checked_locators"] = [{**bound, field: value}]
                 self.blocked("review did not record primary-source checks")
 
-    def test_duplicate_ready_findings_are_blocked_across_agencies(self):
-        root = self.fixture.path.parent
-        for name in ("north", "south"):
-            agency = root / "agencies" / name
-            agency.mkdir(parents=True)
-            (agency / "document-digests.jsonl").write_text("")
-            (agency / "findings.json").write_text(json.dumps([self.finding]))
-            (agency / "independent-reviews.json").write_text(json.dumps(self.reviews))
-        output = root / "report.json"
-        result = subprocess.run([sys.executable, "-m", "campaign_tool.records", "batch-report",
-                                 str(root), "--check-files", "--output", str(output)],
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(output.read_text())
-        self.assertEqual(report["publication_ready"], 0)
-        for agency in report["agencies"]:
-            self.assertEqual(agency["publication_ready"], 0)
-            self.assertIn("duplicate finding_id", agency["gates"][0]["blockers"])
-
     def test_duplicate_ready_findings_in_one_collection(self):
         reports = gate.gate_many([self.finding, self.finding], self.reviews, True)
         self.assertEqual([r["ready"] for r in reports], [False, False])
@@ -210,17 +191,12 @@ class PrivateReportTests(unittest.TestCase):
     def test_all_output_commands_replace_existing_mode(self):
         (self.root / "intake").mkdir()
         (self.root / "intake/all-agency-document-queue.jsonl").write_text("")
-        agency = self.root / "agencies/synthetic"
-        agency.mkdir(parents=True)
-        finding_file = agency / "findings.json"
+        finding_file = self.root / "findings.json"
         finding_file.write_text("[]")
         report = self.root / "report.json"
-        receipt = agency / "independent-reviews.json"
         queue = self.root / "DOCUMENT-REVIEW-QUEUE.jsonl"
         calls = [(["validate-findings", finding_file, "--output", report], [report]),
-                 (["batch-report", self.root, "--output", report], [report]),
-                 (["reconcile-coverage", self.root, "--output", report], [report, queue]),
-                 (["collect-reviews", self.root], [receipt])]
+                 (["reconcile-coverage", self.root, "--output", report], [report, queue])]
         for args, outputs in calls:
             with self.subTest(command=args[0]):
                 for output in outputs:

@@ -72,33 +72,12 @@ TRUNCATED = "Only part of the OCR review queue is in this export."
 UNREADABLE = "The OCR review queue could not be read."
 
 
-def _live_ocr_rows(project, digest, pages):
-    # LiveSource.ocr_pages() reads page text to build the review screen; this route must not call it.
-    rows = [{"original_sha256": digest, "page_no": page, "confidence": confidence, "derivative_sha256": derivative}
-            for page, method, status, reason, flagged, confidence, derivative in pages
-            if _ocr_text(method, status, reason) and flagged == 1]
-    if rows:
-        reviews = Path(project) / "ocr-review-v1" / "reviews.jsonl"
-        done = {ocr_review.binding(r): r["decision"]
-                for r in ocr_review.read_reviews(reviews) if r["original_sha256"] == digest}
-        fixed = {ocr_review.binding(r) for r in ocr_review.read_corrections(reviews)}  # AGE-2758, as console_ocr
-        for row in rows:
-            row["state"] = done.get(ocr_review.binding(row), "corrected" if ocr_review.binding(row) in fixed else "pending")
-    return {"rows": rows, "truncated": False}
-
-
 def _ocr(options, digest, pages, state):
     """(flagged rows, note): rows None when the review data is not known; note TRUNCATED or UNREADABLE (technical)."""
     source = options["source"]
     scanned = state in ("ocr_unreviewed", "ocr_flagged")
     try:
-        if source.snapshot:
-            # Use the frozen review projection, including its truncation; do not fill gaps from live data.
-            doc = source.ocr_pages()
-        elif pages:
-            doc = _live_ocr_rows(options["project"], digest, pages)
-        else:
-            return None, UNREADABLE if scanned or pages is None else ""
+        doc = source.ocr_pages()  # the frozen review projection with its truncation; gaps are not filled
     except (console_ocr.OcrPagesError, OSError, ValueError, TypeError, KeyError):
         return None, UNREADABLE  # RETURN #2297: an unreadable review source is not an empty one
     methods = {row[0]: row[1:4] for row in pages or ()}
@@ -171,14 +150,15 @@ def _expiries(model, digest, items):
     return sorted(rows)
 
 
-def _findings(root, digest, items):
+def _findings(root, digest):
+    """The findings that cite this document, or None when that cannot be told (never an empty list for a gap)."""
     try:
-        agencies = sorted({i["agency_id"] for i in items if _label(i.get("agency_id")) != "Unknown"})
-        return [(_label(agency), _label(row.get("topic"), TOPIC), FINDING_STATES.get(row["review_state"], "Unknown"))
-                for agency in agencies for row in finding_review.list_findings(root, agency=agency)
-                if row.get("agency") == agency and any(f.get("source_sha256") == digest for f in row.get("facts", []))]
+        rows, whole = finding_review.findings_citing(root, digest)
+        found = [(_label(row["agency"]), _label(row.get("topic"), TOPIC),
+                  FINDING_STATES.get(row["review_state"], "Unknown")) for row in rows]
     except (finding_review.FindingReviewError, OSError, ValueError, KeyError, TypeError):
         return None
+    return found if found or whole else None
 
 
 def _section(title, columns, rows, empty):
@@ -311,7 +291,7 @@ def _render(options, model, digest, items, analysis):
     metadata = dict.fromkeys((_label(i.get("agency_id")), _label(i.get("request_id")), _received(i.get("received_at")),
                               i["kind"] if i.get("kind") in ri.KINDS else "Unknown") for i in items)
     asks, expiries = _asks(model, items), _expiries(model, digest, items)
-    findings = _findings(analysis, digest, items) if analysis is not None else None
+    findings = _findings(analysis, digest) if analysis is not None else None
     # Technical details: the page as it read before AGE-3184, unchanged apart from the heading level.
     tech = [f"<p>Document {digest[:12]}</p><p>{cd.LABEL}</p>"]
     for fields in metadata:

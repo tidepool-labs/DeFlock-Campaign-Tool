@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import console_oversight as co
+from campaign_tool.records import console_oversight as co, console_snapshot
 from campaign_tool.records import public_updates as pu
 from tests.records import test_console_board as tcb
 from tests.records import test_pipeline_health as tph
@@ -197,7 +197,7 @@ class ScreenE(Base):
         row = {"id": "a" * 64, "kind": "followup-missing-records", "agency_id": "alpha-pd", "request_id": "R-2",
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         rows = [row, dict(row, id="b" * 64, created_at="2026-11-05T09:00:00Z"), dict(row, id="c" * 64, status="approved")]
-        with mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
+        with mock.patch.object(console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
             m = self.model()
         self.assertEqual(co.pending_approvals(m), [])  # neither reply has evidence
         m["queue"]["ready_mail"] = {r["id"] for r in rows}
@@ -262,7 +262,7 @@ class ScreenE(Base):
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         rows = [row, dict(row, id="b" * 64, created_at=None, kind="unknown-kind"),
                 dict(row, id="c" * 64, created_at=None, kind="reminder-no-response")]
-        with mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
+        with mock.patch.object(console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
             m = self.model()
         m["queue"]["ready_mail"] = {r["id"] for r in rows}
         page = co.render_oversight(m)
@@ -285,7 +285,7 @@ class ScreenE(Base):
         other = dict(letter, id="c" * 64, kind="followup-missing-records")
         for rows in ([letter, other], [other, letter]):
             with self.subTest(first=rows[0]["kind"]), \
-                    mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
+                    mock.patch.object(console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
                 m = self.model()
                 m["queue"]["ready_mail"] = {r["id"] for r in rows}
                 page = co.render_oversight(m)
@@ -303,7 +303,7 @@ class ScreenE(Base):
         row = {"id": "a" * 64, "kind": "followup-missing-records", "agency_id": "alpha-pd", "request_id": "R-2",
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         rows = [row, dict(row, id="b" * 64, kind="unknown-kind")]
-        with mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
+        with mock.patch.object(console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
             m = self.model()
         m["queue"]["ready_mail"] = {r["id"] for r in rows}
         page = co.render_oversight(m)  # the letters lead the task box; past due is now just another list
@@ -334,7 +334,7 @@ class ScreenE(Base):
                "status": "pending", "created_at": "2026-11-03T12:00:00Z"}
         for rows, other in (([row, dict(row, id="b" * 64)], False),
                             ([dict(row, id="c" * 64, kind="unknown-kind"), row], True)):
-            with self.subTest(other=other), mock.patch.object(co.console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
+            with self.subTest(other=other), mock.patch.object(console_snapshot.SnapshotSource, "queue_rows", return_value=rows):
                 m = self.model()
                 m["queue"]["ready_mail"] = {r["id"] for r in rows}
                 page = co.render_oversight(m)

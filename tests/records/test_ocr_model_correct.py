@@ -11,7 +11,7 @@ import sqlite3
 from unittest import mock
 
 from campaign_tool.records import analysis_export as ae
-from campaign_tool.records import console_cited_pages, console_journal, console_ocr, ocr_model_check as omc, ocr_review
+from campaign_tool.records import console_cited_pages, console_journal, console_ocr, console_snapshot, ocr_model_check as omc, ocr_review
 from campaign_tool.records import console_page_document as cpd, run_stages
 from campaign_tool.records.extraction_routes import OCR_METHOD
 from campaign_tool.records.ledger import store
@@ -222,11 +222,12 @@ class ModelCorrect(base.ModelCheckBase):
         for text in ("Model-corrected (G-authorized 12-10)", "Page 1 of 1"):
             self.assertIn(text, page)
         self.assertNotIn("Awaiting review", page)
-        with run_stages.ledger_ro(self.processing) as db:  # the document page's OCR list (live and exported) names it too
+        with run_stages.ledger_ro(self.processing) as db:  # the document page's OCR list names it too
             (waiting,) = [p for p in ocr_review.pages(db) if p["original_sha256"] == self.sha_b]
-        listed = cpd._live_ocr_rows(self.live, self.sha_b, [(1, OCR_METHOD, "partial", None, 1, waiting["confidence"],
-                                                             waiting["derivative_sha256"])])
-        self.assertEqual([r["state"] for r in listed["rows"]], ["corrected"])
+        source = console_snapshot.SnapshotSource(self.server.pinner.pin())
+        listed, _ = cpd._ocr({"source": source}, self.sha_b, [(1, OCR_METHOD, "partial", None, 1, waiting["confidence"],
+                                                              waiting["derivative_sha256"])], "ocr_flagged")
+        self.assertEqual([(page, state) for page, _, state in listed], [(1, cpd.OCR_REVIEW["corrected"])])
         self.assertEqual((self.model_row(self.id_b)["state"], cpd.OCR_REVIEW["corrected"]),
                          ("corrected", "Model-corrected (G-authorized 12-10)"))
         self.set_confidence(50.0)  # no longer bound: the current OCR text again

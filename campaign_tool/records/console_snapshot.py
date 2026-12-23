@@ -1,7 +1,6 @@
 """Per-request pinned console export and the nonmutating readers over its console-model (DFGL-16A).
 
-``LiveSource`` calls the existing live readers unchanged. ``SnapshotSource`` reads only the plain
-``console-model/*.json`` files of one pinned export (DFGL-16R); it never locks, folds, verifies a signature,
+``SnapshotSource`` reads only the plain ``console-model/*.json`` files of one pinned export (DFGL-16R); it never locks, folds, verifies a signature,
 recomputes a project id or creates anything. A model file that is missing, invalid, unavailable or bound to
 another project raises the error class the live reader would, so every existing diagnostic path shows
 "unavailable: <code>" and never an empty list or a zero.
@@ -16,7 +15,6 @@ from collections import namedtuple
 from contextlib import ExitStack
 
 from . import approval_queue as aq, console_cited_pages, console_export as ce, console_holds, console_ocr, mail_drafts, mail_send, public_packets as pp, public_updates as pu
-from .outcomes import unmatched
 
 MAX_MODEL = 64 * 1024 * 1024
 MAX_MANIFEST = 8 * 1024 * 1024
@@ -201,91 +199,8 @@ class Pinner:
         _need(found == files, "export_hash_mismatch")
 
 
-class LiveSource:
-    """The existing live readers, unchanged."""
-    snapshot = False
-
-    def __init__(self, project):
-        self.project = project
-
-    def queue_rows(self):
-        return aq.load_queue(self.project)
-
-    def ask_history(self):
-        from . import ask_ledger
-        data = ask_ledger.model(self.project)
-        return data if "agencies" in data else None
-
-    def queue_payload(self, ident, choice=None):
-        return aq.approval_payload(self.project, ident, choice=choice)
-
-    def queue_history(self, ident):
-        return aq.history(self.project, ident)
-
-    def review_context(self, ident):
-        from . import mail_preview
-        row = next((r for r in self.queue_rows() if r["id"] == ident), None)
-        if row is None:
-            raise aq.ApprovalQueueError("unknown_id")
-        return mail_preview.review_context(self.project, row)
-
-    def message_links(self):
-        """{message_sha256: {agency_id, request_id, line_sha256}}: the current ties, read live and read-only."""
-        return unmatched.link_fingerprints(self.project)
-
-    def link_evidence(self, ident):
-        """The sender + date evidence row of one pending tie (C2), computed live and read-only; None when unreadable."""
-        found = ce._link_evidence(self.project)
-        return None if found is None else found.get(ident)
-
-    def packets_pending(self, now=None):
-        return pp.pending(self.project, now)
-
-    def packets_status(self, now=None):
-        return pp.status(self.project, now)
-
-    def packet_payload(self, ident):
-        return pp.payload(self.project, ident)
-
-    def packets_switch(self):
-        return pp.switch_state(self.project, read_only=True)
-
-    def public_updates(self):
-        from . import console_oversight
-        return console_oversight._load_public(self.project)
-
-    def public_updates_switch(self):
-        return pu.switch_state(self.project, read_only=True)
-
-    def mail_drafts(self):
-        return mail_drafts.sent_from_mail(self.project, mail_drafts.placements(self.project))
-
-    def send_results(self):
-        return mail_send.results(self.project, strict=True)
-
-    def ocr_pages(self):
-        doc = console_ocr.model(self.project)
-        if doc.get("state") == "unavailable":
-            raise console_ocr.OcrPagesError(doc["code"])
-        return doc
-
-    def holds(self):
-        """{state, counts, detail_counts, items} of the held documents, computed live and read-only (DF2222-07)."""
-        doc = console_holds.model(self.project)
-        return doc if doc["state"] == "ok" else {"state": "unavailable"}
-
-    def followup_reading(self, run_id):
-        """The selected run's machine reading, computed live and read-only (FLK-REC-8)."""
-        from . import console_followups
-        return console_followups.read(self.project, run_id)
-
-    def cited_pages(self, run_id):
-        """The selected run's cited page text, computed live and read-only (DF2307-07)."""
-        return console_cited_pages.read(self.project, run_id)
-
-
 class SnapshotSource:
-    """The same methods over <pin.path>/console-model/*.json; one instance serves one request."""
+    """What the pages ask, read from <pin.path>/console-model/*.json; one instance serves one request."""
     snapshot = True
 
     def __init__(self, pin, expected=None):

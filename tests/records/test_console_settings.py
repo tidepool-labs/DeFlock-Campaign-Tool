@@ -3,18 +3,15 @@ import json
 import re
 import threading
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from unittest import mock
 
-from campaign_tool.records import console_settings as cs, console_snapshot, public_updates as pu, public_packets as pp
+from campaign_tool.records import console_settings as cs, console_snapshot, followup_clock, public_updates as pu, public_packets as pp
 from tests.records.export_console import exported, serve_export
 from tests.records.test_admin_panel import Base, Http, RUN
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_model import RUN as MODEL_RUN
 from tests.records.test_console_snapshot import Panel, RUN2, RUN3, RUN4, tree_state
 from tests.approval_signing import Signer
-
-UNREAD_DRAFTS = 'The drafts folder settings could not be read, so approved letters cannot go to your Drafts.'
 
 
 class SettingsTests(Base):
@@ -26,9 +23,9 @@ class SettingsTests(Base):
         return {str(p.relative_to(self.project)): p.read_bytes()
                 for p in self.project.rglob('*') if p.is_file()}
 
-    def render(self, drafts=None, source=None):
+    def render(self, source=None):
         before = self.snapshot()
-        html = cs.render(self.project, drafts, source=source or exported(self, self.project, RUN)["source"])
+        html = cs.render(source or exported(self, self.project, RUN)["source"])
         self.assertEqual(self.snapshot(), before)
         self.assertNotIn('<form', html)
         self.assertEqual(banned_words(html), [])  # every variant in plain words (AGE-3184); codes only in Technical details
@@ -40,29 +37,17 @@ class SettingsTests(Base):
         self.assertIn('Sending is not set up. Nothing can be sent from here.', task)
         self.assertNotIn('class="task-primary"', html)  # a read-only page has no main button
 
-    def test_approval_anchor_status_for_a_live_source_sits_in_run_details_and_keeps_sending_markup(self):
-        html = self.render(source=SimpleNamespace(public_updates_switch=lambda: 'OFF', packets_switch=lambda: 'OFF', mail_drafts=list))
-        fragment = '<p role="status" id="approval-anchor">Approval anchor state: unknown (no pinned export).</p>'
-        self.assertLess(html.index('<details class="run-details">'), html.index(fragment))
-        self.assertIn('<h2>Your approvals</h2><p>%s</p>' % cs._UNPINNED, html)
-        self.assertIn('<h2>Sending</h2><details class="tech">', html)  # no rows: nothing here can send
-        self.assertNotIn('approvals verify', html)
-        self.assertNotIn('take effect', html)
-
     def test_working_approvals_say_approval_once_on_settings_and_home(self):
         # AGE-3184 live 12-17: Settings read "Your approvals" over "Your approvals can be checked and take effect.",
         # and Home's System line "Approvals: Your approvals can be checked and take effect." Say it once, plainly.
         from campaign_tool.records import approval_anchor_status as anchor, console_home as home
-        working = home.approval_words({'approval_anchor': anchor.OK, 'approval_anchor_pinned': True})
+        working = home.approval_words({'approval_anchor': anchor.OK})
         self.assertEqual(working, 'Working. Each one is checked before it is used.')
-        line = home.render_system({'queue': {'state': 'unavailable'}, 'approval_anchor': anchor.OK,
-                                   'approval_anchor_pinned': True})
+        line = home.render_system({'queue': {'state': 'unavailable'}, 'approval_anchor': anchor.OK})
         self.assertIn('<li id="approval-anchor">Approvals: Working. Each one is checked before it is used.</li>', line)
         for state in (anchor.OK, anchor.UNAVAILABLE, anchor.UNKNOWN):  # the other two keep their words
-            words = home.approval_words({'approval_anchor': state, 'approval_anchor_pinned': True})
+            words = home.approval_words({'approval_anchor': state})
             self.assertEqual(words.lower().count('your approvals'), 0 if state != anchor.UNAVAILABLE else 1, state)
-        self.assertEqual(home.approval_words({'approval_anchor': anchor.OK, 'approval_anchor_pinned': False}),
-                         cs._UNPINNED)  # a live source still cannot tell
 
     def test_a_project_without_settings_says_off_or_not_given(self):
         html = self.render()
@@ -74,33 +59,6 @@ class SettingsTests(Base):
 
     def drafts_box(self, html):
         return html.split('<h2>Email drafts folder</h2>', 1)[1].split('</section>', 1)[0]
-
-    def test_drafts_folder_says_set_up_only_for_a_readable_setting(self):
-        # Believable bug: any supplied --mail-drafts-config path read "Connected", even a missing or
-        # loose file that makes every placement fail. Only a setting that loads may read "Set up".
-        password = self.write(self.project / 'private' / 'pw', 'SYNTHETIC-DRAFTS-CANARY')
-        good = self.write(self.project / 'private' / 'drafts.json', dict(
-            host='imap.example.invalid', user='owner@example.invalid', password_file=str(password), folder='Drafts'))
-        loose = self.write(self.project / 'private' / 'loose.json', good.read_text())
-        loose.chmod(0o644)
-        inbox = self.write(self.project / 'private' / 'inbox.json', dict(
-            host='imap.example.invalid', user='owner@example.invalid', password_file=str(password), folder='INBOX'))
-        bad = 'given but invalid or unavailable'
-        cases = ((None, 'Not set up. Approved letters are not put in your email Drafts.', 'not given'),
-                 (good, 'Set up. Approved letters go to your email Drafts. The mailbox is only checked when a letter '
-                        'is placed, and you are told if that fails.', 'given and valid'),
-                 (self.project / 'private' / 'missing.json', UNREAD_DRAFTS, bad), (loose, UNREAD_DRAFTS, bad),
-                 (inbox, UNREAD_DRAFTS, bad))
-        for path, line, tech in cases:
-            with self.subTest(path=path):
-                box = self.drafts_box(self.render(drafts=path))
-                self.assertIn('<p>%s</p>' % line, box)
-                self.assertIn('Drafts settings file: %s.' % tech, box)
-                self.assertNotIn('Connected', box)
-                for hidden in ('SYNTHETIC-DRAFTS-CANARY', str(self.project), 'imap.example.invalid'):
-                    self.assertNotIn(hidden, box)
-                if path is not good:
-                    self.assertNotIn('Set up.', box)
 
     def test_drafts_folder_says_what_the_records_update_put_there(self):
         # AGE-3184 live 12-17 (GET only): with no drafts setting given to the console this box said "Not set up.
@@ -158,7 +116,6 @@ class SettingsTests(Base):
                     with self.subTest(rows=rows, order=order):
                         box = self.drafts_box(self.render(source=Placed(rows[::order])))
                         self.assertIn('<p>%s</p>' % line, box)
-                        self.assertIn('Drafts settings file: not given.', box)
                         self.assertNotIn('Set up.', box)
                         self.assertNotIn('next records update', box)
                         self.assertNotIn('go to your email Drafts', box)
@@ -167,30 +124,6 @@ class SettingsTests(Base):
                           'read whether a records update put any there.</p>', box)
             self.assertNotIn(old, box)
             self.assertNotIn(goes, box)
-            # A console setting keeps its own line whatever the log shows.
-            box = self.drafts_box(self.render(drafts=self.project / 'missing.json', source=Placed([copy()])))
-            self.assertIn('<p>%s</p>' % UNREAD_DRAFTS, box)
-            self.assertNotIn(goes, box)
-
-    def test_reminder_overrides_and_invalid_duplicate_settings(self):
-        path = self.project / 'followup-settings.json'
-        source = console_snapshot.LiveSource(self.project)
-        html = self.render(source=source)
-        self.assertIn('<li><strong>All agencies:</strong> Off. No reminder drafts.</li>', html)
-        self.assertIn('default, off, 0, 10', html)
-        self.write(path, dict(schema=cs.followup_clock.SETTINGS_SCHEMA,
-                             default=dict(notice_after_days=12),
-                             agencies={'alpha-pd': dict(autonomy='draft', silence_after_days=3)}))
-        html = self.render(source=source)
-        self.assertIn('<li><strong>Alpha pd:</strong> Drafts a reminder 4 days after a missed date, then a formal '
-                      'notice 12 days after you approve the reminder.</li>', html)
-        self.assertIn('<li><strong>All other agencies:</strong> Off. No reminder drafts.</li>', html)
-        self.assertIn('alpha-pd, draft, 3, 12', html)
-        for raw in ('invalid', '{"schema":"records-followup-settings-v1","default":{},"default":{}}'):
-            self.write(path, raw)
-            html = self.render(source=source)
-            self.assertIn('The reminder settings could not be read, so all reminders are off.', html)
-            self.assertIn('followup-settings.json</code> is invalid: all reminders off', html)
 
     def switches(self, html):
         rows = html.split('<h2>Publishing</h2><dl>', 1)[1].split('</dl>', 1)[0]
@@ -291,9 +224,9 @@ class PinnedSettingsTests(Panel):
         pin = console_snapshot.Pinner(str(self.root)).pin()
         source = console_snapshot.SnapshotSource(pin)
         before = tree_state(self.root)
-        with mock.patch.object(cs.followup_clock, 'load_settings',
+        with mock.patch.object(followup_clock, 'load_settings',
                                side_effect=AssertionError('Pinned reminders invoked the local settings reader')) as reader:
-            html = cs.render(pin.path, source=source)
+            html = cs.render(source)
         reader.assert_not_called()
         self.assertEqual(tree_state(self.root), before)
         reminders = html.split('<h2>Reminders</h2>', 1)[1].split('<h2>', 1)[0]

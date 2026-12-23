@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- A mailbox check that ends while the console export is being built no longer puts every draft on hold
+  as "incomplete or out of date".
+- The console's System health and Oversight pages judge the update schedule from the same host
+  snapshot and timer calendar as the health check. They no longer report a planned update as not
+  started when it ran. The console unit carries the calendar; render and install it again.
+- Remove 44 go-live tools that nothing starts: rehearsals, evidence adapters and gate
+  helpers of the go-live in autumn 2026. The tag `archive-golive-tools-1222` keeps the last
+  version with all of them. `records rehearse` and `records golive-next` offer what is left.
+- Take out 16 offline tools that nobody ran: the `records.understanding` commands (document,
+  correspondence, policy, reconcile), three detector helpers, `records collect-reviews`,
+  `records batch-report` and five scripts that tried the engine on a test copy. Both records
+  commands now end as unknown. The last version with all of them is the tag
+  `archive-offline-tools-1222`.
 - Remove the offline starter kit: 73 commands of `python3 -m campaign_tool` end, and with them
   `campaign_tool.law impact`, `campaign_tool.law check` and `campaign_tool.newsletter`; `init` and `social-instagram`
   stay. The last version with the removed commands is the tag `archive-starter-1221`.

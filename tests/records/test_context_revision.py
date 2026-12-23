@@ -110,7 +110,7 @@ class RevisionTests(unittest.TestCase):
     def test_legacy_or_corrupt_revision_is_not_reusable(self):
         bad = revision()
         bad["stage_hashes"]["review"] = "0" * 64
-        for previous in (None, {}, bad):
+        for previous in (None, {}, bad, {**revision(), "revision_sha256": "0" * 64}):
             self.assertEqual(cr.invalidation_plan(previous, revision())["stages"], list(cr.STAGES))
         with self.assertRaises(ValueError):
             cr.invalidation_plan(revision(), bad)
@@ -124,7 +124,8 @@ class RevisionTests(unittest.TestCase):
     def test_rehashed_but_inconsistent_stored_manifest_is_not_reusable(self):
         for mutation in (lambda m: m["dependencies"].update(rules="f" * 64),
                          lambda m: m.update(dependencies={"subject_sha256": ORIGINAL}),
-                         lambda m: m.update(stage_hashes=list(cr.STAGES))):
+                         lambda m: m.update(stage_hashes=list(cr.STAGES)),
+                         lambda m: m.update(schema="other"), lambda m: m.update(more=1)):
             bad = revision()
             mutation(bad)
             bad["revision_sha256"] = cr.fingerprint({k: v for k, v in bad.items() if k != "revision_sha256"})
@@ -137,9 +138,50 @@ class RevisionTests(unittest.TestCase):
         c = cr.event_context(source)
         source["occurrence_ids"].append("two")
         self.assertEqual(c["evidence_context"]["occurrence_ids"], ["one"])
+        self.assertNotEqual(cr.fingerprint({"number": 0.5}), cr.fingerprint({"number": 1}))
         for value in ({1: "ambiguous"}, {"number": float("nan")}, {"tuple": (1, 2)}):
             with self.assertRaises(ValueError):
                 cr.fingerprint(value)
+
+    def test_each_malformed_input_is_refused_by_its_name(self):
+        c, r, versions = context(), rule(), {key: "v1" for key in cr.VERSION_KEYS}
+        dated = lambda value: lambda: context({"conduct": value})
+        for code, calls in {
+                "evidence_context_required": (lambda: cr.event_context({}), lambda: cr.event_context(["row"])),
+                "date_roles_required": (lambda: context({"sent": []}), lambda: context([])),
+                "date_period_list_required": (dated({}),),
+                "date_period_fields": (dated([None]), dated([{**period(), "note": "unbound"}])),
+                "calendar_date_required": (dated([period(20200101)]),),
+                "rule_id_required": (lambda: cr.rule_revision({"rule_id": " "}), lambda: cr.resolve_applicability("", [r], c)),
+                "event_context_required": (lambda: revision(context=None), lambda: revision(context={**c, "schema": "other"}),
+                                           lambda: revision(context={**c, "more": 1})),
+                "noncanonical_event_context": (lambda: revision(context={**c, "dates": {}}),),
+                "sha256_required": (lambda: revision(subject_sha256=None), lambda: revision(extraction={"receipt_sha256": "c"})),
+                "extraction_manifest_required": (lambda: revision(extraction={}), lambda: revision(extraction="receipt")),
+                "rule_list_required": (lambda: revision(rules=(r,)), lambda: cr.resolve_applicability("xx-synthetic", (r,), c)),
+                "analytical_versions_required": (lambda: revision(versions=sorted(versions)), lambda: revision(versions={**versions, "model": " "}),
+                                                 lambda: revision(versions={"model": "alias"})),
+                "applicability_basis_list_required": (lambda: revision(applicability_bases=()), lambda: cr.resolve_applicability("xx-synthetic", [r], c, {})),
+                "duty_ids_required": (lambda: cr.compare_applicability("xx-synthetic", [r], c), lambda: cr.compare_applicability([""], [r], c)),
+        }.items():
+            for call in calls:
+                with self.subTest(code=code), self.assertRaisesRegex(ValueError, "^" + code + "$"):
+                    call()
+        self.assertEqual(context({"conduct": [period(end="2020-01-01")]})["dates"]["conduct"][0]["end"], "2020-01-01")
+        self.assertEqual(revision(applicability_bases=None), revision(applicability_bases=[]))
+
+    def test_an_unknown_version_key_or_another_original_shares_no_stage(self):
+        before = revision()
+        for after in (revision(versions={**before["dependencies"]["versions"], "new_part": "v1"}), revision(subject_sha256="f" * 64)):
+            self.assertFalse(set(before["stage_hashes"].values()) & set(after["stage_hashes"].values()))
+
+    def test_the_plan_names_both_revisions_and_its_reason(self):
+        before, after = revision(), revision(rules=[])
+        plan = {"schema": "records-context-invalidation-v1", "stages": ["detect", "review", "compare", "privacy"], "revoke_approval": True,
+                "retain_history": True, "reason": "analytical_dependencies_changed", "previous_revision_sha256": before["revision_sha256"],
+                "revision_sha256": after["revision_sha256"]}
+        self.assertEqual(cr.invalidation_plan(before, after), plan)
+        self.assertEqual(cr.invalidation_plan(None, after), {**plan, "stages": list(cr.STAGES), "reason": "unbound_prior_revision", "previous_revision_sha256": None})
 
 
 class ApplicabilityTests(unittest.TestCase):
@@ -182,6 +224,27 @@ class ApplicabilityTests(unittest.TestCase):
         p = period()
         p["evidence"] = []
         self.assertEqual(self.resolve(c=context({"conduct": [p]}))["classification"], cr.UNRESOLVED)
+
+    def test_each_missing_part_of_a_basis_leaves_the_duty_open(self):
+        r, c = rule(), context()
+        ref = EVIDENCE[0]
+        for reason, change in [("rule_version_unverified", {"version_evidence": value}) for value in (
+                (ref,), [], [None], [{**ref, "source_sha256": None}], [{**ref, "source_sha256": "short"}], [{**ref, "locator": " "}])] + [
+                ("rule_version_unverified", {"rationale": " "}), ("controlling_event_unresolved", {"event_role": "sent"})]:
+            with self.subTest(change=change):
+                self.assertEqual(self.resolve(r, c, {**basis(r, c), **change}), {
+                    "rule_id": r["rule_id"], "classification": cr.UNRESOLVED, "applicability": "unknown", "context_sha256": cr.fingerprint(c),
+                    "rule_revision_sha256": None, "event_role": None, "event_period": None, "reasons": [reason]})
+        # Another duty and a basis that is none change nothing.
+        self.assertEqual(cr.resolve_applicability(r["rule_id"], [rule(rule_id="xx-other"), r], c, (None, basis(r, c))), self.resolve(r, c))
+
+    def test_a_comparison_shows_each_duty_and_why_none_is_no_answer(self):
+        c = context()
+        row = cr.resolve_applicability("xx-unknown", [rule()], c)
+        self.assertEqual(row["reasons"], ["rule_version_missing"])
+        for duties, rows, reasons in ((["xx-unknown"], [row], []), ([], [], ["no_matched_duties_is_not_inapplicability"])):
+            self.assertEqual(cr.compare_applicability(duties, [rule()], c), {
+                "schema": "records-applicability-v1", "classification": cr.UNRESOLVED, "status": "blocked", "comparisons": rows, "reasons": reasons})
 
     def test_missing_unknown_and_empty_duties_never_inapplicable(self):
         c = context()

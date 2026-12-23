@@ -1526,6 +1526,15 @@ class RendererTests(unittest.TestCase):
         service = (self.tmp / "out" / "records-health.service").read_text()
         self.assertIn("--days daily --times 06:30 --timezone America/Chicago --record-alerts", service)
 
+    def test_console_unit_carries_the_timer_calendar(self):
+        # The console reads its calendar from the environment; without these lines it judges the weekday default.
+        self.do_render({**self.values, **self.CONSOLE, "console_port": 8782, "TIMER_DAYS": "daily",
+                        "TIMER_TIMES": "07:00,13:00,20:30", "TIMER_TIMEZONE": "America/Chicago"})
+        lines = (self.tmp / "out" / "records-console.service").read_text().splitlines()
+        calendar = dict(line.split("=", 2)[1:] for line in lines if line.startswith("Environment=RECORDS_SCHEDULE_"))
+        self.assertEqual(calendar, {"RECORDS_SCHEDULE_DAYS": "daily", "RECORDS_SCHEDULE_TIMES": "07:00,13:00,20:30",
+                                    "RECORDS_SCHEDULE_TIMEZONE": "America/Chicago"})
+
     def test_health_unit_gains_the_console_export_root(self):  # ANALYSIS-HEALTH-1
         self.do_render({**self.values, "CONSOLE_EXPORT_DIR": "/srv/export", "CONTAINER_USER": "records",
                         "CONTAINER_ENGINE_DIR": "/srv/engine", "CONTAINER_PYTHON": "/usr/bin/python3",

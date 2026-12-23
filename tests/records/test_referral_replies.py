@@ -1,14 +1,15 @@
-"""Exercise the owner reading, normal stage writer and one-manifest reply join. All mail here is synthetic."""
+"""Exercise the owner reading, the normal stage writer and the sealed export. All mail here is synthetic."""
 import copy
 import json
 import unittest
 from types import SimpleNamespace
 
-from campaign_tool.records import approval_queue as aq, ask_gate, console_page_approve, draft_import, golive_draft_join
+from campaign_tool.records import approval_queue as aq, ask_gate, console_page_approve, draft_import
 from campaign_tool.records import referral_replies as rr
 from campaign_tool.records.outcomes import received_items as ri
 from tests.records import test_ask_gate as checks, test_ask_ledger as ledger, test_draft_import as letters
-from tests.records import test_golive_draft_join as join
+from tests.records import test_console_snapshot as tcs
+from tests.records.test_console_model import RUN
 
 SHA = "c" * 64
 ITEM = ri.item_id(SHA)
@@ -60,25 +61,24 @@ class Review(unittest.TestCase):
         ledger.write(folder / "received-items.json", received(run))
         harness = SimpleNamespace(live=self.project, tmp=self.project.parent, root=self.project.parent / "sealed")
         harness.root.mkdir(mode=0o700, exist_ok=True)
-        self.addCleanup(join.tcs.unlock, harness.root)
-        name = join.tcs.Panel.make_export(harness, run)
+        self.addCleanup(tcs.unlock, harness.root)
+        name = tcs.Panel.make_export(harness, run)
         pin, raw = console_snapshot.Pinner(str(harness.root)).historical_sealed(name)
-        return str(harness.root), name, console_snapshot.SnapshotSource(pin, expected=json.loads(raw)["files"])
+        return console_snapshot.SnapshotSource(pin, expected=json.loads(raw)["files"])
 
-    def test_saved_edit_needs_a_new_review_then_approval_and_that_exact_placement(self):
-        from campaign_tool.records import mail_drafts
+    def test_saved_edit_needs_a_new_review_then_approval(self):
         self.assertEqual(aq._received_summary(self.project, self.doc, "run", write=True), (1, 0, 0))
         edited = checks.BODY + " Thank you."
         self.row = aq.edit(self.project, KEY, "Reader", edited, expected_revision=0)
-        root, old, held = self._snapshot(join.RUN)
+        held = self._snapshot(RUN)
         self.assertFalse(ask_gate.eligible(held.ask_history(), self.row))
-        self.assertEqual(golive_draft_join.check(root, old, KEY, 1)["code"], "REPLY_NOT_REPLY_KIND")
+        self.assertFalse(rr.bound(self.row, self.doc, source=held))
         self.make_receipt()
         self.file()
-        root, waiting, window = self._snapshot(join.tcs.RUN2)
+        window = self._snapshot(tcs.RUN2)
         self.assertTrue(ask_gate.eligible(window.ask_history(), self.row))
-        self.assertEqual(golive_draft_join.check(root, waiting, KEY, 1)["code"], "REPLY_NOT_PLACED")
-        self.assertEqual(golive_draft_join.check(root, old, KEY, 1)["code"], "REPLY_NOT_REPLY_KIND")
+        self.assertTrue(rr.bound(self.row, self.doc, source=window))
+        self.assertFalse(rr.bound(self.row, self.doc, source=held))
         text = console_page_approve.inbound(self.row, {"received": {"doc": self.doc}}, source=window)
         self.assertIn("Read the office history", text)
         self.assertNotIn("could not be loaded", text)
@@ -86,18 +86,7 @@ class Review(unittest.TestCase):
         claims = dict(sub="test", email="reader@example.invalid", iat=123, token_sha256="a"*64)
         approved = aq.edit_and_click_approve(self.project, KEY, "Reader", edited, claims, expected_revision=1)
         self.assertEqual((approved["revision"], approved["status"]), (3, "approved"))
-        journal = self.project / "approvals" / mail_drafts.JOURNAL
-        placement = dict(schema=mail_drafts.SCHEMA, at=STAMP, message_id=join.MSGID, folder=join.FOLDER,
-                         queue_id=KEY, revision=1, state="placed")
-        journal.write_text(json.dumps(placement) + "\n")
-        journal.chmod(0o600)
-        root, stale, _ = self._snapshot(join.tcs.RUN3)
-        self.assertEqual(golive_draft_join.check(root, stale, KEY, 3)["code"], "REPLY_REVISION_MISMATCH")
-        with journal.open("a") as stream:
-            stream.write(json.dumps(dict(placement, revision=3)) + "\n")
-        root, ready, sealed = self._snapshot(join.tcs.RUN4)
-        self.assertIsNone(golive_draft_join.check(root, ready, KEY, 3)["code"])
-        self.assertEqual(golive_draft_join.check(root, ready, KEY, 1)["code"], "REPLY_REVISION_MISMATCH")
+        sealed = self._snapshot(tcs.RUN3)
         self.assertEqual(approved["body"], edited)
         self.assertEqual(sealed.queue_history(KEY)["original"]["body"], checks.BODY)
         self.assertTrue(rr.bound(approved, self.doc, source=sealed))
@@ -111,7 +100,7 @@ class Review(unittest.TestCase):
         self.assertFalse(rr.bound(approved, self.doc, source=window))
         self.assertFalse(rr.bound(self.row, self.doc, source=sealed))
 
-    def test_signed_edited_text_still_has_to_be_placed(self):
+    def test_signed_edited_text_answers_the_letter(self):
         from tests.approval_signing import Signer
         signer = Signer()
         self.addCleanup(signer.close)
@@ -121,10 +110,9 @@ class Review(unittest.TestCase):
         self.make_receipt()
         self.file()
         decision = dict(kind="ssh", signature=signer.sign(aq.approval_payload(self.project, KEY)))
-        approved = aq.approve(self.project, KEY, decision, expected_revision=1)
-        root, name, window = self._snapshot(join.RUN)
+        approved = aq.approve(self.project, KEY, decision)
+        window = self._snapshot(RUN)
         self.assertTrue(rr.bound(approved, self.doc, source=window))
-        self.assertEqual(golive_draft_join.check(root, name, KEY, 2)["code"], "REPLY_NOT_PLACED")
         self.assertFalse(rr.bound(dict(approved, approval_unverified="unavailable"), self.doc, source=window))
 
     def test_edit_history_cannot_replace_the_original_or_the_latest_review(self):
@@ -132,7 +120,7 @@ class Review(unittest.TestCase):
         self.row = aq.edit(self.project, KEY, "Reader", checks.BODY + " Thank you.", expected_revision=0)
         self.make_receipt()
         self.file()
-        _, _, window = self._snapshot(join.RUN)
+        window = self._snapshot(RUN)
         history = window.queue_history(KEY)
         original, current, edit = history["original"], history["current"], history["edits"][0]
         for change in (dict(id="0"*64), dict(status="approved"), dict(revision=True), dict(changed=False),
@@ -336,31 +324,3 @@ class Review(unittest.TestCase):
         with self.assertRaisesRegex(aq.ApprovalQueueError, "source_conflict"):
             aq._received_summary(self.project, self.doc, "run", write=True)
         self.assertNotIn(KEY, {r["id"] for r in aq.load_queue(self.project)})
-
-
-class Sealed(join.Join):
-    def test_exact_join_requires_the_original_and_same_approved_revision(self):
-        def edit(dest):
-            def replace(path, rows):
-                doc = json.loads(path.read_bytes())
-                doc["rows"] += rows
-                path.write_text(json.dumps(doc))
-
-            candidate = dict(rr.candidate(source(), run), id=KEY, revision=0, status="approved")
-            replace(dest / "console-model/queue.json", [candidate])
-            replace(dest / "console-model/mail-drafts.json", [dict(queue_id=KEY, revision=0, state="placed")])
-            path = dest / "run-outputs" / run / "outcomes" / "received-items.json"
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(json.dumps(doc))
-
-        for valid, run in ((False, join.RUN), (True, join.tcs.RUN2)):
-            doc = received(run)
-            if not valid:
-                doc["mail_filing"]["inbound"].clear()
-            name = self.make_export(run=run, mutate=edit)
-            report = golive_draft_join.check(str(self.root), name, KEY, 0)
-            self.assertEqual(report["code"], None if valid else "REPLY_NOT_REPLY_KIND")
-        draft = dict(rr.candidate(source(), "run"), id=KEY, revision=0, status="pending")
-        for placements in ([], [dict(queue_id=KEY, revision=0, state="placed")]):
-            code = golive_draft_join._decide([draft], placements, KEY, 0, received=received("run"))[0]
-            self.assertEqual(code, "REPLY_NOT_PLACED")

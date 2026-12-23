@@ -295,7 +295,7 @@ def serve(handler):
     if root is None:
         handler._send(200, render_page(None, None))
         return True
-    form_ok = handler.pin is not None and handler.server.decisions_dir is not None
+    form_ok = handler.server.decisions_dir is not None
     doc, held, token = load(root), frozenset(), handler.csrf_token() if form_ok else None
     if form_ok:
         try:
@@ -317,7 +317,7 @@ def post(handler):
         handler._fail(403)
         return True
     root = getattr(handler.server, "analysis_root", None)
-    if handler.pin is None or handler.server.decisions_dir is None or root is None:
+    if root is None:
         handler._fail(503, REFUSED)
         return True
     fields = handler._body()

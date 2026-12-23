@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Offline console tour for stages 10-14: for each stage, which supporting exhibit can a person reach by links?
+"""Offline console tour for stages 10-12: for each stage, which supporting exhibit can a person reach by links?
 
-usage: stage_console_tour.py FIVE_DRIVER_OUT --out DIR [--expect-engine SHA]
+usage: stage_console_tour.py DRIVER_OUT --out DIR [--expect-engine SHA]
        stage_console_tour.py --dump DIR
 
-FIVE_DRIVER_OUT is the output directory of the five-driver rehearsal runner (one copied sandbox project per
-driver). For each of stages 10 to 14 the tour serves THAT stage's own project through the real console export and
+DRIVER_OUT is the output directory of ``records rehearse --stage 10 --stage 11 --stage 12`` (one sandbox project per
+driver). For each of these stages the tour serves THAT stage's own project through the real console export and
 admin panel on loopback, walks by links only from Home, and looks for the stage's own identifiers and quotes (read
 from the stage's output files, never typed here) on the pages a person can reach. Each exhibit ends as
 
@@ -15,9 +15,9 @@ from the stage's output files, never typed here) on the pages a person can reach
                     invents a view for an absent ID),
   INCONCLUSIVE      the export identity could not be verified or the crawl ended before absence could be established.
 
-Controls: each console must serve its own verified project/run, another stage's unique identifiers must be absent,
-and an unknown draft id must return the known draft-free rejection page. A missing view is a finding, not a failure. Exit
-0 = controls pass, 1 = a failed or inconclusive control, 2 = usage, unreadable input or refused engine/output.
+Controls: each console must serve its own verified project/run, and another stage's unique identifiers must be absent.
+A missing view is a finding, not a failure. Exit 0 = controls pass, 1 = a failed or inconclusive control, 2 = usage,
+unreadable input or refused engine/output.
 
 Display aid only: loopback, read-only, nothing sent, no sign-in probe, no console or evaluator edit, no index write.
 It never fills a human finding and never says a stage is accepted. The receipt holds statuses, page names, source
@@ -47,10 +47,9 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 SCHEMA = "stage-console-tour-v1"
-STAGES = ("10", "11", "12", "13", "14")
-DRIVERS = STAGES[:-1]  # stages 13 and 14 share a driver and export
+STAGES = ("10", "11", "12")
 PROJECT = {"10": "rehearse_comparison-*/proof/pair/project", "11": "rehearse_gap_proposals-*/replay/project",
-           "12": "rehearse_received-*/replay/project", "13": "rehearse_drafts-*/replay/project"}
+           "12": "rehearse_received-*/replay/project"}
 NAVIGABLE, UNLINKED, MISSING = "NAVIGABLE", "PRESENT_UNLINKED", "MISSING_VIEW"
 INCONCLUSIVE = "INCONCLUSIVE"
 HREF = re.compile(r'href="([^"#]+)"')
@@ -59,12 +58,11 @@ PAGE_LABELS = frozenset(("/", "/comparison", "/documents", "/drafts", "/facts", 
                          "/run", "/timeline"))
 PAGE_LIMIT = 256
 MAX_INPUT = 16 * 1024 * 1024
-UNKNOWN_DRAFT = "9" * 64
 NOTE = ("Review aid on sandbox data; loopback, read-only, nothing sent. The stage tour excludes Calendar month browsing "
         "and non-review endpoints. A missing view is a finding within this scope, not a stage failure. Human findings "
         "stay blank; this is not acceptance.")
 Crawl = namedtuple("Crawl", "pages complete")
-Console = namedtuple("Console", "fetch identity safe_404", defaults=(None,))
+Console = namedtuple("Console", "fetch identity")
 
 
 class Refused(Exception):
@@ -135,15 +133,6 @@ def exhibits(stage, project, run_id):
         items, timeline = load("outcomes", "received-items.json"), load("outcomes", "timeline.json")
         rows = [("received item: its own item id", [i[:12] for i in _uniq(_walk(items, "item_id", []))[:3]], (), True),
                 ("timeline: the request it belongs to", _uniq(_walk(timeline, "request_id", []))[:3], ("/timeline",), False)]
-    elif stage == "13":
-        ids = []
-        queue = _read(project / "approvals" / "queue.jsonl")
-        sources.append({"file": "approvals/queue.jsonl", "sha256": hashlib.sha256(queue).hexdigest()})
-        for line in queue.decode("utf-8").splitlines():
-            row = json.loads(line)
-            if row.get("event") == "draft" and isinstance(row.get("id"), str):
-                ids.append(row["id"])
-        rows = [("queued draft: its own draft id", [i[:12] for i in _uniq(ids)[:3]], ("/drafts",), True)]
     else:
         raise Refused("UNKNOWN_STAGE")
     if not all(tokens for _, tokens, _, _ in rows):
@@ -187,27 +176,15 @@ def make_fetch(port):
     return fetch
 
 
-def _safe_404(pin):
-    """Expected whole response from fixed copy and verified export metadata, never from a fetched page or queue."""
-    from campaign_tool.records import admin_panel as ap, console_data_age, console_layout
-
-    page = console_layout.shell("Not found", '<h1>Not found</h1><p>%s</p><p><a href="/">Back to Home</a></p>' % (
-        ap.esc(ap.DETAIL[404])))
-    footer = '<footer class="muted"><p>Run %s, export %s, exported %s.</p></footer></main>' % (
-        ap.esc(pin.run_id), ap.esc(pin.name), ap.esc(pin.exported_at))
-    # The tour serves a single export with no run report. Age or layout drift may prevent a match, never prove one.
-    return console_data_age.insert(page.replace("</main>", footer, 1), pin=pin, now=ap.parse_as_of(None)[0])
-
-
 def console_view(server):
     """Pair the loopback reader with the verified pin from that same server's private, single-export root."""
     from campaign_tool.records import console_snapshot
     try:
-        pin = server.pinner.pin() if server.pinner is not None else None
+        pin = server.pinner.pin()
     except console_snapshot.SnapshotError:
         pin = None
     identity = (pin.source_project_id, pin.run_id) if pin is not None else None
-    return Console(make_fetch(server.server_port), identity, _safe_404(pin) if pin is not None else None)
+    return Console(make_fetch(server.server_port), identity)
 
 
 def _markup(body):
@@ -294,20 +271,19 @@ def tour(stage_projects, consoles, runs, *, crawl_limit=PAGE_LIMIT):
     from campaign_tool.records import approval_queue
 
     receipt = {"schema": SCHEMA, "stages": {}, "controls": {}, "failed": [], "inconclusive": [], "note": NOTE}
-    own = {s: exhibits(s, stage_projects[s], runs[s]) for s in DRIVERS}
+    own = {s: exhibits(s, stage_projects[s], runs[s]) for s in STAGES}
     wanted = sorted({p for rows, _ in own.values() for e in rows for p in e["expect"]})
     identities, walks = {}, {}
-    for stage in DRIVERS:
+    for stage in STAGES:
         actual = consoles[stage].identity
         expected = (approval_queue._project_id(stage_projects[stage]), runs[stage])
         identities[stage] = "UNAVAILABLE" if actual is None else ("MATCH" if actual == expected else "MISMATCH")
         walks[stage] = (crawl(consoles[stage].fetch, wanted, limit=crawl_limit) if identities[stage] == "MATCH"
                         else Crawl({}, False))
     for stage in STAGES:
-        key = "13" if stage == "14" else stage
-        found, sources = own[key]
-        walked = walks[key]
-        receipt["stages"][stage] = {"run": runs[key], "pages_walked": sum(d is not None for _, _, d in walked.pages.values()),
+        found, sources = own[stage]
+        walked = walks[stage]
+        receipt["stages"][stage] = {"run": runs[stage], "pages_walked": sum(d is not None for _, _, d in walked.pages.values()),
                                     "crawl_complete": walked.complete, "sources": sources,
                                     "exhibits": [classify(e, walked) for e in found], "human_finding": None}
 
@@ -318,35 +294,18 @@ def tour(stage_projects, consoles, runs, *, crawl_limit=PAGE_LIMIT):
         elif result == INCONCLUSIVE:
             receipt["inconclusive"].append(name)
 
-    for stage in DRIVERS:
+    for stage in STAGES:
         walked = walks[stage]
-        leaks = [[other, e["label"]] for other in DRIVERS if other != stage
+        leaks = [[other, e["label"]] for other in STAGES if other != stage
                  for e in own[other][0] if e["unique"] and shown_any(e["tokens"], walked.pages)]
         result = "FAIL" if leaks or identities[stage] == "MISMATCH" else ("PASS" if walked.complete else INCONCLUSIVE)
         control("swap_into_stage_" + stage, result, export_identity=identities[stage], foreign_unique_ids_shown=leaks)
     absent = {}
-    for stage in DRIVERS:  # display diagnostic, not the source of positive run identity
+    for stage in STAGES:  # display diagnostic, not the source of positive run identity
         for e in own[stage][0]:
             if e["unique"] and not shown_any(e["tokens"], walks[stage].pages):
                 absent["%s: %s" % (stage, e["label"])] = "ABSENT" if walks[stage].complete else INCONCLUSIVE
     receipt["controls"]["own_id_present"] = absent
-    if identities["13"] != "MATCH":
-        control("unknown_draft_review", INCONCLUSIVE)
-    else:
-        status, body = _fetch_response(consoles["13"].fetch, "/review?id=" + UNKNOWN_DRAFT)
-        if status is None:
-            control("unknown_draft_review", INCONCLUSIVE)
-        else:
-            # An exhibit sample can prove presence, never absence. Compare the entire unnormalized response;
-            # attributes, comments and scripts are just as much a part of the returned page as its visible text.
-            safe = status == 404 and consoles["13"].safe_404 is not None and body == consoles["13"].safe_404
-            text = _norm(body)
-            seen = any(t in text for e in own["13"][0] for t in e["tokens"])
-            if seen or status not in (400, 404, 409):
-                result = "FAIL"
-            else:
-                result = "PASS" if safe else INCONCLUSIVE
-            control("unknown_draft_review", result, http=status, shows_any_draft=True if seen else False if safe else None)
     receipt["result"] = "FAIL" if receipt["failed"] else (INCONCLUSIVE if receipt["inconclusive"] else "PASS")
     return receipt
 
@@ -515,31 +474,31 @@ def _new_dir(name):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Tour the sandbox console for stages 10-14 (review aid).")
-    parser.add_argument("five_driver_out", nargs="?")
+    parser = argparse.ArgumentParser(description="Tour the sandbox console for stages 10-12 (review aid).")
+    parser.add_argument("driver_out", nargs="?")
     parser.add_argument("--out")
     parser.add_argument("--expect-engine")
     parser.add_argument("--dump", metavar="DIR", help="save every answer of a console on made-up data, and nothing else")
     args = parser.parse_args(argv)
-    if not args.dump and not (args.five_driver_out and args.out):
-        parser.error("FIVE_DRIVER_OUT and --out are required")
+    if not args.dump and not (args.driver_out and args.out):
+        parser.error("DRIVER_OUT and --out are required")
     servers = []
     try:
         if args.dump:
             return dump(_new_dir(args.dump))
-        base, out = Path(args.five_driver_out).resolve(), _new_dir(args.out)
+        base, out = Path(args.driver_out).resolve(), _new_dir(args.out)
         engine = _git("rev-parse", "HEAD")
         if args.expect_engine and engine != args.expect_engine:
             raise Refused("ENGINE_MISMATCH")
         projects = {}
-        for stage in DRIVERS:
+        for stage in STAGES:
             found = sorted(base.glob(PROJECT[stage]))
             if len(found) != 1:
                 raise Refused("STAGE_PROJECT_NOT_UNIQUE_%s" % stage)
             projects[stage] = found[0]
-        runs = {s: select_run(projects[s]) for s in DRIVERS}
+        runs = {s: select_run(projects[s]) for s in STAGES}
         consoles = {}
-        for key in DRIVERS:
+        for key in STAGES:
             server, tmp = serve(projects[key], runs[key])
             servers.append((server, tmp))
             consoles[key] = console_view(server)

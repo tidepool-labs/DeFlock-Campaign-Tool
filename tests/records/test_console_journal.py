@@ -449,10 +449,7 @@ class StartRefusals(Journal):
             ap.build_server(run_id="auto", actor="operator", system=False, export_root=str(self.root), **kw)
         self.assertEqual(caught.exception.code, code)
 
-    def test_the_journal_needs_an_export_and_a_private_real_directory_outside_it(self):
-        with self.assertRaises(ap.PanelError) as caught:
-            ap.build_server(str(self.live), RUN, actor="operator", system=False, decisions_dir=str(self.j))
-        self.assertEqual(caught.exception.code, "journal_needs_export")
+    def test_the_journal_needs_a_private_real_directory_outside_the_export(self):
         inside = self.root / "journal"
         inside.mkdir(mode=0o700)
         around = self.tmp / "around"
@@ -468,8 +465,7 @@ class StartRefusals(Journal):
 
     def test_command_line_refusals(self):
         base = ["--run-id", "auto", "--actor", "operator", "--port", "1"]
-        for args, code in ((["--project", str(self.live), "--decisions-dir", str(self.j), "--run-id", RUN, "--actor", "o"],
-                            "journal_needs_export"),
+        for args, code in ((["--decisions-dir", str(self.j)] + base, "export_mode_invalid"),
                            (["--export-root", str(self.root), "--decisions-dir", str(self.root / "j")] + base,
                             "decisions_dir_invalid")):
             with redirect_stderr(io.StringIO()) as err:
