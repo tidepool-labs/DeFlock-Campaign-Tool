@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import tracemalloc
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
@@ -92,6 +93,16 @@ class InstagramDraftTests(unittest.TestCase):
                 self.assertIsNone(social_instagram.parse_moment(value))
         for value in ("2027-01-05T18:00:00+14:00", "2027-01-05T18:00:00+05:30", "2027-01-05T18:00:00-08:00"):
             self.assertEqual(social_instagram.parse_moment(value), datetime.fromisoformat(value))
+
+    def test_a_huge_input_is_refused_without_loading_it(self):
+        huge = self.root / "huge.json"
+        with huge.open("wb") as stream:
+            stream.truncate(16 * social_instagram.MAX_JSON_BYTES)  # takes no room on the disk
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaisesRegex(ValueError, "bounded, unambiguous JSON file"):
+            social_instagram.build_instagram(self.root, huge, "strict")
+        self.assertLess(tracemalloc.get_traced_memory()[1], 4 * social_instagram.MAX_JSON_BYTES)
 
     def test_moved_helpers_keep_their_refusals(self):
         self.assertEqual(social_instagram._copy({"k": "Cedar"}, "k", "x", 5), "Cedar")
