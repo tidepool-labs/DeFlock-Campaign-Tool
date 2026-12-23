@@ -171,14 +171,15 @@ def _expiries(model, digest, items):
     return sorted(rows)
 
 
-def _findings(root, digest, items):
+def _findings(root, digest):
+    """The findings that cite this document, or None when that cannot be told (never an empty list for a gap)."""
     try:
-        agencies = sorted({i["agency_id"] for i in items if _label(i.get("agency_id")) != "Unknown"})
-        return [(_label(agency), _label(row.get("topic"), TOPIC), FINDING_STATES.get(row["review_state"], "Unknown"))
-                for agency in agencies for row in finding_review.list_findings(root, agency=agency)
-                if row.get("agency") == agency and any(f.get("source_sha256") == digest for f in row.get("facts", []))]
+        rows, whole = finding_review.findings_citing(root, digest)
+        found = [(_label(row["agency"]), _label(row.get("topic"), TOPIC),
+                  FINDING_STATES.get(row["review_state"], "Unknown")) for row in rows]
     except (finding_review.FindingReviewError, OSError, ValueError, KeyError, TypeError):
         return None
+    return found if found or whole else None
 
 
 def _section(title, columns, rows, empty):
@@ -311,7 +312,7 @@ def _render(options, model, digest, items, analysis):
     metadata = dict.fromkeys((_label(i.get("agency_id")), _label(i.get("request_id")), _received(i.get("received_at")),
                               i["kind"] if i.get("kind") in ri.KINDS else "Unknown") for i in items)
     asks, expiries = _asks(model, items), _expiries(model, digest, items)
-    findings = _findings(analysis, digest, items) if analysis is not None else None
+    findings = _findings(analysis, digest) if analysis is not None else None
     # Technical details: the page as it read before AGE-3184, unchanged apart from the heading level.
     tech = [f"<p>Document {digest[:12]}</p><p>{cd.LABEL}</p>"]
     for fields in metadata:
