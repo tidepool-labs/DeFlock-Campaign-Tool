@@ -162,19 +162,6 @@ CODES = {
     "MIME_PAYLOAD_SIZE_LIMIT": "A part of the email is larger than the system will open.",
     "AMBIGUOUS_INLINE_TEXT_PART": "The email has more than one main text, so the right one is unclear.",
     "AMBIGUOUS_INLINE_BODY_PART": "The email has more than one main body, so the right one is unclear.",
-    "RESOLUTION_EXISTING_BINDING_MISMATCH": "The filing rules for old mail disagree with where our records already "
-                                            "file this email.",
-    "RESOLUTION_IMPORT_BINDING_MISMATCH": "The filing rules for old mail disagree with where this email would be "
-                                          "filed.",
-    "RESOLUTION_REQUIRES_UNACCEPTED_ORIGINAL": "Filing this email needs an original that has not been accepted yet.",
-    "RESOLUTION_POLICY_RECEIPT_SET_MISMATCH": "The filing rules for old mail list different emails than the saved mail"
-                                              " holds.",
-    "RESOLUTION_NOT_IN_POLICY": "The filing rules for old mail do not cover this email.",
-    "RESOLUTION_HELD_ORIGINAL_RESOLVED": "The filing rules for old mail file an original that is still on hold.",
-    "RESOLUTION_DEPENDENCY_CYCLE": "The emails this one depends on lead back to itself.",
-    "RESOLUTION_BINDING_RECEIPT_BLOCKED": "An email this one's filing depends on is blocked.",
-    "RESOLUTION_POLICY_RECEIPT_MISMATCH": "The filing rules' entry for this email does not match the saved email.",
-    "RESOLUTION_DEPENDENCY_BLOCKED": "An email this one depends on is blocked.",
 }
 
 

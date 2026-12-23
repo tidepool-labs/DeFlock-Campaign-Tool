@@ -83,14 +83,6 @@
       "rollback_rehearsal": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"contained-resume rollback rehearsal","what":"Separate reviewed adapter required for real effects"},
       "authority": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"separate adapter admission","what":"Real adapters need their own admission"}
     },
-    "S8": {
-      "purpose": "Live legacy-resolution session",
-      "tools": [{"name":"vector V rehearsal","status":"UNSUPPLIED","owner":"operator","prerequisite":"M-11/M-12 reviewed rehearsal invocation"}],
-      "gate_evidence": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"apply-holder barrier and vector V","what":"Reviewed policy, replayable rehearsal and exact live vector comparison"},
-      "backup_receipt": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"data and plan backup","what":"Session-bound backup receipts"},
-      "rollback_rehearsal": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"restore rehearsal","what":"Mismatch with V requires attended rollback"},
-      "authority": {"required":true,"status":"UNSUPPLIED","owner":"G","prerequisite":"G-log 468 exact scope with G present","what":"G accepts V or orders rollback; T14 STOP is never replayed"}
-    },
     "S9a": {
       "purpose": "Comprehension TEST qualification F-047",
       "tools": [{"name":"F-047 runbook","status":"UNSUPPLIED","owner":"operator admission","prerequisite":"reviewed F-047 runbook after F-046"}],

@@ -655,6 +655,8 @@ def stage_adoption(args):
     # indeterminate dry-run takes the backup so a ledger write is never unbacked.
     backup_bytes, skipped = 0, None
     _, dry_report = adopt_mail(args, apply=False, config=True)
+    if dry_report and dry_report.get("code") == "adoption_config_names_policy":
+        return result("fail", {"failed": 1}, "ADOPTION_REFUSED"), 1  # apply is not tried, so no backup is owed
     if _adoption_needs_backup(dry_report):
         try:
             backup_bytes = _backup_under_lock(processing, args.run_id)
