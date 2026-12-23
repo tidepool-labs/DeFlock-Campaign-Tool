@@ -151,7 +151,7 @@ class AccessTests(ServerCase):
 
 class StartupTests(ServerCase):
     def run_main(self, origin, config):
-        args = ["--project", str(self.project), "--run-id", RUN, "--actor", "op"]
+        args = ["--export-root", str(self.project), "--run-id", "auto", "--actor", "op"]
         args += ["--public-origin", origin] if origin else []
         args += ["--access-config", str(config)] if config else []
         with mock.patch.object(ap, "build_server") as build, contextlib.redirect_stderr(io.StringIO()) as err:

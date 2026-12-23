@@ -23,13 +23,14 @@ class PreviewTests(Base):
                 self.tearDown_project()
                 self.build_ledger(eml_headers=headers)
                 row = self.row()
-                result = mail_preview.preview(self.project, row, self.config_path)
+                result = mail_preview.preview(self.project, row)
                 thread, _ = md.find_thread(self.project, row["item_id"])
                 message = email.message_from_bytes(md.build_message(row, thread, USER), policy=policy.default)
                 self.assertEqual(result["to"], address)
                 self.assertTrue(result["threaded"])
                 self.assertTrue(result["subject"].lower().startswith("re:"))
-                for key in ("to", "from", "subject"):
+                self.assertEqual((result["from"], result["from_note"]), (None, "set by the Drafts mailbox config"))
+                for key in ("to", "subject"):
                     self.assertEqual(result[key], message[key])
 
     def test_missing_or_stale_thread_is_a_value_and_does_not_cache(self):
@@ -47,17 +48,6 @@ class PreviewTests(Base):
         self.tearDown_project()
         self.build_ledger()
         self.assertTrue(mail_preview.preview(self.project, row)["threaded"])
-
-    def test_config_missing_invalid_or_valid(self):
-        result = mail_preview.preview(self.project, self.row())
-        self.assertIsNone(result["from"])
-        self.assertEqual(result["from_note"], "set by the Drafts mailbox config")
-        for path, code in ((self.root / "absent.json", "config_unavailable"),
-                           (self.write_config(self.pw.parent, "inbox.json", folder="INBOX"), "folder_required")):
-            result = mail_preview.preview(self.project, self.row(), path)
-            self.assertIsNone(result["from"])
-            self.assertEqual(result["from_note"], code)
-        self.assertEqual(mail_preview.preview(self.project, self.row(), self.config_path)["from"], USER)
 
     def test_attachments_are_metadata_not_opened_and_malformed_lists_are_empty(self):
         attachments = [{"name": "logs.pdf", "sha256": "b" * 64}, {"name": "policy.txt"}]
@@ -339,6 +329,6 @@ class PreviewTests(Base):
         with mock.patch("imaplib.IMAP4_SSL", side_effect=AssertionError("IMAP")), \
                 mock.patch("smtplib.SMTP", side_effect=AssertionError("SMTP")), \
                 mock.patch.object(mail_poll, "_secret", side_effect=AssertionError("secret")):
-            first = mail_preview.preview(self.project, row, self.config_path)
-            self.assertEqual(mail_preview.preview(self.project, row, self.config_path), first)
+            first = mail_preview.preview(self.project, row)
+            self.assertEqual(mail_preview.preview(self.project, row), first)
         self.assertEqual(snapshot(), before)

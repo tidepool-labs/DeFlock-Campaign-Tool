@@ -249,7 +249,7 @@ class Render(unittest.TestCase):
             self.assertIn(code, tech)
         self.assertEqual(visible.count('class="request-choice"'), 5)
         # A run whose request list cannot be read names nothing and never fails the page.
-        self.assertEqual(console_review.request_names("/nonexistent/project", "run-x"), {})
+        self.assertEqual(console_review.request_names("/nonexistent/project", "run-x", None), {})
         bare = console_review.render_link(row, "tok", None)
         self.assertIn("A message came in that we could not match to a request.", bare)
         self.assertIn("Pismobeach, request with no sent date", bare)
@@ -261,7 +261,7 @@ class Render(unittest.TestCase):
         from tests.records.test_console_board import RUN as BOARD_RUN, build
         with tempfile.TemporaryDirectory() as tmp:
             build(Path(tmp))
-            found = console_review.request_names(Path(tmp), BOARD_RUN)
+            found = console_review.request_names(Path(tmp), BOARD_RUN, None)
         self.assertEqual(found[("alpha-pd", "L-R-1")], ("ALPHA-PD", date(2026, 9, 20)))
         self.assertEqual(found[("alpha-pd", "R-2")], ("ALPHA-PD", None))
         self.assertEqual(found[("tracker:beta sheriff / coroner", "L-R-4")][0], "BETA SHERIFF / CORONER")

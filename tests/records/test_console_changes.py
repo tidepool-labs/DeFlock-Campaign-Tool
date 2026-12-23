@@ -12,7 +12,6 @@ from unittest import mock
 
 from campaign_tool.records import console_export as ce, console_layout as layout, console_page_changes as page, console_pages
 from campaign_tool.records import console_snapshot as snap
-from campaign_tool.records.outcomes import analysis_ready
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_outcome_changes import NEW_ID, OLD_ID, write_files
 
@@ -70,7 +69,8 @@ class Base(unittest.TestCase):
             link.unlink()
         link.symlink_to("exports/" + current)
         pinner = snap.Pinner(str(self.root))
-        handler = Handler(pin=pinner.pin(), pinner=pinner)
+        pin = pinner.pin()
+        handler = Handler(pin=pin, pinner=pinner, project=pin.path, run_id=pin.run_id)
         self.assertTrue(page.serve(handler))
         self.assertEqual(handler.sent[0][0], 200)
         return html.unescape(handler.sent[0][1])
@@ -162,58 +162,17 @@ class Hosted(Base):
             (self.root / "exports" / ("x%d" % n)).touch()
         self.assertIn("unavailable: history_unavailable", self.get())
 
-
-class Live(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.project = Path(self.temp.name)
-        self.old, self.new = (self.project / "run-outputs" / r for r in (OLD_ID, NEW_ID))
-        write_files(self.old, False)
-        write_files(self.new, True)
-        self.marker = self.new / "outcomes" / "analysis-ready.json"
-        self.marker.write_text(json.dumps({"schema": analysis_ready.SCHEMA, "run_id": NEW_ID}))
-
-    def get(self, run_id=NEW_ID):
-        handler = Handler(project=str(self.project), run_id=run_id)
-        self.assertTrue(page.serve(handler))
-        self.assertEqual(handler.sent[0][0], 200)
-        return html.unescape(handler.sent[0][1])
-
-    def test_live_compares_selected_run_to_previous_settled_directory(self):
-        os.utime(self.old, (9e9, 9e9))  # a misleading mtime does not change chronology
-        before = {str(p): p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
-        text = self.get()
-        self.assertEqual(before, {str(p): p.read_bytes() for p in self.project.rglob("*") if p.is_file()})
-        self.assertIn("<li>New statements: 2</li>", text)
-        self.assertIn("(started 16:00 PT, 2029-12-31; live run, not exported)", text)
-        self.assertIn("(started 16:00 PT, 2030-01-01; live run, not exported)", text)
-        self.assertNotIn("exported 0", text)
-
-    def test_unsettled_selected_run_is_unavailable_and_junk_does_not_settle_it(self):
-        self.marker.unlink()
-        self.assertIn("unavailable: run_unsettled", self.get())
-        (self.project / "run-outputs" / "staging-x").mkdir()
-        (self.project / "run-outputs" / "run_20300109T000000Z_cccccccc").symlink_to(self.new)
-        self.assertIn("unavailable: run_unsettled", self.get())
-        self.marker.write_text(json.dumps({"schema": analysis_ready.SCHEMA, "run_id": OLD_ID}))
-        self.assertIn("unavailable: run_unsettled", self.get())
-
-    def test_older_selected_run_needs_no_marker_and_first_run_says_so(self):
-        self.marker.unlink()
-        (self.project / "run-outputs" / "run_20300109T000000Z_cccccccc").mkdir()
-        self.assertIn("first run: nothing to compare", self.get(OLD_ID))
-        self.assertIn("unavailable: run_unavailable", self.get("run_20300103T000000Z_eeeeeeee"))
-
     def test_requests_read_as_the_agency_page_numbers_them(self):
         """RETURN #2281: the served page names each request by the number the Agency page of this same run gives it."""
+        self.export(OLD_NAME, False, "2030-01-01T08:05:00Z")
+        top = self.export(NEW_NAME, True, "2030-01-02T08:05:00Z")
         asked = []
         def numbers(project, run, source):
             asked.append((project, run))
             return {"a1": {"R1": 3, "R2": 1}}
         with mock.patch.object(page.console_documents, "agency_page_numbers", numbers):
             text = self.get()
-        self.assertEqual(asked, [(str(self.project), NEW_ID)])
+        self.assertEqual(asked, [(str(top), NEW_ID)])
         for line in ('<a href="/agency?agency=a1">A1</a>: request 3 is now past due (was waiting for their answer).',
                      '<a href="/agency?agency=a1">A1</a>: request 1 is now answered (was waiting for their answer).',
                      "No agency on record: a request is now past due (was waiting for their answer).",

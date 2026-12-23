@@ -180,7 +180,7 @@ def console_view(server):
     """Pair the loopback reader with the verified pin from that same server's private, single-export root."""
     from campaign_tool.records import console_snapshot
     try:
-        pin = server.pinner.pin() if server.pinner is not None else None
+        pin = server.pinner.pin()
     except console_snapshot.SnapshotError:
         pin = None
     identity = (pin.source_project_id, pin.run_id) if pin is not None else None

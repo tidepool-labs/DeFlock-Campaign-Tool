@@ -65,7 +65,7 @@ class HealthPage(Panel):
         baseline = json.loads(state.read_text())["updated_at"]
         now = datetime.fromisoformat(baseline)
         readers(ph._check("mail_poll", "ok", "mail_poll_recent", now))
-        now, _ = admin_panel.parse_as_of("2026-11-12")
+        now = admin_panel.parse_as_of("2026-11-12")
         self.make_export()
         self.start_health(export=True)
         limits = dict(ph.LIMITS, mail_poll_warn_hours=26, mail_poll_stop_hours=50)
@@ -580,23 +580,17 @@ class HealthPage(Panel):
         self.assertEqual(server.backup_alerts_dir, str(good))
         link = self.tmp / "link"
         link.symlink_to(good)
-        inside = self.live / "backup-alerts"
+        inside = self.root / "backup-alerts"
         inside.mkdir()
         file = self.tmp / "file"
         file.write_text("x")
-        for bad in ("backup-alerts", str(self.tmp / "missing"), str(link), str(file), str(inside), str(self.live),
-                    str(self.live.parent), os.sep):  # os.sep: the filesystem root holds every write root
+        for bad in ("backup-alerts", str(self.tmp / "missing"), str(link), str(file), str(inside), str(self.root),
+                    str(self.root.parent), os.sep):  # os.sep: the filesystem root holds every write root
             with self.subTest(bad=bad), mock.patch("http.server.HTTPServer", side_effect=AssertionError("bound")):
                 with self.assertRaises(admin_panel.PanelError) as raised:
-                    admin_panel.build_server(project=str(self.live), run_id="run_1", actor="operator", backup_alerts_dir=bad)
+                    admin_panel.build_server(export_root=str(self.root), run_id="auto", actor="operator", backup_alerts_dir=bad)
                 self.assertEqual(raised.exception.code, "backup_alerts_dir_invalid")
-        self.make_export()
-        (self.root / "inner").mkdir()
-        with self.assertRaises(admin_panel.PanelError) as raised:
-            admin_panel.build_server(export_root=str(self.root), run_id="auto", actor="operator",
-                                     backup_alerts_dir=str(self.root / "inner"))
-        self.assertEqual(raised.exception.code, "backup_alerts_dir_invalid")
         with mock.patch("sys.stderr") as err:
-            self.assertEqual(admin_panel.main(["--project", str(self.live), "--run-id", "run_1", "--actor", "operator",
+            self.assertEqual(admin_panel.main(["--export-root", str(self.root), "--run-id", "auto", "--actor", "operator",
                                                "--backup-alerts-dir", "relative"]), 2)
         self.assertIn("backup_alerts_dir_invalid", "".join(call.args[0] for call in err.write.call_args_list))

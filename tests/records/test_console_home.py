@@ -335,14 +335,10 @@ class Home(unittest.TestCase):
         # AGE-3184: the approval check reads as Settings says it, in System under More detail. Only "your approvals
         # wait" changes what G should expect, so only that state is also said above Needs you.
         model = self.model()
-        page = home.render_home(dict(model, approval_anchor="unknown", approval_anchor_pinned=False), "")
-        self.assertIn('<li id="approval-anchor">Approvals: This page cannot tell. Each approval is still checked when '
-                      'it is used.</li>', SECTION.search(page)[0])
-        self.assertNotIn("approval-wait", page)
         wait = ('<p role="status" class="approval-wait">Your approvals are saved, but they wait until the approval '
                 'check works again.</p>')
         for state, on_top in (("ok", False), ("unknown", False), ("unavailable", True)):
-            page = home.render_home(dict(model, approval_anchor=state, approval_anchor_pinned=True), "")
+            page = home.render_home(dict(model, approval_anchor=state), "")
             self.assertEqual(wait in page, on_top, state)
             self.assertEqual(page.count('id="approval-anchor"'), 1, state)
             if on_top:
@@ -628,7 +624,7 @@ class Home(unittest.TestCase):
                 # its own status line, LINK_STATUS).
                 if row["status"] == "approved" and not row.get("approval_unverified") and row["kind"] != "message_link":
                     unsent, delivery = review.delivery_context(source, row)
-                    status = review.approval_status(None, row, source, None if unsent else delivery)
+                    status = review.approval_status(row, source, None if unsent else delivery)
                     self.assertEqual(status.startswith("Approved, not sent. A copy went to your Drafts folder."), listed)
                 page = home.render_home(dict(model, in_drafts=state), "")
                 self.assertEqual('id="to-send"' in page, listed)
@@ -1581,7 +1577,7 @@ class PlainWordsOnHome(unittest.TestCase):
         self.assertEqual(law.count("Due date: how this date was set is not known"), 2)  # not said as "Every ..."
 
     def test_system_links_the_optional_pages_only_when_they_are_set_up(self):
-        model = {"queue": {"state": "unavailable"}, "approval_anchor": "ok", "approval_anchor_pinned": True}
+        model = {"queue": {"state": "unavailable"}, "approval_anchor": "ok"}
         both = home.render_system(dict(model, redactions_configured=True, findings_configured=True))
         self.assertIn('<li><a href="/redactions">Redactions to sign</a></li><li><a href="/findings/review">'
                       'Findings to review</a></li>', both)
