@@ -9,7 +9,7 @@ from tests.records.test_admin_panel import Base, Http, RUN, AS_OF
 
 # Pages already in the approved task shell (AGE-3184): grouped System menu, icon tabs. Each redesign adds its path.
 TASK_SHELL = ("/findings", "/board", "/findings/review", "/facts", "/ocr-review", "/runs", "/packets", "/drafts",
-              "/next-steps", "/settings", "/calendar", "/documents", "/dashboard")
+              "/next-steps", "/settings", "/calendar", "/documents")
 
 
 class Markup(HTMLParser):

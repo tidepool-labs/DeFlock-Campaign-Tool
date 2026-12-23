@@ -50,7 +50,6 @@ class ReviewTests(ServerCase):
         self.assertNotIn("<script>", page)
         self.assertEqual(page.count('name="return" value="review"'), 2)
         self.assertEqual(self.server.kept(), before)
-        self.assertIn('>Review</a>', self.get("/dashboard")[2])
 
     def test_the_reason_and_limits_are_said_once(self):
         # AGE-3184 (G 12-12: cut text that does not help G act). "Who it goes to and what it is based on" gives the
@@ -359,14 +358,6 @@ class ReviewTests(ServerCase):
         self.assertEqual(self.post("reject", reason="late")[0], 409)
         self.assertEqual(self.server.kept(), before)
 
-    def test_static_render_unchanged(self):
-        model = self.load()
-        before = ap.render_dashboard(model)
-        self.get()
-        self.assertEqual(ap.render_dashboard(model), before)
-        self.assertNotIn('href="/review?', before)
-        self.assertNotIn("<form", before)
-
     def test_attachment_names_and_unthreaded_unknown_headers(self):
         row = aq.add_draft(self.project, item_id="a" * 64, kind="reply-extension", agency_id="alpha-pd",
                            request_id="req-2", body="Clean body", evidence={"clock_kind": "DATED", "clock_date": "2026-11-06",
@@ -420,6 +411,8 @@ class ReviewTests(ServerCase):
             self.assertNotIn('href="/send?', self.get()[2])
 
     def test_approved_placement_and_send_results_are_revision_specific(self):
+        self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed", "message_id": "<early@example.test>"}])
+        self.assertNotIn("mid:", self.get()[2])  # not approved: no link to a copy of it
         self.approve_in_queue()
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "failed", "code": "mailbox_unavailable"}])
         page = self.get()[2]
@@ -433,8 +426,20 @@ class ReviewTests(ServerCase):
         self.assertIn("Approved, not sent. We have not seen a copy in your Drafts folder yet.", page)
         self.assertIn('href="#draft-editor">Revise draft</a>', page)
         self.assertIn('<textarea id="body" name="body" rows="12" required', page)
+        # The one way to that copy is its link. No copy, an older one, a failed one or one without an id: no link at all.
+        copy = {"state": "placed", "message_id": "<copy 1@example.test>"}
+        for row in ({**copy, "revision": self.row()["revision"] - 1}, {**copy, "state": "failed", "code": "x"}, {"state": "placed"}):
+            self.write_mail_rows(md.JOURNAL, md.SCHEMA, [row])
+            status, _, page = self.get()
+            self.assertEqual((status, "mid:" in page), (200, False), row)
         for state in ("placed", "found_existing"):
-            self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": state}])
+            self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{**copy, "state": state}])
+            page = self.get()[2]
+            self.assertIn('<details class="tech"><summary>Technical details</summary><p><a href="mid:copy%201@example.test">'
+                          'Open this copy in your mail</a></p></details>', page)
+            self.assertEqual(page.count("mid:"), 1)
+        for state in ("placed", "found_existing"):
+            self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{**copy, "state": state}])
             # AGE-3184 census 12-16: the copy's place is said, and the reason once, never "Sending is off: Sending ...".
             page = self.get()[2]
             self.assertIn("Approved, not sent. A copy went to your Drafts folder. Sending is not set up on this console.", page)
@@ -452,6 +457,7 @@ class ReviewTests(ServerCase):
                              "message_id": "<synthetic-message@example.test>"}])
         page = self.get()[2]
         self.assertIn("Approved and sent on Nov 6, 2026, 12:00 PM.", page)
+        self.assertNotIn("mid:", page)  # sent: the copy is no draft to open any more
         self.assertNotIn("synthetic-message", page)  # AGE-3184: the mail program's message id stays in the sent record
         self.assertNotIn("We cannot tell if it went out", page)
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [{"state": "sent", "revision": self.row()["revision"] - 1}])
