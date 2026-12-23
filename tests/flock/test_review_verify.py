@@ -326,6 +326,24 @@ class FlockReviewVerifyTest(unittest.TestCase):
             code, out = tool("run", config, full=True)
             self.assertEqual((code, {f.name: f.read_bytes() for f in report.iterdir()}, self.kept_copies(p)), (0, made, 2), out)
 
+    def test_the_report_stays_when_its_text_state_goes_during_the_build(self):  # AGE-7997
+        with self.finished() as (config, p, saved, _):
+            report, script = p["CO"] / "report", self.tmp / "engine/tools/flock_report.py"
+            placed, plain, text, start = tree(report), script.read_text(), saved.read_bytes(), 'if __name__ == "__main__":\n'
+            self.assertEqual(plain.count(start), 1)
+            for change in ("os.unlink(%r)", "open(%r, 'w').close()"):  # only the build does this, after the review tool has read the file
+                with self.subTest(change=change):
+                    saved.write_bytes(text)
+                    script.write_text(plain.replace(start, start + "    " + change % str(saved) + "\n"))
+                    code, out = tool("run", config, full=True)
+                    self.assertEqual((code, "stage report failed rc=1" in out, tree(report), self.kept_copies(p)), (1, True, placed, 0), out)
+                    self.assertIn("\nconfig: review.text_state_file ", (p["out"] / ".review/logs/report.log").read_text())
+                    self.assertEqual((tool("run", config, full=True)[0], tree(report)), (1, placed))
+            script.write_text(plain + "\n# later engine revision\n")
+            saved.write_bytes(text)
+            code, out = tool("run", config, full=True)
+            self.assertEqual((code, self.kept_copies(p)), (0, 1), out)
+
     def test_no_report_stays_without_its_text_state_when_what_may_be_shown_changed(self):  # AGE-7997
         with self.finished() as (config, p, saved, switch):
             report, before, text, plain = p["CO"] / "report", self.tmp / "before", saved.read_bytes(), config.read_bytes()
