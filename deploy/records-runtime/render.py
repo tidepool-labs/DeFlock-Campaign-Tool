@@ -34,7 +34,7 @@ does not read or import the packet outbox.
 
 Opt-in console units (DFCON17-15): VALUES.json keys console_port (1024..65535, not 8781) and console_export_root
 (absolute), required together, optionally console_decisions_dir, also render records-console.service (loopback
-panel, never --send-config) and records-console-check.service/.timer (hourly `records console-check`). Any other
+panel) and records-console-check.service/.timer (hourly `records console-check`). Any other
 send/bind/console key, a port equal to another rendered listener, a half pair, or a console_decisions_dir different
 from DECISIONS_DIR (approvals journaled where the wrapper never replays them) is refused before any write.
 console_check_port (instead of console_port, with console_export_root, without console_decisions_dir) renders ONLY

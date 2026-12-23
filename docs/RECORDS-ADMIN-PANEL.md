@@ -244,7 +244,6 @@ site-PR review gates remain separate and unchanged.
 - `PROJECT` holds `processing-v1/ledger.sqlite` (canonical ledger), `run-outputs/RUN_ID/` (the selected run's
   outcomes) and `approvals/queue.jsonl` (the queue). The runtime directory of `run-records.sh` is **not** the project:
   pass its `reports/RUN_ID.json` (or `run-report.json`) explicitly with `--run-report`; nothing is guessed from mtimes.
-- `RUN_ID` must be a literal safe id; a missing run shows as unavailable, never as an empty success.
 - The page labels current ledger state and the selected run's outcomes as separate sources.
 
 ## Pages and their sources
@@ -643,7 +642,7 @@ entry is DEFERRED with no receipt and a rerun retries. `records decisions-apply`
 
 ### The backup on System health (DFCON17-06)
 
-`--backup-alerts-dir DIR` (absolute, an existing real directory, not a symlink and disjoint from the project, `--export-root`, `--decisions-dir` and the other console directories, else `backup_alerts_dir_invalid`) is the host folder into which the unit of the daily backup writes (`RUNTIME_DIR/backup`). `GET /health` reads the last row of `backup-digests.jsonl` in it and shows how that run went and its age; Technical details has the code, the counts and the first 12 characters of the set's digest, never a path or a name. Only a `BACKUP_OK` that is at most 36 hours old counts as working, and only when the unit's last run ended well: the unit writes `began` and then systemd's word for the end into the file `last-run` in DIR. No run yet, an older one, a failed one, one with gaps, any other word than `success`, a `last-run` that is missing or that the console's user could not write, a log that cannot be read or whose last line is cut, and a console without the option all stand under "What is wrong". DIR is read-only and nothing in it is created or written.
+`--backup-alerts-dir DIR` (absolute, an existing real directory, not a symlink and disjoint from `--export-root`, `--decisions-dir` and the other console directories, else `backup_alerts_dir_invalid`) is the host folder into which the unit of the daily backup writes (`RUNTIME_DIR/backup`). `GET /health` reads the last row of `backup-digests.jsonl` in it and shows how that run went and its age; Technical details has the code, the counts and the first 12 characters of the set's digest, never a path or a name. Only a `BACKUP_OK` that is at most 36 hours old counts as working, and only when the unit's last run ended well: the unit writes `began` and then systemd's word for the end into the file `last-run` in DIR. No run yet, an older one, a failed one, one with gaps, any other word than `success`, a `last-run` that is missing or that the console's user could not write, a log that cannot be read or whose last line is cut, and a console without the option all stand under "What is wrong". DIR is read-only and nothing in it is created or written.
 
 ### Hosted decisions behind Access (DFB-11)
 
