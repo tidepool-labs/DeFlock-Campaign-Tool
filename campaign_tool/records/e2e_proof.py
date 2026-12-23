@@ -41,7 +41,7 @@ from .outcomes.reading import esc
 SCHEMA = "records-e2e-proof-v1"
 MARKER = run_stages.SANDBOX_MARKER
 # The page asked for each kind of item even when the replay has none of it; _items says what must stand on which page.
-PAGES = {"inbox": "/documents", "documents": "/documents", "run_health": "/automation", "findings": "/documents",
+PAGES = {"inbox": "/documents", "documents": "/documents", "run_health": "/runs", "findings": "/documents",
          "deadlines": "/documents", "drafts": "/drafts", "next_steps": "/next-steps"}
 NEXT_KINDS = ("next-social-post", "next-site-update", "next-followup-probe")
 ARRIVAL_DONE = ("sync", "delta", "adoption", "portal")  # the live mailbox-side stages; a replay starts after them
@@ -529,7 +529,7 @@ def _items(project, run_id, raw, report_path):
                 item["original_sha256"][:12], re.escape(esc(day)))))
     return {"inbox": [("/document?id=" + message[:12], "<p>Document %s</p>" % message[:12])],
             "documents": [("/documents", re.escape('href="/document?id=%s"' % sha[:12])) for sha in originals if sha != message],
-            "run_health": [("/automation", r"<tr><td>%s</td><td>%s\b" % (s["name"], s["status"])) for s in stages],
+            "run_health": [("/run?id=" + run_id, r"<h2>\d+\. %s: %s</h2>" % (s["name"], s["status"])) for s in stages],
             "findings": findings, "deadlines": dates,
             "drafts": [("/review?id=" + q["id"], re.escape(esc(q["body"]))) for q in queue],
             "next_steps": [("/next-steps", re.escape("<pre>%s</pre>" % esc(q["body"]))) for q in queue
@@ -648,7 +648,9 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
                                                arrival_summary=summary)
         text = notify_text.compose(report, "records", 0)
         (base / "telegram-summary.txt").write_text(text + "\n", encoding="utf-8")
-        (project / "run-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        (project / "reports").mkdir(mode=0o700)  # a real run keeps each report there too; the page of one run reads it
+        for path in (project / "run-report.json", project / "reports" / (run_id + ".json")):
+            path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         state["report"] = str(project / "run-report.json")
         return "ok", None, {"lines": len(text.splitlines()), "sent": False}
 
@@ -701,7 +703,7 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
         if state.get("followup"):
             line.run("followups", lambda: _followup_check(project, run_id, state["followup"]), [])
         line.run("next_steps", next_steps_check, ["project/approvals"])
-        line.run("telegram_text", telegram_text, ["telegram-summary.txt", "project/run-report.json"])
+        line.run("telegram_text", telegram_text, ["telegram-summary.txt", "project/run-report.json", "project/reports/%s.json" % run_id])
         line.run("console", console, ["console"])
     finally:
         if env_old is None:

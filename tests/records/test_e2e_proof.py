@@ -280,6 +280,7 @@ class SeededReplayTests(unittest.TestCase):
         project = self.tmp / "out" / "items" / "project"
         outcomes = project / "run-outputs" / report["run_id"] / "outcomes"
         queue, run = project / "approvals" / "queue.jsonl", project / "run-report.json"
+        saved = project / "reports" / (report["run_id"] + ".json")
         items = e2e_proof._items(project, report["run_id"], raw, run)
         server = e2e_proof._build_server(project, report["run_id"], str(run), None)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -308,14 +309,16 @@ class SeededReplayTests(unittest.TestCase):
         for code, wanted, take in (
                 ("CONSOLE_INBOX_PAGE_404", items, lambda: without(raw)),
                 ("CONSOLE_DOCUMENTS_NOT_SHOWN", items, lambda: without(text_pdf())),
-                ("CONSOLE_RUN_HEALTH_NOT_SHOWN", items, lambda: change(run, lambda d: d["stages"].pop(3))),
+                ("CONSOLE_RUN_HEALTH_PAGE_404", items, lambda: change(saved, lambda d: d["stages"].pop(3))),
+                ("CONSOLE_RUN_HEALTH_NOT_SHOWN", items, lambda: change(saved, lambda d: d["stages"][3].update(
+                    status="ok", error_code=None, duration_seconds=0))),
                 ("CONSOLE_FINDINGS_NOT_SHOWN", items, lambda: change(received, lambda d: [i.update(findings=[]) for i in d["items"]])),
                 ("CONSOLE_FINDINGS_NOT_SHOWN", items, lambda: change(proposals, lambda d: d.update(agencies=[]))),
                 ("CONSOLE_DEADLINES_NOT_SHOWN", items, another_day),
                 ("CONSOLE_DRAFTS_PAGE_404", unread, lambda: undrafted(False)),
                 ("CONSOLE_NEXT_STEPS_NOT_SHOWN", {**items, "drafts": []}, lambda: undrafted(True))):
             with self.subTest(code=code):
-                files = [queue, run, *outcomes.glob("*.json")]
+                files = [queue, saved, *outcomes.glob("*.json")]
                 kept = {path: path.read_bytes() for path in files}
                 e2e_proof._read_pages(server.server_address[1], items, self.tmp)
                 take()

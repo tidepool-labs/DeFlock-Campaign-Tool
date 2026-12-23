@@ -130,7 +130,7 @@ owner approval or the wrapper deployment, reads no live config, and does not mak
 | digest_gates | digest gates run | none |
 | outputs | inventory, classification, policy comparison, gap proposals, follow-up drafts, next steps | `project/run-outputs/<run>/outcomes/*.json`, `project/approvals` |
 | next_steps | social post, website diff and follow-up probe are queued (warns, not fails, if the message has no gap) | `project/approvals` |
-| telegram_text | summary text written to a file, never sent | `telegram-summary.txt`, `project/run-report.json` |
+| telegram_text | summary text written to a file, never sent | `telegram-summary.txt`, `project/run-report.json`, `project/reports/<run>.json` |
 | console | the message, each attachment, each step's status, each finding, each stated date and each draft stand on their page (see below); a Deny POST writes the decision and sends nothing | `console/*.html` |
 
 Reports: `proof-report.json` and `proof-report.md` (stage table, seconds per stage, output files, manual steps, unread originals).
@@ -144,7 +144,7 @@ heading does not count: it stands on its page without the item too.
 | --- | --- | --- |
 | the message | its own page `/document` | `CONSOLE_INBOX_NOT_SHOWN` |
 | each attachment | its link on `/documents` | `CONSOLE_DOCUMENTS_NOT_SHOWN` |
-| each step of the run and its status | `/automation` | `CONSOLE_RUN_HEALTH_NOT_SHOWN` |
+| each step of the run and its status | the run's own page `/run` | `CONSOLE_RUN_HEALTH_NOT_SHOWN` |
 | each finding: the count of its item, and the words quoted for a gap | `/documents` | `CONSOLE_FINDINGS_NOT_SHOWN` |
 | each date a document gives, with or without a request, or its words when they were not read as a date | its line on `/documents` | `CONSOLE_DEADLINES_NOT_SHOWN` |
 | each draft, whole | its own page `/review` | `CONSOLE_DRAFTS_NOT_SHOWN` |
