@@ -225,7 +225,7 @@ group/world-readable, oversized, duplicate-key or unknown-value file is refused 
 
 ## Drafts mailbox (REC-SEND-1)
 
-Approving a records reply draft in the console can also put the same text in the campaign's outbound
+`records mail-drafts place` can put the text of an approved records reply draft in the campaign's outbound
 mailbox Drafts folder, so it can be read in the mail client. **This only places a draft. Nothing is sent**;
 there is no SMTP call in `campaign_tool/records/mail_drafts.py`. Sending is a separate, later step.
 

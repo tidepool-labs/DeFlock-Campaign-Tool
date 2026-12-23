@@ -398,8 +398,8 @@ See “Hosted decisions” below for the file requirements.
 
 ## Errors
 
-Unknown draft 404, invalid transition 409, missing/invalid signature 403, malformed source 503; failed requests append
-nothing. A review-page form refused for an empty reason, empty edit text or
+Unknown draft 404, invalid transition 409, malformed source 503; these append nothing. A wrong signature is saved like any
+other and refused by `decisions-apply` (`SIGNATURE_REFUSED`). A review-page form refused for an empty reason, empty edit text or
 empty signature (400) shows the review page again with the reason beside the form and the typed text kept (HTML-escaped);
 a missing CSRF token gets a plain "form expired" message with nothing echoed. Other error pages use the shared layout
 (banner in the header, `main`, skip link). `/documents?agency=` for an agency not in the run is a 404.
@@ -685,7 +685,7 @@ Previously applied decisions remain in effect.
 
 Save edit and Approve share the draft textarea and its `expected_revision`.
 Approve is not Save: the server refuses unsaved words (`approve_unsaved_text`,
-409) or an older revision (409) before verifying or recording a signature.
+409) or an older revision (409) before a signature is journaled.
 CRLF/LF-only differences are normalized; other text differences must be saved
 and reviewed first. At apply the signature is checked
 under the queue's lock against the saved text and revision; if either changed it is refused (`SIGNATURE_REFUSED`).

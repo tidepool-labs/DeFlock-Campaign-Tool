@@ -34,18 +34,17 @@ and register version. Expired forms (410) and stale register versions (409)
 require reopening the form. Retrying the same event is idempotent; reusing its
 id with changed content refuses with 409.
 
-Events append to private `<project>/manual-events.jsonl` (0600) under the
-existing private journal lock. Nothing rewrites old lines or writes the
+Events append to `manual-events.jsonl` (0600) in the private folder given with
+`--manual-events`, under that folder's own lock; without the option the form is
+not offered. Nothing rewrites old lines or writes the
 coordinator ledger. To correct a fact, submit a new event with the earlier
 manual event id in the folded **Replace an earlier note** field; it must belong
 to the same request.
 Both remain on the timeline, with the earlier entry marked superseded.
 Hand notes do not advance the contact date or stage.
 
-After a successful append the derived REC-TL-1 timeline is refreshed and the
-browser returns to the agency page, showing summary and actor. If refreshing
-fails (503), the event may already be durable: retry the unchanged form rather
-than opening a new one. Malformed, incomplete, linked or non-private journals
+After the save the page says **Note saved** and links back to the agency; the
+note shows there after the next records update. Malformed, incomplete, linked or non-private journals
 refuse further writes. The form does not send, approve or publish anything.
 
 ## Agency retention per campaign (RF0753-4)

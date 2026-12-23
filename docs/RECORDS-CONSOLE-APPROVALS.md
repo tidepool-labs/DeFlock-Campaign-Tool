@@ -287,9 +287,9 @@ A tie is never edited or deleted. A reply tied to the wrong request is corrected
 
 1. On the agency page (`/agency?agency=…`), the **Which request each email belongs to** section lists each email matched
    to a request by an approved link. **Wrong request** (POST `/message-links/relink`, CSRF-protected, fields `message_sha256`
-   and `supersedes`) only queues one new `message_link` decision for that message. It changes no link and approves
-   nothing. In a hosted journal the action is the queue-only `message_link_relink` entry; the page then says
-   "queued for next apply", not that the tie changed. A read-only export shows no control; an export taken before this
+   and `supersedes`) only journals the queue-only `message_link_relink` entry; `decisions-apply` then queues one new
+   `message_link` decision for that message. It changes no link and approves nothing; the page says **Saved**, not that
+   the tie changed. A read-only export shows no control; an export taken before this
    feature has no tie metadata and asks for a refresh (an empty set is a real, empty set). The ties shown are the ones at
    the export's age.
 2. The decision names the line it replaces: its evidence carries `supersedes` (the SHA-256 of the exact current line in
