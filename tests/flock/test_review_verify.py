@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.flock.test_report import LINE1
-from tests.flock.test_review import FIX, ROOT, WAITS, make_review, mark_all, tool, tree, write_stub
+from tests.flock.test_review import FIX, ROOT, SLUG, WAITS, make_review, mark_all, tool, tree, write_stub
 
 VERIFY = ROOT / "tools" / "flock_review_verify.py"
 REASON = "private-reason-text"
@@ -313,6 +313,12 @@ class FlockReviewVerifyTest(unittest.TestCase):
                     self.assertIn("stage report failed rc=1", out)
                     self.assertEqual(tree(report), placed)
                     self.assertTrue((p["out"] / ".review/logs/report.log").read_text().startswith("# flock_report.py\nconfig: review.text_state_file "))
+            store = p["FO"] / "store"  # a person checks a fact meanwhile: that says nothing about what may be shown
+            with open(store / "agencies" / SLUG / "FACTS.csv", newline="") as handle:
+                fact = next(csv.DictReader(handle))["fact_id"]
+            subprocess.run([sys.executable, "-B", ROOT / "tools/flock_facts.py", "review", "--store", store, "--agency", SLUG, "--ids", fact,
+                            "--set", "disputed", "--reviewer", "ben"], check=True, capture_output=True)
+            self.assertEqual((tool("run", config, full=True)[0], tree(report)), (1, placed))
             self.assertIn("\n28 report run failed (rc=1)\n", tool("status", config)[1])
             self.assertEqual(self.kept_copies(p), 1)
 

@@ -292,7 +292,7 @@ def report_waits(c, i, state, parts):  # the result of a stage report that has t
     rec = state["stages"].get(IDS[i]) or {}
     old, outputs = rec.get("parts") or {}, rec.get("outputs") or {}
     if IDS[i] != "report" or "text_state_file" not in c["cfg"]["review"] or len(outputs) < 2 \
-            or any(old.get(k) != parts[k] for k in ("deps", "config", "review")) or not all(out_ok(c, i, rel, h) for rel, h in outputs.items()): return None
+            or any(old.get(k) != parts[k] for k in ("deps", "config")) or not all(out_ok(c, i, rel, h) for rel, h in outputs.items()): return None
     tool = _tool("flock_report")
     try: tool.text_state(c["cfg"]["review"]["text_state_file"])
     except (tool.Fail, OSError, ValueError, RuntimeError) as exc:
