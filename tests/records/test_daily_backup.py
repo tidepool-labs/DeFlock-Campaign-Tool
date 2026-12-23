@@ -468,20 +468,22 @@ class DailyBackup(unittest.TestCase):
 
     def test_a_place_outside_the_project_that_is_out_of_sight_is_no_gap_while_the_set_has_its_bytes(self):
         """The daily unit mounts the project only. Rows of old imports name files elsewhere, which an imported set brought along."""
-        off, new = self.base / "old-home/a.pdf", self.base / "new"
-        off.parent.mkdir()
-        off.write_bytes(b"from elsewhere")
-        self.row("INSERT INTO originals VALUES(?, ?)", sha(b"from elsewhere"), str(off))
+        off, seen, new = self.base / "old-home/a.pdf", self.base / "in-sight/c.pdf", self.base / "new"
+        for path in (off, seen):
+            path.parent.mkdir()
+            path.write_bytes(b"from elsewhere")
+            self.row("INSERT INTO originals VALUES(?, ?)", sha(b"from elsewhere"), str(path))
         self.assertEqual(self.run_daily()["code"], "BACKUP_OK")
         off.parent.rename(self.base / "out-of-sight")
         row = self.run_daily()
         self.assertEqual((row["code"], self.body["files"][str(off)][0], self.restore(row, new)), ("BACKUP_OK", sha(b"from elsewhere"), "RESTORE_OK"))
         self.assertEqual(Path(str(new / "outside") + str(off)).read_bytes(), b"from elsewhere")
-        # Still a gap: a file there that no set has, and a file that the project itself has lost.
+        # Still a gap: a file there that no set has, one lost in a folder that is in sight, and a folder that the project itself has lost.
         self.row("INSERT INTO originals VALUES(?, ?)", sha(b"never seen"), str(off.with_name("b.pdf")))
-        self.original.unlink()
+        seen.unlink()
+        self.blobs.rename(self.base / "lost")
         self.assertEqual(self.run_daily()["code"], "BACKUP_GAPS")
-        self.assertEqual(self.body["gaps"], {str(off.with_name("b.pdf")): "missing", str(self.original.relative_to(self.project)): "missing"})
+        self.assertEqual(self.body["gaps"], {str(off.with_name("b.pdf")): "missing", str(seen): "missing", str(self.original.relative_to(self.project)): "missing"})
 
     def test_a_changed_original_keeps_the_right_bytes_of_an_earlier_day(self):
         self.assertEqual(self.run_daily()["code"], "BACKUP_OK")

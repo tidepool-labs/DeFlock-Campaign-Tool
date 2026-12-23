@@ -201,7 +201,7 @@ def look(project, also, outside):
                 changing[key] = (now if now - s.st_ctime_ns < FRESH else 0, s.st_ino, s.st_size, s.st_mtime_ns,
                                  s.st_ctime_ns, stat.S_IMODE(s.st_mode))
             elif listed and stat.S_ISLNK(s.st_mode) and Path(os.path.realpath(project / key)).is_relative_to(project):
-                skipped[key] = "link"  # no bytes of its own; what it leads to has its own name in the project
+                skipped[key] = "link"  # no bytes of its own; what it leads to is judged under its own name
             else:
                 gaps[key] = "not_a_file"
 
@@ -325,7 +325,7 @@ def take(project, store, also, outside):
         try:
             got = (digest(path) if stored else store.copy(path, staged))[0]
         except Unreadable as error:
-            if not (stored and key.startswith("/")):  # a place outside the project that this run cannot see: the set has the bytes
+            if not stored or not key.startswith("/") or os.path.exists(path.parent):  # else its folder is out of sight here, and the set has the bytes
                 gaps[key] = str(error)
         if got and got != sha:
             gaps[key] = "changed"
