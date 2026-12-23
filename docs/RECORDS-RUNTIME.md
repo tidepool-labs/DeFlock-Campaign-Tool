@@ -96,7 +96,9 @@ Older validators accept the shape; an older standalone `run_report_check` can fl
 reads the existing state files and prints one line, `Run health: <state> - <reason>`, for the console, the run summary or a
 Telegram line elsewhere. It never runs, retries, restarts, notifies or clears anything, and reads no credentials. **This unit
 installs no timer or service**; wiring it to one is a separate deploy step. Exit codes: `ok` 0, `warn` 1, `unknown` 2, `stop` 3
-(a bad `--target` or `--now` also exits 2 with a fixed refusal). Unknown is never reported as ok. The only write is
+(a bad `--target` or `--now` also exits 2 with a fixed refusal). One exception: when the only finding is a completed slot's
+named per-document gaps (`schedule_gaps` as a warning), the command exits 0 with the same line, report and alarm, so a
+failed health unit means something new. Unknown is never reported as ok. The only write is
 `--record-alerts`: one `alerts/health-<check>-<reason>.json` per open problem (mode 0600, `count` and `last_seen` updated on each pass,
 so a frequent timer does not flood), renamed to `.cleared.json` once the problem is gone. Alert files written by the run wrapper
 are never touched; a symlinked or foreign-owned alert directory or file is refused (`alerts_unsafe`).

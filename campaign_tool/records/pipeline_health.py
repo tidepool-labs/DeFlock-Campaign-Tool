@@ -821,12 +821,22 @@ def main(argv=None):
               file=sys.stderr)
         return 2
     print(json.dumps(report, sort_keys=True) if args.json else status_line(report))
+    code = 0 if _standing_only(report) else report["exit_code"]
     if args.record_alerts:
         try:
-            record_run(alerts, {"pid": os.getpid(), "now": report["now"], "exit_code": report["exit_code"]})
+            record_run(alerts, {"pid": os.getpid(), "now": report["now"], "exit_code": code})
         except (OSError, HealthError):
             pass  # no proof of completion: readers keep treating a non-zero exit as a failure
-    return report["exit_code"]
+    return code
+
+
+def _standing_only(report):
+    """Whether the only finding is a completed slot's named per-document gaps. They stand until each document is
+    decided, so they stay in the line, the report and the alarm but do not fail the service: a failed health unit
+    then means something new."""
+    return {(item["check"], item["state"], item["reason_code"]) for item in report["checks"]
+            if item["state"] != "ok" and item["reason_code"] not in NOT_CONFIGURED} == {
+                ("schedule", "warn", "schedule_gaps")}
 
 
 def record_run(alerts_dir, entry):

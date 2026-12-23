@@ -116,6 +116,27 @@ class SnapshotTests(Base):
         report["stages"][0].update(status="warn", error_code="SYNTHETIC_GAP")
         self.assertEqual(state(report), "stop")
 
+    def test_standing_document_gaps_alone_do_not_fail_the_service(self):
+        report = {"checks": [{"check": "schedule", "state": "warn", "reason_code": "schedule_gaps"},
+                             {"check": "analysis", "state": "unknown", "reason_code": "analysis_not_configured"},
+                             {"check": "disk", "state": "ok", "reason_code": "disk_ok"}]}
+        self.assertTrue(ph._standing_only(report))
+        for other in (("disk", "warn", "disk_low"), ("disk", "unknown", "disk_unreadable"),
+                      ("schedule", "stop", "schedule_gaps")):
+            found = dict(zip(("check", "state", "reason_code"), other))
+            self.assertFalse(ph._standing_only({"checks": report["checks"] + [found]}), other)
+        self.assertFalse(ph._standing_only({"checks": []}))
+        # The command: the same words and alarm, exit 0 instead of 1.
+        out = io.StringIO()
+        with patch.object(ph, "assess", return_value=dict(report, state="warn", exit_code=1, now=NOW.isoformat(),
+                                                          waiting=0, oldest_waiting_minutes=None)), \
+                redirect_stdout(out):
+            code = ph.main(["--runtime-dir", str(self.runtime), "--target", "t", "--root", str(self.root),
+                            "--record-alerts"])
+        self.assertEqual(code, 0)
+        self.assertIn("WARNING", out.getvalue())
+        self.assertTrue((self.target_dir / "alerts/health-schedule-schedule_gaps.json").exists())
+
     def test_blocked_portal_links_are_named_document_gaps_not_a_stop(self):
         # run_stages portal counts a blocked (e.g. expired) document link on every run until resolved and continues.
         spec = schedule.Schedule("daily", "07:00,13:00,20:30")
