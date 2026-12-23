@@ -268,8 +268,9 @@ class RealAdapterHarnessTests(unittest.TestCase):
                          [([(n,)], [("ok",)], []) for n in (3, 3, 3, 3, 3, 4, 4)])
         needs = [{(n["code"], n["severity"], n["count"]) for n in run["report"]["needs_g"] if n["stage"] == "adoption"}
                  for run in self.runs]
-        gap = ("ADOPTION_CODED_GAPS", "info", 1)
-        self.assertEqual(needs, [{gap}] * 3 + [{gap, ("ADOPTION_RECEIPT_GAPS", "blocking", 1)}] + [{gap}] * 3)
+        gap, spared = ("ADOPTION_CODED_GAPS", "info", 1), ("ADOPT_BACKUP_SKIPPED", "info", 1)  # no backup when nothing is new
+        self.assertEqual(needs, [{gap}, {gap, spared}, {gap, spared}, {gap, spared, ("ADOPTION_RECEIPT_GAPS", "blocking", 1)},
+                                 {gap, spared}, {gap}, {gap, spared}])
 
     def test_every_pending_document_has_one_outcome(self):
         # 3 messages and the born-digital PDF are extracted; the scan waits for OCR in every run.
