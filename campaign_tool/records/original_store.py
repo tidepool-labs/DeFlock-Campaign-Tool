@@ -737,26 +737,28 @@ class Store:
         return row is not None and bytes(row[0]) == content
 
     def _mail_receipts(self, con, rows):
-        """The receipt hashes of these mail occurrences. ValueError unless ledger and store hold exactly the message of each.
+        """The receipt hashes of these mail occurrences. ValueError unless each is as its message says and all files of that message are whole.
 
         Everything is read from the store: the copy of the receipt, the message and its attachments, never the export.
+        The other rows of the message are not asked here: a fault in them must not stop other mail with the same file.
         """
         blobs, items = self.output / "blobs", {}
         for row in rows:
             source, evidence = json.loads(row["source_ref"]), json.loads(row["evidence"])
             path = self.output / "verification-receipts" / evidence["receipt_sha256"]
             identity = (source["account"], source["folder"], str(source["uidvalidity"]), str(source["uid"]))
-            item = items.get(identity) or load_item(path)
+            item, held = items.get(identity) or (load_item(path), [])
             mail_delta.require(evidence["verification_receipt_path"] == str(path) and item["identity"] == identity
                                and item["receipt_sha256"] == evidence["receipt_sha256"], "canonical_occurrence_conflict")
-            items[identity] = item
-        groups = named_occurrences(con, items)
-        for identity, item in items.items():
+            items[identity] = item, [*held, row]
+        for item, held in items.values():
             attached = None if "schema" in item["declaration"] else _positions(item, blobs)
-            mail_delta.require(("schema" in item["declaration"] or attached is not None)
-                               and check(con, blobs, item, mail_messages(con, identity), groups.get(identity, []), attached) is None,
-                               "canonical_occurrence_conflict")
-        return {item["receipt_sha256"] for item in items.values()}
+            mail_delta.require("schema" in item["declaration"] or attached is not None, "canonical_occurrence_conflict")
+            evidence = {row["id"]: _strict_evidence(row["evidence"]) for row in held}
+            wanted = [row for row in mail_rows(item, blobs, attached) if row[0] in evidence]
+            mail_delta.require(_row_difference(con, blobs, item, held, evidence, wanted) is None
+                               and not any(verify_original_bytes(blobs, *entry) for entry in item["originals"]), "canonical_occurrence_conflict")
+        return {item["receipt_sha256"] for item, _ in items.values()}
 
     def _validator(self, context):
         """Asked by ``ledger.stages.promote`` before it accepts the preserve stage: do bytes, rows and receipts hold?"""

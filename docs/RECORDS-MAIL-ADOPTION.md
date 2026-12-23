@@ -109,7 +109,8 @@ counted the same way. In this order:
    (`source_unreadable`, `source_size_mismatch`, `source_hash_mismatch`) and parsed as a save does
    (for example `unsupported_rfc822_part`).
 2. The originals: `original_scope_unresolved`, `original_scope_not_in_scope`, `original_bytes_conflict`,
-   `original_storage_elsewhere`.
+   `original_storage_elsewhere`. Then `canonical_occurrence_conflict`: another row, for example of an old import, already
+   names the place of this message in the mailbox.
 3. What a save asks before it writes: every file of the export against the receipt (`source_*`,
    `mail_delta_io_or_ledger_error`), the receipt against the parts of the message (for example
    `unlisted_mime_attachment`, `rfc822_missing_receipt`, `mail_wire_receipt_mismatch`), the quarantine list

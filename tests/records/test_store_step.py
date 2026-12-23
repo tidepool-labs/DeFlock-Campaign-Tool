@@ -266,6 +266,9 @@ class RefusedTests(Case):
                     if name.startswith("new"):
                         con.executemany("DELETE FROM occurrences WHERE id=?", [(old["id"],) for old in occurrences(self.project, 2).values() if old["id"] != "d" * 64])
                 self.refuses("two", code)
+                if name.startswith(("message gone", "new")):  # the dry run knows it, so no run is started for it
+                    report = adopt(self.project)
+                    self.assertEqual((report["coded_gaps"], report["eligible_new_messages"]), ({code: 1}, 0))
 
     def test_a_run_that_has_ended_saves_nothing(self):
         step = Store(self.project.export, self.project.root / "intake", self.project.root / "ledger.sqlite")
@@ -279,6 +282,21 @@ class RefusedTests(Case):
 
 
 class SharedFileTests(Case):
+    def test_a_damaged_message_does_not_stop_a_new_one_with_the_same_file(self):
+        for number, statement in enumerate((
+                "UPDATE mail_messages SET headers='{}'",
+                "UPDATE occurrences SET parent_occurrence_id=NULL WHERE source_ref LIKE '%\"1.3\"%'")):
+            with self.subTest(statement):
+                project = Project(self.base, "damaged%d" % number)
+                project.receive("one", mail("one", text("One."), pdf("A", "a.pdf"), pdf("B", "b.pdf")))
+                adopt(project, apply=True)
+                with contextlib.closing(sqlite3.connect(project.root / "ledger.sqlite")) as con, con:
+                    self.assertEqual(con.execute(statement).rowcount, 1)
+                project.receive("two", mail("two", text("Two."), pdf("A", "a.pdf")))
+                report = adopt(project, apply=True)
+                self.assertEqual((report["failures"], report["adopted_messages"], report["after"]["incomplete_messages"]), ({}, 1, 0))
+                self.assertEqual(sum(report["after"]["identity_conflicts"].values()), 1)  # the damaged one is still reported
+
     def test_an_original_whose_stage_was_cut_off_can_come_again_in_other_mail(self):
         """The preserve stage takes one evidence. A second message with the same file arrives before the first is finished."""
         project = Project(self.base, "mail")

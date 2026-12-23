@@ -609,6 +609,8 @@ def classify_receipts(ledger_path, receipts, blobs, mail_root):
                 gap = mime_precheck(item, mail_root, blobs.parent, receipts)
                 for sha, size in item["originals"]:
                     gap = gap or binding_conflict(con, blobs, sha, size)
+                if item["identity"] in groups:  # another row has its place: the check of a save would refuse it
+                    gap = gap or "canonical_occurrence_conflict"
             gap = gap or save_refusal(item, mail_root, blobs.parent, intake)
             unfinished = rows and (gap is None or gap in ACCEPTED_GAP_CODES)
             states[item["identity"]] = ("incomplete", None) if unfinished else ("new", gap)
