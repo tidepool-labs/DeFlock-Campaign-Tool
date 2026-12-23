@@ -94,6 +94,7 @@ CODES = {
     "EXTRACT_NOT_ACCEPTED": "A document was turned away by the rules for which documents we read.",
     "EXTRACT_ERROR": "A document hit an error while being read.",
     "EXTRACT_PRESERVE_PENDING": "A document was read, but a safe copy of the original is not kept yet.",
+    "EXTRACT_CATALOG_FLAG_IGNORED": "The update still asks for index cards of new documents. They are not made any more.",
     "EXTRACT_DEFERRED": "A document was left for later because this update had done all the work it may do.",
     "AWAITING_OCR": "A scanned document is waiting to be read.",
     "PARSER_MISSING": "A program needed to read a file is not installed.",

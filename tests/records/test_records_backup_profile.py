@@ -121,7 +121,7 @@ class RecordsBackupCli(unittest.TestCase):
         self.assertFalse((self.work / "sets").exists())
 
     def test_catalog_cards_are_classified_by_exact_name_only(self):
-        # The live profile went incomplete on the cataloger's cards (run.py, catalog_stage.preserve_card).
+        # The live profile went incomplete on the catalog cards that engines up to 2026-12 wrote.
         artifacts = self.project / "processing-v1" / "artifacts"
         made = []
 

@@ -378,9 +378,9 @@ Order of one run
    `PROJECT_INSIDE_REPOSITORY`, log `depth=N basename=.git`, exit 78. Inspection
    uncertain (permissions, I/O, timeout): `PROJECT_REPOSITORY_CHECK_FAILED`,
    exit 78. Neither names a path or ancestor. The stamps stay pending and
-   `--dry-run` only lists the step. The same finder guards the catalog export
-   (`private_output_inside_repository depth=N basename=.git`, depth relative to
-   the output directory). Remediation is manual and owner-only: move the
+   `--dry-run` only lists the step. The `extract` stage asks the same finder about
+   `processing-v1/artifacts` before it writes (`EXTRACT_LEDGER_UNREADABLE`), also when
+   it is started by hand. Remediation is manual and owner-only: move the
    project out of the repository, or have the owner remove the stray marker
    after confirming it. The software never deletes, chmods or retries it.
 7. Stage orchestrator. It runs sync, delta, adoption, portal, extract,

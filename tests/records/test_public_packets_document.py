@@ -75,7 +75,7 @@ class ProposeDocumentTests(unittest.TestCase):
         path.chmod(0o600)
         return path
 
-    def ledger(self, preserve="done", extract="done", role="agency_original"):
+    def ledger(self, preserve="done", extract="done", role="agency_original", scope="in_scope"):
         processing = self.project / "processing-v1"
         processing.mkdir(mode=0o700, exist_ok=True)
         with closing(sqlite3.connect(processing / "ledger.sqlite")) as db:
@@ -83,8 +83,8 @@ class ProposeDocumentTests(unittest.TestCase):
             db.execute("INSERT INTO runs VALUES ('r1','records-runner','2026-11-01T00:00:00Z',NULL,'e',NULL,NULL,NULL,"
                        "'completed','{}')")
             db.execute("INSERT INTO originals(sha256,bytes,first_seen_at,role,scope,storage_path,preservation_status,"
-                       "provenance_json) VALUES (?,?,?,?,'in_scope',?,'preserved','{}')",
-                       (self.sha, len(ORIGINAL), "2026-11-03T17:20:00+00:00", role, str(self.original)))
+                       "provenance_json) VALUES (?,?,?,?,?,?,'preserved','{}')",
+                       (self.sha, len(ORIGINAL), "2026-11-03T17:20:00+00:00", role, scope, str(self.original)))
             for stage, status in (("preserve", preserve), ("extract", extract)):
                 db.execute("INSERT INTO stage_state VALUES (?,?,?,?,'runtime','t','r1',NULL)",
                            (self.sha, stage, status, "b" * 64 if status == "done" else None))
@@ -174,6 +174,13 @@ class ProposeDocumentTests(unittest.TestCase):
         (self.project / "processing-v1" / "ledger.sqlite").unlink()
         self.ledger(role="excluded_unrelated_personal")
         self.refused("ORIGINAL_UNKNOWN")
+
+    def test_out_of_scope_original_is_original_unknown(self):
+        for scope in ("out_of_scope", "excluded"):
+            with self.subTest(scope=scope):
+                (self.project / "processing-v1" / "ledger.sqlite").unlink()
+                self.ledger(scope=scope)
+                self.refused("ORIGINAL_UNKNOWN")
 
     def test_not_preserved(self):
         (self.project / "processing-v1" / "ledger.sqlite").unlink()

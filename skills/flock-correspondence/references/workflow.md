@@ -51,7 +51,7 @@ nonempty request contexts along that ancestry must identify exactly one request.
 Conflicting or still-ambiguous contexts become gaps and cannot support review
 evidence. Identical bytes never override a different delivery context. Retain
 the association's path. The report labels this `source_binding: recorded_typed_join_not_reverified`;
-it does not perform the source-content checks of the catalog acceptance stage.
+it does not check the content of the cited source.
 Hinted, blocked, missing, inconsistent, or ambiguous links are review gaps,
 not permission to guess a request.
 

@@ -39,13 +39,13 @@ jobs:
           tesseract --version | head -1
           pdftoppm -v 2>&1 | head -1
       - run: python -m pip install -r requirements-records-parsers.txt
-      - name: Runtime, publish, context and extraction tests with zero skips
+      - name: Runtime, publish and extraction tests with zero skips
         env:
           TMPDIR: /var/tmp
         run: |
           python -B - <<'PY'
           import unittest
-          names = ['tests.records.test_runtime', 'tests.records.test_publish', 'tests.records.test_publish_authority', 'tests.records.test_proposal_provenance', 'tests.records.test_context_revision', 'tests.records.test_context_runtime', 'tests.records.test_native_extract', 'tests.records.test_rehearse_ocr', 'tests.records.test_t12_harness_strictness', 'tests.records.test_t13_receipt_tooling', 'tests.records.test_runtime_disk_preflight']
+          names = ['tests.records.test_runtime', 'tests.records.test_publish', 'tests.records.test_publish_authority', 'tests.records.test_proposal_provenance', 'tests.records.test_native_extract', 'tests.records.test_rehearse_ocr', 'tests.records.test_t12_harness_strictness', 'tests.records.test_t13_receipt_tooling', 'tests.records.test_runtime_disk_preflight']
           suite = unittest.defaultTestLoader.loadTestsFromNames(names)
           result = unittest.TextTestRunner(verbosity=2).run(suite)
           if result.skipped or not result.wasSuccessful():

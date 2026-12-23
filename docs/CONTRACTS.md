@@ -106,7 +106,7 @@ which blocks publication. Hits are not findings.
 ## Independent review (records pipeline)
 
 An independent review is a `reviews[]` entry on the stage receipt whose `reviewer_id` is never the author. The daily run makes
-none: it extracts and catalogs, and leaves `detect`, `review`, `compare` and `privacy` pending.
+none: it extracts, and leaves `catalog`, `detect`, `review`, `compare` and `privacy` pending.
 
 The owner's approval is the final gate before anything leaves the pipeline, and it binds to the exact public bytes.
 

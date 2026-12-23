@@ -15,10 +15,6 @@ ledger originals {"bytes": 498, "first_seen_at": "<first_seen_at>", "legacy_form
 ledger originals {"bytes": 652, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": "application/pdf", "preservation_status": "receipt_validation_pending", "provenance_json": {"adapter": "portal-wp1-pending-1", "cas_path": "<base>/project/processing-v1/intake/blobs/9e605d36", "receipt": {"attempt": 1, "byte_count": 652, "id": "38f5a493", "item": "6fafcb7a", "previous_sha256": null, "provenance": {"fetched_at": "<fetched_at>", "generation": 1, "host": "portal.example.test", "http_evidence": [{"bytes": 652, "content_type": "application/pdf", "host": "portal.example.test", "http_status": 200, "path_sha256": "e3e1e213"}], "item_id": "42", "mail_message_sha256s": ["6283de2a"], "queue_item_id": "6fafcb7a", "request_id": "mail:6283de2a", "source_path_sha256": "e3e1e213", "source_sha256s": ["6283de2a"]}, "sha256": "9e605d36"}, "stage_promotions": 0}, "role": "original", "scope": "unresolved", "sha256": "9e605d36", "storage_path": "<base>/project/processing-v1/intake/blobs/9e605d36"}
 ledger originals {"bytes": 681, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "a11abf24", "storage_path": "<base>/project/processing-v1/intake/blobs/a11abf24"}
 ledger originals {"bytes": 719, "first_seen_at": "<first_seen_at>", "legacy_format": null, "mime_detected": null, "preservation_status": "captured", "provenance_json": {"method": "verified_export_receipt", "receipt_sha256": "<receipt_sha256>"}, "role": "original", "scope": "in_scope", "sha256": "ebf246a3", "storage_path": "<base>/project/processing-v1/intake/blobs/ebf246a3"}
-ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "4370ceef"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "4370ceef", "supersedes": null, "verdict": "pass"}
-ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "6283de2a"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "6283de2a", "supersedes": null, "verdict": "pass"}
-ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "a11abf24"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "a11abf24", "supersedes": null, "verdict": "pass"}
-ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "items", "total": 1}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"extract": "<extract>", "original": "d0c0a02c"}, "locators": "<locators>", "model_or_tool": "catalog-evidence-v1", "path": "<path>", "rationale": "Candidate classification bound to verified unit bytes and canonical joins; not independent review.", "reviewer_id": "records-run", "role": "cataloger", "sha256": "<sha256>", "stage": "catalog", "subject_sha256": "d0c0a02c", "supersedes": null, "verdict": "pass"}
 ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "pages", "total": 1}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "9e605d36", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "9e605d36", "supersedes": null, "verdict": "pass"}
 ledger receipts {"coverage": {"covered": 1, "denominator": {"kind": "pages", "total": 1}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "a11abf24", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "a11abf24", "supersedes": null, "verdict": "pass"}
 ledger receipts {"coverage": {"covered": 1804, "denominator": {"kind": "bytes", "total": 1804}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "6283de2a"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "6283de2a", "supersedes": null, "verdict": "pass"}
@@ -32,7 +28,7 @@ ledger receipts {"coverage": {"covered": 7, "denominator": {"kind": "items", "to
 ledger receipts {"coverage": {"covered": 7, "denominator": {"kind": "items", "total": 7}, "scope": "full_text"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "d0c0a02c", "preserve": "<preserve>"}, "locators": "<locators>", "model_or_tool": "records-extract-complete-v2", "path": "<path>", "rationale": "Installed functional extraction check; no visual, legal, privacy or review acceptance.", "reviewer_id": "records-run", "role": "extractor", "sha256": "<sha256>", "stage": "extract", "subject_sha256": "d0c0a02c", "supersedes": null, "verdict": "pass"}
 ledger receipts {"coverage": {"covered": 719, "denominator": {"kind": "bytes", "total": 719}, "scope": "selected"}, "created_at_tz": "<created_at_tz>", "input_hashes": {"original": "ebf246a3"}, "locators": "<locators>", "model_or_tool": "runner-cas-preserver-v3", "path": "<path>", "rationale": "CAS hash/length and canonical mail occurrence verified", "reviewer_id": "runner-preserver", "role": "preserver", "sha256": "<sha256>", "stage": "preserve", "subject_sha256": "ebf246a3", "supersedes": null, "verdict": "pass"}
 ledger stage_state {"original_sha256": "4370ceef", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
-ledger stage_state {"original_sha256": "4370ceef", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260106T120000Z_00000002", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "4370ceef", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
@@ -46,7 +42,7 @@ ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": 
 ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "5ce734c0", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "6283de2a", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
-ledger stage_state {"original_sha256": "6283de2a", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260105T120000Z_00000001", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "6283de2a", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
@@ -60,14 +56,14 @@ ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapt
 ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapter", "reason": "portal bytes verified; trusted stage validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "9e605d36", "owner": "trusted_stage_adapter", "reason": "portal bytes verified; trusted stage validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "a11abf24", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
-ledger stage_state {"original_sha256": "a11abf24", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260105T120000Z_00000001", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "a11abf24", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "review", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "a11abf24", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "d0c0a02c", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "extract", "status": "done", "updated_at": "<updated_at>"}
-ledger stage_state {"original_sha256": "d0c0a02c", "owner": "records-run", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "run_20260105T120000Z_00000001", "stage": "catalog", "status": "done", "updated_at": "<updated_at>"}
+ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "catalog", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "compare", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "detect", "status": "pending", "updated_at": "<updated_at>"}
 ledger stage_state {"original_sha256": "d0c0a02c", "owner": "runner", "reason": "domain validation pending", "receipt_sha256": null, "run_id": "<run_id>", "stage": "privacy", "status": "pending", "updated_at": "<updated_at>"}
@@ -86,7 +82,7 @@ output run_20260105T120000Z_00000001.json portal_items 1
 output run_20260105T120000Z_00000001.json portal_refusals 1
 output run_20260105T120000Z_00000001.json run_id "run_20260105T120000Z_00000001"
 output run_20260105T120000Z_00000001.json snapshot_version 1
-output run_20260105T120000Z_00000001.json stage_state {"catalog": {"done": 3, "pending": 3}, "compare": {"pending": 6}, "detect": {"pending": 6}, "extract": {"done": 4, "pending": 2}, "preserve": {"done": 6}, "privacy": {"pending": 6}, "review": {"pending": 6}}
+output run_20260105T120000Z_00000001.json stage_state {"catalog": {"pending": 6}, "compare": {"pending": 6}, "detect": {"pending": 6}, "extract": {"done": 4, "pending": 2}, "preserve": {"done": 6}, "privacy": {"pending": 6}, "review": {"pending": 6}}
 output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json as_of "<as_of>"
 output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json binding_gaps []
 output run_20260105T120000Z_00000001/CURRENT-REQUEST-REGISTER.json gaps ["tracker_missing"]
@@ -349,7 +345,7 @@ output run_20260106T120000Z_00000002.json portal_items 1
 output run_20260106T120000Z_00000002.json portal_refusals 1
 output run_20260106T120000Z_00000002.json run_id "run_20260106T120000Z_00000002"
 output run_20260106T120000Z_00000002.json snapshot_version 1
-output run_20260106T120000Z_00000002.json stage_state {"catalog": {"done": 4, "pending": 3}, "compare": {"pending": 7}, "detect": {"pending": 7}, "extract": {"done": 5, "pending": 2}, "preserve": {"done": 7}, "privacy": {"pending": 7}, "review": {"pending": 7}}
+output run_20260106T120000Z_00000002.json stage_state {"catalog": {"pending": 7}, "compare": {"pending": 7}, "detect": {"pending": 7}, "extract": {"done": 5, "pending": 2}, "preserve": {"done": 7}, "privacy": {"pending": 7}, "review": {"pending": 7}}
 output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json as_of "<as_of>"
 output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json binding_gaps []
 output run_20260106T120000Z_00000002/CURRENT-REQUEST-REGISTER.json gaps ["tracker_missing"]
@@ -659,7 +655,7 @@ run 1 report stages 4 error_code "EXTRACT_DOCUMENT_FAILURES"
 run 1 report stages 4 name "extract"
 run 1 report stages 4 outcomes [{"code": "EXTRACTED", "count": 4}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
 run 1 report stages 4 status "warn"
-run 1 report stages 5 {"counts": {"failed": 0, "input": 30, "output": 3, "skipped": 27}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "outcomes": [{"code": "GATE_COMPLETED_THIS_RUN", "count": 3}, {"code": "GATE_OTHER", "count": 27}], "status": "ok"}
+run 1 report stages 5 {"counts": {"failed": 0, "input": 30, "output": 0, "skipped": 30}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "status": "ok"}
 run 1 report stages 6 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
 run 1 report stages 7 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
 run 1 report started_at "2026-01-05T12:00:00Z"
@@ -675,7 +671,7 @@ run 1 rows extraction_adapter_pages 2
 run 1 rows extraction_adapter_schema 1
 run 1 rows import_gaps 0
 run 1 rows joins 0
-run 1 rows ledger_meta 6
+run 1 rows ledger_meta 3
 run 1 rows legacy_checkpoints 0
 run 1 rows legacy_imports 0
 run 1 rows legacy_rows 0
@@ -686,21 +682,21 @@ run 1 rows page_state 2
 run 1 rows portal_items 1
 run 1 rows proposals 0
 run 1 rows publications 0
-run 1 rows receipts 13
+run 1 rows receipts 10
 run 1 rows requests 0
 run 1 rows rules 0
-run 1 rows runs 9
+run 1 rows runs 8
 run 1 rows schema_migrations 1
 run 1 rows sqlite_sequence 1
-run 1 rows stage_artifacts 29
-run 1 rows stage_attempts 13
-run 1 rows stage_claims 13
-run 1 rows stage_content 13
-run 1 rows stage_events 75
-run 1 rows stage_runner_bindings 4
+run 1 rows stage_artifacts 20
+run 1 rows stage_attempts 10
+run 1 rows stage_claims 10
+run 1 rows stage_content 10
+run 1 rows stage_events 66
+run 1 rows stage_runner_bindings 3
 run 1 rows stage_state 42
-run 1 rows stage_transitions 13
-run 1 rows stage_validation_authority 13
+run 1 rows stage_transitions 10
+run 1 rows stage_validation_authority 10
 run 1 rows units 16
 run 1 rows work_leases 0
 run 2 exit code 0
@@ -731,7 +727,7 @@ run 2 report stages 4 error_code "EXTRACT_DOCUMENT_FAILURES"
 run 2 report stages 4 name "extract"
 run 2 report stages 4 outcomes [{"code": "EXTRACTED", "count": 1}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
 run 2 report stages 4 status "warn"
-run 2 report stages 5 {"counts": {"failed": 0, "input": 35, "output": 4, "skipped": 31}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "outcomes": [{"code": "GATE_COMPLETED_THIS_RUN", "count": 1}, {"code": "GATE_OTHER", "count": 34}], "status": "ok"}
+run 2 report stages 5 {"counts": {"failed": 0, "input": 35, "output": 0, "skipped": 35}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "status": "ok"}
 run 2 report stages 6 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
 run 2 report stages 7 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
 run 2 report started_at "2026-01-05T12:00:00Z"
@@ -747,7 +743,7 @@ run 2 rows extraction_adapter_pages 2
 run 2 rows extraction_adapter_schema 1
 run 2 rows import_gaps 0
 run 2 rows joins 0
-run 2 rows ledger_meta 7
+run 2 rows ledger_meta 3
 run 2 rows legacy_checkpoints 0
 run 2 rows legacy_imports 0
 run 2 rows legacy_rows 0
@@ -758,20 +754,20 @@ run 2 rows page_state 2
 run 2 rows portal_items 1
 run 2 rows proposals 0
 run 2 rows publications 0
-run 2 rows receipts 16
+run 2 rows receipts 12
 run 2 rows requests 0
 run 2 rows rules 0
-run 2 rows runs 13
+run 2 rows runs 11
 run 2 rows schema_migrations 1
 run 2 rows sqlite_sequence 1
-run 2 rows stage_artifacts 36
-run 2 rows stage_attempts 16
-run 2 rows stage_claims 16
-run 2 rows stage_content 16
-run 2 rows stage_events 90
-run 2 rows stage_runner_bindings 7
+run 2 rows stage_artifacts 24
+run 2 rows stage_attempts 12
+run 2 rows stage_claims 12
+run 2 rows stage_content 12
+run 2 rows stage_events 78
+run 2 rows stage_runner_bindings 5
 run 2 rows stage_state 49
-run 2 rows stage_transitions 16
-run 2 rows stage_validation_authority 16
+run 2 rows stage_transitions 12
+run 2 rows stage_validation_authority 12
 run 2 rows units 21
 run 2 rows work_leases 0
