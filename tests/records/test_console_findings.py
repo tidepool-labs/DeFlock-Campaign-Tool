@@ -285,10 +285,10 @@ class FindingPost(FindingConsole):
             self.assertIn(want, html.unescape(page))
         for banned in ("<form", "<textarea", "csrf", "/findings/review/approve", "/findings/review/reject"):
             self.assertNotIn(banned, page)
-        before = tree_state(self.ar)
+        before = self.kept(), tree_state(self.ar)
         self.assertEqual(self.decide("/findings/review/reject", agency=self.slug, finding_id="N1",
                                      finding_sha256=self.frow()["finding_sha256"], reason="x")[0], 503)
-        self.assertEqual(tree_state(self.ar), before)
+        self.assertEqual((self.kept(), tree_state(self.ar)), before)
         self.assertFalse(self.journal.exists())
 
 

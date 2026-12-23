@@ -269,7 +269,9 @@ class Decisions(Journal):
                          "/public-updates"):
                 self.get(path)
             self.get("/send?id=" + self.approved_id, 404)
+            before = self.kept()
             self.assertEqual(self.decide("/send", id=self.approved_id)[0], 404)
+            self.assertEqual(self.kept(), before)
             self.assertEqual(self.decide("/approvals/reject", id=self.pending_id, reason="no")[0], 303)
             self.assertEqual(self.decide("/packets/reject", id=self.proposed, revision="0", reason="no")[0], 303)
             self.assertEqual(self.decide("/public-updates/off")[0], 303)
