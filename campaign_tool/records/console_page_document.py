@@ -13,8 +13,6 @@ from .outcomes import received_items as ri
 from .outcomes.reading import esc
 from .run_stages import LedgerBusy, snapshot_ro
 
-PATHS = ("/document",)
-NAV = None
 PREFIX = re.compile(r"[0-9a-f]{12}")
 PACIFIC = ZoneInfo("America/Los_Angeles")
 IDENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_:-]{0,127}")
@@ -239,7 +237,7 @@ def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, find
     scanned = state in ("ocr_unreviewed", "ocr_flagged") or route == "OCR"
     own = state == cd.OWN_TEXT  # some of its pages wait, and the list above has scanned pages only
     check = own or bool(waiting) or bool(gap) and scanned
-    day = next((d for d in (cd._day(i.get("received_at")) for i in items if i.get("received_at")) if d), None)
+    day = next((d for d in (console_layout.pacific_day(i.get("received_at")) for i in items if i.get("received_at")) if d), None)
     facts = ["Received " + day if day else "Date received not known"]
     # AGE-3184 census 12-17: "Received Oct 27, 2026 · number of pages not known." An unknown page count gives G
     # nothing to do or check, so it is left out; a known count is still said.
@@ -327,16 +325,14 @@ def serve(handler):
         if key != "id" or not PREFIX.fullmatch(prefix):
             raise ValueError
     except ValueError:
-        handler._fail(400, "That document link is not complete", "Open the document again from its list. Nothing was saved or decided.")
-        return True
+        return handler._fail(400, "That document link is not complete", "Open the document again from its list. Nothing was saved or decided.")
     options = handler.options
     try:
         model = cd.load(options["project"], options["run_id"], pages=False)
     except ValueError:
         model = None
     if model is None or "items" not in (model["received"].get("doc") or {}):
-        handler._fail(503, "The documents are not available right now")
-        return True
+        return handler._fail(503, "The documents are not available right now")
     matches = {}
     for item in cd._items(model):
         digest = item.get("original_sha256")
@@ -349,4 +345,3 @@ def serve(handler):
     else:
         (digest, items), = matches.items()
         handler._send(200, _render(options, model, digest, items, handler.server.analysis_root))
-    return True

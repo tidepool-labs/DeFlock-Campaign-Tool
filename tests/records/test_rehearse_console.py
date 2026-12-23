@@ -226,7 +226,6 @@ class RehearseConsoleTests(unittest.TestCase):
         nav = [path for _, path in console_pages.nav_links()]
         self.assertTrue({"/coverage", "/facts", "/asks", "/changes"} <= set(nav))
         pages = rehearse_console._pages()
-        self.assertEqual(pages[:len(rehearse_console._PAGES)], list(rehearse_console._PAGES))
         routes = [route for route, _ in pages]
         self.assertEqual(len(routes), len(set(routes)))
         self.assertTrue(set(nav) <= set(routes))

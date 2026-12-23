@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool import phone_approval
-from campaign_tool.records import approval_queue as aq, console_journal, finding_review, site_prs
+from campaign_tool.records import approval_queue as aq, console_journal, console_pages, finding_review, site_prs
 from campaign_tool.records.outcomes import unmatched
 from tests.records import test_console_export_reads as reads, test_console_findings_list as findings
 from tests.records import test_console_hosted_decisions as hosted, test_console_redactions as redactions
@@ -24,12 +24,7 @@ from tests.records.test_console_journal import LINE
 from tests.records.test_console_snapshot import OpenSpy
 from tests.records.test_site_prs import REPO, pr
 
-GET_PATHS = (
-    "/", "/board", "/agency", "/approve", "/review", "/findings", "/findings/review", "/drafts", "/next-steps",
-    "/timeline", "/calendar", "/calendar.ics", "/asks", "/changes", "/decisions", "/documents", "/document", "/page",
-    "/ocr-review", "/facts", "/comparison", "/packets", "/public-updates", "/site-prs", "/oversight", "/settings",
-    "/holds", "/health", "/runs", "/run", "/coverage", "/automation", "/jobs", "/golive", "/stages", "/redactions",
-    "/manual-event", "/phone-approve.js", "/motion")
+GET_PATHS = reads.GET_PATHS
 GONE = {"/dashboard": "/"}  # an address of a page that left, and the page that opens instead
 POST_PATHS = (
     "/approvals/approve", "/approvals/reject", "/approvals/edit", "/approvals/edit-click-approve",
@@ -183,8 +178,23 @@ class Routes(Console):
                   for method, fields in (("GET", None), ("POST", {}))}
         self.assertEqual(served, {"GET": {*GET_PATHS, *GONE}, "POST": {*POST_PATHS, "/manual-event"}})  # the last one: see REFUSED
         self.assertEqual({path for path, *_ in self.buttons()}, set(POST_PATHS))
-        self.assertEqual(set(reads.GET_PATHS), set(GET_PATHS))  # the guard opens the same pages
+        self.assertEqual({page.path for page in console_pages.PAGES}, {*GET_PATHS, *GONE})
         self.assertEqual(self.kept(), before)
+
+    def test_a_refused_request_asks_no_table_and_opens_no_file(self):
+        spy, own, forged = OpenSpy(self.root), self.sign_in, hosted.TestKey(2).token()  # right claims, another key
+        with mock.patch("os.open", spy), mock.patch.object(console_pages, "find", side_effect=console_pages.find) as find:
+            for path in (*GET_PATHS, *GONE, "/does-not-exist"):
+                self.refused(403, "GET", path, host="other.example.test")
+                self.refused(403, "GET", path, signed=False)
+                self.sign_in = forged
+                self.refused(403, "GET", path)
+                self.sign_in = own
+            find.assert_not_called()
+            self.assertEqual(spy.opened, 0)
+            self.get("/settings")
+        find.assert_called_once_with("/settings")
+        self.assertGreater(spy.opened, 0)
 
     def on_pages(self):
         """{page: its buttons in order}. The pages of targets() that are not in it show none."""

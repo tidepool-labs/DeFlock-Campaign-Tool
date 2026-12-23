@@ -20,7 +20,6 @@ import urllib.parse
 from collections import Counter
 from datetime import date, datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from . import item_tiers
 from . import playbook as _pb
@@ -421,17 +420,6 @@ STYLE = """
 """
 
 
-def _day(value):
-    """An ISO time read as a Pacific calendar day ("Aug 31, 2026"); None when it is not a time."""
-    try:
-        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if moment.tzinfo is None:
-        return None
-    return console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")))
-
-
 def _stated(d):
     """A date a document gives (received_items.deadlines) as a day, with the year only when the document gives it; its
     own words when they were not read as a date."""
@@ -492,7 +480,7 @@ def _document_words(i, numbers=None):
     """One received document in words: what and when, then the facts G needs, as (title, (fact, ...)).
     A kind the reader could not name ("other") reads "Document" (AGE-3184 live 12-15: 297 of 324 lines began "Other,")."""
     what = console_layout.words(i["kind"]) if i["kind"] and i["kind"] != "other" else "Document"
-    when = _day(i["received_at"])
+    when = console_layout.pacific_day(i["received_at"])
     title = what + (", received " + when if when else ", date not known")
     bits = []
     number = (numbers or {}).get(i["request_id"])
@@ -731,29 +719,21 @@ def render(model, now, agency=..., *, detail_links=False, request_numbers=None, 
 # ---- panel seam and CLI ------------------------------------------------------------------------------
 
 def serve(handler):
-    """Called by admin_panel's GET handler. Returns True when it answered /documents."""
-    parts = urllib.parse.urlsplit(handler.path)
-    if parts.path != "/documents":
-        return False
-    query = urllib.parse.parse_qs(parts.query)
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
     agency = query.get("agency", [...])[0]
     if agency is not ... and not AGENCY.fullmatch(agency):
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     options = handler.options
     try:
         model = load(options["project"], options["run_id"], source=options.get("source"))
     except ValueError:
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     if agency is not ... and _key(model, agency) not in agencies(model):
-        handler._fail(404, "Unknown agency")
-        return True
+        return handler._fail(404, "Unknown agency")
     from .console_page_facts import agency_names
     handler._send(200, render(model, datetime.now(timezone.utc), agency, detail_links=True,
                               request_numbers=agency_page_numbers(options["project"], options["run_id"], options.get("source")),
                               names=agency_names(options["project"], options["run_id"])))
-    return True
 
 
 def main(argv=None):

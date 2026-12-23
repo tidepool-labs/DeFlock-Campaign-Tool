@@ -153,7 +153,7 @@ class RunDetail(unittest.TestCase):
             def _fail(self, status, *_):
                 self.sent = (status, "")
         handler = Handler()
-        self.assertTrue(page.serve(handler))
+        page.serve(handler)
         return handler.sent
 
     def detail(self, i):

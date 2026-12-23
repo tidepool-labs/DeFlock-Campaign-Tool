@@ -94,7 +94,7 @@ class Pages(unittest.TestCase):
     def drafts_page(self, rows, run_id):
         handler = Handler("/drafts", source_for(rows))
         handler.options["run_id"] = run_id
-        self.assertTrue(drafts.serve(handler))
+        drafts.serve(handler)
         return handler.sent
 
     def test_drafts_name_the_office_as_the_agencies_list_does(self):

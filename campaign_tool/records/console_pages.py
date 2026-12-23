@@ -1,94 +1,85 @@
-"""Registry for trusted, in-package read-only console pages.
+"""Every address a GET of the console can ask, and the function that answers it. A new page is one row here.
 
-A console_page_<name>.py exports PATHS (a nonempty tuple of exact GET paths),
-NAV (None or (unique label, integer order), linking PATHS[0]), and serve(handler) -> bool.
-The callback can read the pinned request state and use _send/_fail. It receives
-handler.path unchanged, including any query. There is no write or POST hook.
+The handler asks `find` after the checks of Host and sign-in, with the export of this request pinned. A `serve` gets
+the handler as it is: it reads the query from handler.path and answers with _send or _fail. No row writes anything.
 """
-import importlib
-import pkgutil
-import re
-from pathlib import Path
-from types import MappingProxyType
+from collections import namedtuple
+from urllib.parse import urlsplit
 
-# Reserve the built-in GET and POST handlers, plus the edge smoke's sentinel
-# paths. Keep this in sync when the built-in chain or edge inventory changes.
-EXISTING_PATHS = frozenset({
-    "/", "/agency", "/automation", "/board", "/calendar", "/calendar.ics",
-    "/dashboard", "/documents", "/findings/review", "/jobs", "/manual-event",
-    "/ocr-review", "/oversight", "/packets", "/public-updates",
-    "/redactions", "/review", "/send", "/settings", "/site-prs",
-    "/approvals/approve", "/approvals/edit", "/approvals/phone-approve", "/approvals/reject", "/phone-approve.js",
-    "/findings/review/approve", "/findings/review/reject", "/message-links/relink",
-    "/ocr-review/confirm", "/ocr-review/reject", "/packets/approve", "/packets/reject",
-    "/public-updates/approve-line", "/public-updates/kill", "/public-updates/off",
-    "/public-updates/retract", "/redactions/signoff",
-    "/healthz", "/does-not-exist", "/%2e%2e/etc/passwd",
-})
-_NAME = re.compile(r"console_page_[a-z][a-z0-9_]*")
-_PATH = re.compile(r"/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?")
-_OTHER_METHOD = re.compile(r"(?:do_)?(?:POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)(?:_PATHS)?", re.I)
+from . import (console_automation, console_board, console_calendar, console_documents, console_findings, console_holds,
+               console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets,
+               console_page_approve, console_page_asks, console_page_changes, console_page_comparison,
+               console_page_coverage, console_page_decisions, console_page_document, console_page_drafts,
+               console_page_facts, console_page_findings, console_page_golive, console_page_health, console_page_motion,
+               console_page_next_steps, console_page_page, console_page_run, console_page_runs, console_page_stages,
+               console_page_timeline, console_phone, console_redactions, console_review, console_settings, site_prs)
+
+# What may stand around the address in a request; with anything else it is an unknown page (404).
+ALONE = "alone"              # nothing, not even "?"
+QUERY = "query"              # "?" and any query; the page itself refuses a wrong one
+URL = "url"                  # also what urlsplit takes off: "#part", "http://host" in front
+URL_NO_QUERY = "url_no_query"
+
+Page = namedtuple("Page", "path serve takes menu", defaults=(None,))  # menu: its words in the menu, after console_layout.MORE
 
 
-def _discover():
-    directory = Path(__file__).resolve().parent
-    for _, name, is_package in sorted(pkgutil.iter_modules([str(directory)]), key=lambda info: info.name):
-        if not is_package and _NAME.fullmatch(name):
-            source = directory / (name + ".py")
-            if source.is_file() and not source.is_symlink():
-                yield importlib.import_module(f"{__package__}.{name}")
+def _home_instead(handler):
+    """The address of a page that left: a saved link or an open form of it."""
+    handler._send(303, "", location="/")
 
 
-def _load():
-    routes, nav = {}, []
-    nav_labels = set()
-    for page in _discover():
-        def invalid(reason):
-            return ValueError(f"Invalid console page {page.__name__}: {reason}")
+PAGES = (
+    Page("/", console_home.serve, URL),
+    Page("/board", console_board.serve, URL),
+    Page("/agency", console_board.serve, URL),
+    Page("/approve", console_page_approve.serve, QUERY),
+    Page("/review", console_review.serve, QUERY),
+    Page("/phone-approve.js", console_phone.serve, ALONE),
+    Page("/next-steps", console_page_next_steps.serve, QUERY),
+    Page("/timeline", console_page_timeline.serve, QUERY),
+    Page("/calendar", console_calendar.serve, URL),
+    Page("/calendar.ics", console_calendar.serve, URL),
+    Page("/manual-event", console_manual_events.serve, URL),
+    Page("/documents", console_documents.serve, URL),
+    Page("/document", console_page_document.serve, QUERY),
+    Page("/page", console_page_page.serve, QUERY),
+    Page("/ocr-review", console_ocr.serve, URL),
+    Page("/findings/review", console_findings.serve, URL),
+    Page("/packets", console_packets.serve, URL_NO_QUERY),
+    Page("/public-updates", console_oversight.serve, URL_NO_QUERY),
+    Page("/oversight", console_oversight.serve, URL_NO_QUERY),
+    Page("/site-prs", site_prs.serve, URL),
+    Page("/redactions", console_redactions.serve, URL),
+    Page("/holds", console_holds.serve, URL),
+    Page("/settings", console_settings.serve, ALONE),
+    Page("/automation", console_automation.serve, ALONE),
+    Page("/jobs", console_jobs.serve, ALONE),
+    Page("/health", console_page_health.serve, ALONE),
+    Page("/run", console_page_run.serve, QUERY),
+    Page("/golive", console_page_golive.serve, QUERY),
+    Page("/stages", console_page_stages.serve, QUERY),
+    Page("/dashboard", _home_instead, QUERY),
+    # These stand in the menu, in this order.
+    Page("/motion", console_page_motion.serve, ALONE, "Oversight"),
+    Page("/runs", console_page_runs.serve, ALONE, "Run history"),
+    Page("/coverage", console_page_coverage.serve, ALONE, "Coverage"),
+    Page("/comparison", console_page_comparison.serve, QUERY, "Policy comparison"),
+    Page("/facts", console_page_facts.serve, QUERY, "Agency fact sheets"),
+    Page("/drafts", console_page_drafts.serve, QUERY, "Draft history"),
+    Page("/asks", console_page_asks.serve, QUERY, "Past requests"),
+    Page("/changes", console_page_changes.serve, ALONE, "Changes"),
+    Page("/decisions", console_page_decisions.serve, QUERY, "Decisions"),
+    Page("/findings", console_page_findings.serve, QUERY, "Findings"),
+)
 
-        paths = getattr(page, "PATHS", None)
-        callback = getattr(page, "serve", None)
-        if not callable(callback):
-            raise invalid("serve must be callable")
-        if "METHODS" in vars(page) or any(_OTHER_METHOD.fullmatch(name) for name in vars(page)):
-            raise invalid("only GET exports are supported")
-        if not isinstance(paths, tuple) or not paths:
-            raise invalid("PATHS must be a nonempty tuple of GET paths")
-        for path in paths:
-            if not isinstance(path, str):
-                raise invalid("PATHS must contain exact GET paths")
-            if path in EXISTING_PATHS:
-                raise invalid(f"reserved path {path}")
-            if not _PATH.fullmatch(path) or {".", ".."}.intersection(path.split("/")):
-                raise invalid("PATHS must contain exact GET paths")
-            if path in routes:
-                raise invalid(f"duplicate path {path}")
-            routes[path] = callback
-        if not hasattr(page, "NAV"):
-            raise invalid("NAV must be exported")
-        item = page.NAV
-        if item is not None:
-            if (not isinstance(item, tuple) or len(item) != 2 or not isinstance(item[0], str)
-                    or not item[0].strip() or not item[0].isprintable() or type(item[1]) is not int):
-                raise invalid("NAV must be None or a printable label and integer order")
-            label, order = item
-            if label in nav_labels:
-                raise invalid(f"duplicate NAV label {label!r}")
-            nav_labels.add(label)
-            nav.append((order, label, paths[0]))
-    return MappingProxyType(routes), tuple((label, path) for _, label, path in sorted(nav))
 
-
-# Validate all modules before the panel can bind; do not discover per request.
-_ROUTES, _NAV = _load()
+def find(target):
+    """The row that answers this request, or None. Nothing is decoded or completed: /runs/ and /%72uns are not /runs."""
+    url = urlsplit(target)
+    asked = {ALONE: target, QUERY: target.partition("?")[0], URL: url.path, URL_NO_QUERY: None if url.query else url.path}
+    return next((page for page in PAGES if page.path == asked[page.takes]), None)
 
 
 def nav_links():
-    """Registered (label, path) rows, ordered by (order, label, path)."""
-    return _NAV
-
-
-def serve(handler) -> bool:
-    """Dispatch an exact GET path without decoding or passing it to other pages."""
-    callback = _ROUTES.get(handler.path.partition("?")[0])
-    return False if callback is None else callback(handler)
+    """(words, path) of the pages with words for the menu, in its order."""
+    return tuple((page.menu, page.path) for page in PAGES if page.menu)

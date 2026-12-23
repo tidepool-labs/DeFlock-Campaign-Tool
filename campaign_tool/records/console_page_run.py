@@ -12,8 +12,6 @@ from datetime import datetime, timezone
 from . import console_codes, console_layout, console_page_runs as runs, console_runs_model as model, run_report
 from .outcomes.reading import esc
 
-PATHS = ("/run",)
-NAV = None  # reached from the Run history page's Details links
 SEVERITY = {"info": "for information", "action": "needs action", "blocking": "blocking"}
 COUNTS = ("input", "output", "failed", "skipped")
 NEW_DATA = ("documents", "pages", "extracted_units", "portal_releases", "request_status_changes")
@@ -194,7 +192,7 @@ def render(reports, index):
 
 
 def _page(body):
-    return (console_layout.start("Run details", runs.NAV[0], page_style=STYLE, task=True) + body + "\n" +
+    return (console_layout.start("Run details", "Run history", page_style=STYLE, task=True) + body + "\n" +
             console_layout.run_details(CAVEAT) + console_layout.END + "\n")
 
 
@@ -211,15 +209,12 @@ def unavailable(history):
 def serve(handler):
     ident = parse(urllib.parse.urlsplit(handler.path).query)
     if ident is None:
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     history = model.load_history(handler.options.get("run_report_path"))
     if history["state"] != "ok":
-        handler._send(200, unavailable(history))
-        return True
+        return handler._send(200, unavailable(history))
     index = next((i for i, r in enumerate(history["reports"]) if r["run_id"] == ident), None)
     if index is None:
         handler._fail(404)
     else:
         handler._send(200, render(history["reports"], index))
-    return True

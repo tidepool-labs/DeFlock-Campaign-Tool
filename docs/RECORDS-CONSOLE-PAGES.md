@@ -104,3 +104,7 @@ Every finding in every review state, never marked publishable. The top box count
 | `--manual-events` | the agency page's "Add a call or note" form and its "Save note" button (works without `--decisions-dir`) |
 | `--timer-unit`, `--no-system` | Jobs, Automation, Health disk |
 | `--backup-alerts-dir` | System health, Backups |
+
+## Where the addresses are
+
+`campaign_tool/records/console_pages.py` has one row per address: the function that answers it, what may stand around the address (a query or not), and its words if it is one of the later entries of the menu. The console, the go-live rehearsal and the anonymous sweep (`console_edge_smoke`) read that table; an address without a row is "Not found". To add a page, add its row, its address to the hand-written list in `tests/records/test_console_export_reads.py`, an entry in this guide and, if it has menu words, its heading to `rehearse_console.py`. The buttons (POST) are not in the table.

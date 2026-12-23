@@ -12,8 +12,6 @@ from zoneinfo import ZoneInfo
 from . import approval_queue, console_layout, draft_templates, mail_send
 from .outcomes.reading import esc
 
-PATHS = ("/drafts",)
-NAV = ("Draft history", 30)
 STATES = ("pending", "approved", "rejected", "superseded", "sent")  # the last two: reserved, shown only when supplied
 # AGE-3184: a rejected draft reads as the button G pressed ("Turn down"), like What happened and Home already say.
 STATE_WORDS = {"pending": "Not decided", "approved": "Approved", "rejected": "Turned down",
@@ -103,7 +101,6 @@ def _this_year():
     return datetime.now(ZoneInfo(mail_send.TZ)).year
 
 
-# console_oversight and console_home build the nav at import, which loads this registry: import them lazily.
 def _time(value, year=None):
     """(epoch or None, Pacific display text such as "Jul 1, 12:30 PM", or "Jul 1, 2025, 12:30 PM" outside `year`).
     AGE-3184 census 12-16: every row read "Written Dec 15, 2026, 11:57 am", the year and a lower-case "am" that no
@@ -122,7 +119,7 @@ def _time(value, year=None):
 
 
 def _project(queue, year=None):
-    from .console_page_approve import MAIL_KINDS, _awaiting, _saved  # lazy: Home builds the nav at import (see _time)
+    from .console_page_approve import MAIL_KINDS, _awaiting, _saved
     rows, offices = queue["rows"], queue.get("mail_offices", {})
     # Pending letters as Home sorts them (console_page_approve.held_note): one waiting for G's decision is on hold
     # when the letter check does not offer it (mail_context's held_mail, Home's "On hold" list), else ready. A letter
@@ -200,7 +197,7 @@ def _tech(rows):
 
 
 def _page(body):
-    return (console_layout.start("Draft history", NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+    return (console_layout.start("Draft history", "Draft history", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
             console_layout.END + "\n")
 
 
@@ -257,7 +254,7 @@ def _task(rows, found):
                          "both" if held == 2 else "all %d" % held))
     to_match = _count(messages, "message to match to a request", "messages to match to a request")
     line = "Open each one to read it and decide."
-    from .console_review import approved_check  # lazy, as _project's import (Home builds the nav at import)
+    from .console_review import approved_check
     check = approved_check(approved)
     if not letters and approved:
         head = _count(approved, "letter", "letters") + " you approved"
@@ -467,7 +464,5 @@ def serve(handler):
     found = _filters(urllib.parse.urlsplit(handler.path).query)
     rows, code = (None, None) if found is None else _queue(handler.options)
     if found is None or (rows is not None and _unknown(rows, found)):
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     handler._send(200, render(rows, code, found))
-    return True
