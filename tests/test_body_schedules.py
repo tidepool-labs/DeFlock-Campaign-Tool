@@ -11,7 +11,7 @@ import shutil
 import stat
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -117,6 +117,12 @@ class FormatTests(Base):
     def test_future_checked_on_is_judged_against_the_injected_day(self):
         load_body_schedules(document(row(checked_on="2026-11-05")), today=date(2026, 11, 5))
         self.refused(document(row(checked_on="2026-11-05")), "checked_on: 2026-11-05 is in the future")
+
+    def test_without_a_day_checked_on_is_judged_against_today(self):
+        today = date.today()
+        load_body_schedules(document(row(checked_on=today.isoformat())))
+        with self.assertRaisesRegex(ContentError, "is in the future"):
+            load_body_schedules(document(row(checked_on=(today + timedelta(days=2)).isoformat())))  # two: midnight may pass
 
     def test_reader_absent_file_unreadable_and_oversize(self):
         before = snapshot(self.root)
