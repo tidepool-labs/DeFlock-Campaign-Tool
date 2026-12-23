@@ -5,9 +5,10 @@
 Campaign directories are external to the source repository. JSON configuration, the private
 SQLite ledger and private SHA-256 objects are separate from anything public.
 
-The review module checks content-bound receipt structure only. It does not
-authenticate reviewers, verify document bytes, certify law, or authorize publishing.
-Do not use user-supplied receipts as authorization.
+The records gate (`campaign_tool/records/gates/validate_findings.py`) checks the structure
+of review receipts, and with `--check-files` the bytes of the originals. It does not
+authenticate reviewers, certify law, or authorize publishing. Do not use user-supplied
+receipts as authorization.
 
 ## Target architecture
 

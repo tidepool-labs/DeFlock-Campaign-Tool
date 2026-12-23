@@ -7,7 +7,6 @@ import stat
 import struct
 import subprocess
 import tempfile
-import unicodedata
 from datetime import date, datetime, timezone
 from html import escape
 from pathlib import Path
@@ -20,12 +19,12 @@ from .legal_claims import legal_claims
 from .privacy_patterns import refusal
 
 
-def _kit_folder(path, mode=0o777):
+def _kit_folder(path):
     if os.path.islink(path):
         raise ValueError(f"{path.name}/ must not be a symlink")
     if path.exists() and not path.is_dir():
         raise ValueError(f"{path.name}/ is not a folder")
-    path.mkdir(mode=mode, exist_ok=True)
+    path.mkdir(mode=0o700, exist_ok=True)
 
 
 def _write_text(path, text):
@@ -59,13 +58,6 @@ def parse_moment(value):
     except (ValueError, OverflowError):
         return None
     return moment
-
-
-def _line(value, limit):
-    """Trimmed single-line plain text of 1..limit characters: no angle brackets, no Unicode control or format characters."""
-    return (isinstance(value, str) and 1 <= len(value) <= limit and value == value.strip()
-            and "<" not in value and ">" not in value
-            and all(unicodedata.category(char) not in ("Cc", "Cf") and char not in "\u2028\u2029" for char in value))
 
 
 def _no_repeated_keys(pairs):
@@ -107,7 +99,8 @@ def _fields(row, names, label):
 
 def _copy(row, key, label, limit):
     value = row[key]
-    if not _line(value, limit) or not value.isprintable():
+    if (not isinstance(value, str) or not 1 <= len(value) <= limit or value != value.strip()
+            or "<" in value or ">" in value or not value.isprintable()):
         raise ValueError(f"{label}.{key}: expected a nonempty single line of text (max {limit})")
     if problem := refusal(f"{label}.{key}", value):
         raise ValueError(problem)
@@ -332,8 +325,8 @@ def build_instagram(root, input_path, batch, *, png=False, now=None):
         images = {f"{draft[0]}-{fmt}.png": _png(browser, _svg(brand, draft, height, FOOTERS[fmt]), height)
                   for draft in drafts for fmt, height in FORMATS.items()}
     parent = Path(root) / "kit" / "instagram"
-    _kit_folder(parent.parent, mode=0o700)
-    _kit_folder(parent, mode=0o700)
+    _kit_folder(parent.parent)
+    _kit_folder(parent)
     output = parent / batch
     try:
         output.mkdir(mode=0o700)

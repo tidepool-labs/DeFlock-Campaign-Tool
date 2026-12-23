@@ -75,15 +75,15 @@ class InstagramDraftTests(unittest.TestCase):
             with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "bounded, unambiguous JSON file"):
                 social_instagram.build_instagram(self.root, path, "strict")
         self.assertEqual(social_instagram.build_instagram(self.root, good, "strict"), 4)
-        for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00", None):
+        for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00", "2027-01-05T18:00:00+14:30", None):
             with self.subTest(value=value):
                 self.assertIsNone(social_instagram.parse_moment(value))
 
     def test_moved_helpers_keep_their_refusals(self):
-        self.assertTrue(social_instagram._line("Cedar", 5))
+        self.assertEqual(social_instagram._copy({"k": "Cedar"}, "k", "x", 5), "Cedar")
         for bad in ("", " Cedar", "Ce\ndar", "a<b", "a\u200bb", "Cedar!", None):
-            with self.subTest(bad=bad):
-                self.assertFalse(social_instagram._line(bad, 5))
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                social_instagram._copy({"k": bad}, "k", "x", 5)
         outside = self.root / "outside"
         outside.mkdir()
         (self.root / "link").symlink_to(outside)

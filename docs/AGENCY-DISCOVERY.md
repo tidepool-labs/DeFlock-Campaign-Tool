@@ -133,7 +133,7 @@ confirmed yet.
 `flock_transparency_slug` is the last path part of the agency's own Flock
 transparency page (`https://transparency.flocksafety.com/<slug>`), checked by
 the organizer: lowercase letters, digits and single hyphens, at most 80
-characters, or loading `content/agencies.json` stops naming the field. Nothing in this repository fetches it.
+characters. Nothing in this repository checks or fetches it.
 
 ### Filling `place_fips` (network, organizer-run)
 
