@@ -92,8 +92,8 @@ issues. This PR is not merge-ready until corrections and regression tests pass:
 1. Existing permissive report files retain their modes, and direct output writes
    can follow symlinks. Use owner-only output directories; do not operate this
    candidate on private records until secure report writes are implemented.
-2. The batch report lacks the validator CLI's duplicate-finding-ID protection;
-   its ready counts must not be used as a publication authorization.
+2. The batch report (removed since) lacked the validator CLI's duplicate-finding-ID
+   protection; its ready counts could not be used as a publication authorization.
 3. The conservative scan misses compact JSON credential assignments and some
    punctuated values. A clean scan is not a complete credential clearance.
 4. Eight inherited negative gate tests can pass on the unrelated missing-byte-
@@ -105,9 +105,10 @@ No corpus processing or production deployment was performed with this candidate.
 ## Reconciliation and approved corrections
 
 The initial review findings above are retained as audit history. Corrections now
-include descriptor-relative private output writes, batch-wide duplicate-ID
-rejection (including cross-agency collisions), compact/punctuated credential
-detection, and supplemental positive-baseline tests with exact rejection reasons.
+include descriptor-relative private output writes, duplicate-ID rejection within
+one findings file (the check across agencies left with the batch report),
+compact/punctuated credential detection, and supplemental positive-baseline tests
+with exact rejection reasons.
 The original 23 gate tests remain byte-for-byte intact. CI installs the intake
 test requirements only when that separate slice is present. Final independent
 review and CI results are recorded on the PR, not implied by this description.

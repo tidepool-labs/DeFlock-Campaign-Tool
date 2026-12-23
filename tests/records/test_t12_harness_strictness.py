@@ -160,20 +160,20 @@ class BlockedPortalItemTests(unittest.TestCase):
 
         def portal():
             result = stage("portal", "--approval-file", "/a.json")
-            needs = {item["code"]: item["count"] for item in result["needs_g"]
+            needs = {item["code"]: (item["severity"], item["count"]) for item in result["needs_g"]
                      if item["code"] in ("PORTAL_HTTP_404", "PORTAL_FETCH_BLOCKED")}
             return result["status"], result["error_code"], result["counts"]["failed"], needs
 
         stage("adoption", "--config", config)
         self.assertEqual(portal(), ("ok", None, 0, {}))
         self.assertEqual(fetch_not_found(project)["blocked"], 1)
-        self.assertEqual(portal(), ("warn", "PORTAL_HTTP_404", 1, {"PORTAL_HTTP_404": 1}))
+        self.assertEqual(portal(), ("warn", "PORTAL_HTTP_404", 1, {"PORTAL_HTTP_404": ("action", 1)}))
         self.assertEqual(fetch_not_found(project)["attempted"], 0)  # a blocked item is not tried again
         con = sqlite3.connect(project / "portal-queue-v1" / "portal.sqlite")
         with con:
             con.execute("UPDATE portal_attempts SET evidence_json='[]'")
         con.close()
-        self.assertEqual(portal(), ("warn", "PORTAL_FETCH_BLOCKED", 1, {"PORTAL_FETCH_BLOCKED": 1}))
+        self.assertEqual(portal(), ("warn", "PORTAL_FETCH_BLOCKED", 1, {"PORTAL_FETCH_BLOCKED": ("action", 1)}))
 
 
 @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")

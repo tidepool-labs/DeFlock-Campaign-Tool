@@ -142,9 +142,9 @@ mail-history plus processing-v1 copy ending in -TEST, with its receipt.
 python3 -m campaign_tool.records adopt-mail --root </private/frozen-TEST/processing-v1> --mail-history </private/frozen-TEST/mail-history> --config </private/owner-only-adoption.json>
 ```
 
-STOP if the engine checkout is not pinned or the report shows `gaps` or
-`identity_conflicts`. The command compares nothing: reconcile the coded gaps by hand
-with the frozen baseline (116 or explained drift).
+STOP if the engine checkout is not pinned, the command exits with anything but 0,
+or `gate.open` is not true. Exit 0 still allows accepted coded gaps: reconcile their
+number by hand with the frozen baseline (116 or explained drift).
 Post only the coded-gap histogram and counts, not receipt contents. T14 is an
 extract-only tool, not this adoption dry run; its real-corpus STOP is not replayed.
 Credentials: G or custodian only; agents never read the owner-only config.
