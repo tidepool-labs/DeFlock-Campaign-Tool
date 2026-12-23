@@ -45,7 +45,7 @@ def producer(value):
 def offline_scope(temporary_root=None):
     """Reversible sentinels precede product imports, including ledger closure.
 
-    Static closure: rows -> evidence -> grounded_evidence -> retained_units;
+    Static closure: rows -> evidence;
     rows -> persistence -> ledger.store -> migrations.v001; pipeline -> core.
     Those modules have no filesystem-bound defaults or import-time IO. SQLite,
     subprocess and sockets are nevertheless denied throughout their use here.

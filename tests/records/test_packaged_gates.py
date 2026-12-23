@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from campaign_tool.records.gates.reconcile_coverage import reconcile
-from campaign_tool.records.gates.tests.test_gate import ReviewGateTest
+from campaign_tool.records.gates.tests import test_gate
 
 
 class PackagedGateTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class PackagedGateTests(unittest.TestCase):
             self.assertIn("duplicate finding_id", finding["blockers"])
 
     def test_a_reviews_file_with_collection_errors_never_passes(self):
-        fixture = ReviewGateTest("runTest")
+        fixture = test_gate.ReviewGateTest("runTest")
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
         findings, reviews = self.root / "findings.json", self.root / "reviews.json"
@@ -55,7 +55,7 @@ class PackagedGateTests(unittest.TestCase):
         def ask(value):
             reviews.write_text(json.dumps(value))
             result = self.cli("validate-findings", findings, "--reviews", reviews, "--check-files", "--require-ready")
-            return result.returncode, json.loads(result.stdout or "null")
+            return result.returncode, json.loads(result.stdout) if result.stdout else result.stderr.strip().split("\n")[-1]
 
         passing = fixture.reviews()
         for value in (passing, {"reviews": passing}, {"reviews": passing, "collection_errors": []}):
@@ -69,7 +69,11 @@ class PackagedGateTests(unittest.TestCase):
                 self.assertTrue(report["collection_errors"])
         for value in (None, {"reviews": None}, {"approved": True}):
             with self.subTest(value=value):
-                self.assertEqual(ask(value), (1, None))  # no review array: refused, not read as "no reviews"
+                self.assertEqual(ask(value), (1, "ValueError: input must be an array or object with reviews"))
+        # Reviews inside the finding count too and do not change what was reviewed; they hide no failed collection.
+        findings.write_text(json.dumps([{**fixture.f, "reviews": passing}]))
+        self.assertEqual(ask([])[1]["ready"], 1)
+        self.assertEqual(ask({"reviews": [], "collection_errors": ["synthetic"]})[1]["ready"], 0)
 
     def test_output_is_private_under_permissive_parent_umask(self):
         path = self.root / "findings.json"
