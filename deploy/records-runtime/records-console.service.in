@@ -9,6 +9,10 @@ Type=simple
 UMask=0077
 WorkingDirectory=@ENGINE_DIR@
 Environment=PYTHONPATH=@ENGINE_DIR@
+# The console reads the schedule calendar from these; without them it judges the built-in weekday default.
+Environment=RECORDS_SCHEDULE_DAYS=@HEALTH_DAYS@
+Environment=RECORDS_SCHEDULE_TIMES=@HEALTH_TIMES@
+Environment=RECORDS_SCHEDULE_TIMEZONE=@HEALTH_TIMEZONE@
 ExecStart=@HOST_PYTHON@ -B -m campaign_tool.records panel --export-root @CONSOLE_EXPORT_ROOT@ --run-id auto --run-report @RUNTIME_DIR@/@SCHEDULED_TARGET@/run-report.json --port @CONSOLE_PORT@ --actor G@CONSOLE_DECISIONS_ARGS@@CONSOLE_BACKUP_ARGS@
 Restart=on-failure
 RestartSec=5
