@@ -523,7 +523,7 @@ def attach(project, data, rows, now=None):
     """Evaluate the same private inputs at export and under the writer's existing queue lock."""
     folder = ledger.directory(project)
     if isinstance(now, (int, float)):
-        now = datetime.fromtimestamp(now, timezone.utc)
+        now = ledger.judged_at(data["synced"], datetime.fromtimestamp(now, timezone.utc))
     data["reviews"] = {}
     try:
         data["strategy"] = strategy(ledger.read(folder / "SOURCE-OF-TRUTH.md").decode("utf-8"))

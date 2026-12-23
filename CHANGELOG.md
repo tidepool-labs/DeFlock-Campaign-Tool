@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A mailbox check that ends while the console export is being built no longer puts every draft on hold
+  as "incomplete or out of date".
 - The console's System health and Oversight pages judge the update schedule from the same host
   snapshot and timer calendar as the health check. They no longer report a planned update as not
   started when it ran. The console unit carries the calendar; render and install it again.
