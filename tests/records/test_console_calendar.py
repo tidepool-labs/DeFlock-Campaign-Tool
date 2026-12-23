@@ -822,39 +822,65 @@ class Calendar(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
+    """`records calendar` reads no copy: the letters, those already sent, the update packets and the reminder settings are
+    the project's own. The one file it makes is the packets' empty lock file, where a backup left it out: it waits for a writer."""
+
+    def setUp(self):
+        self.project = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.lock = self.project / public_packets.LOCK
+        build(self.project, [row("alpha-pd", "R-1")])
+        self.packet = public_packets.propose(str(self.project), {
+            "kind": "site_update", "agency_key": "alpha-pd", "request_id": "R-1", "source": "s", "title": "t", "text": "x",
+            "documents": [], "citations": []}, now=NOW.timestamp())
+
+    def said(self):
+        before, out = sorted(self.project.rglob("*")), io.StringIO()
+        with mock.patch("sys.argv", ["records calendar", "--project", str(self.project), "--run-id", RUN]), redirect_stdout(out), \
+                mock.patch.object(cc, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = NOW
+            self.assertEqual(cc.main(), 0)
+        self.assertEqual(sorted(self.project.rglob("*")), sorted({*before, self.lock}))
+        return out.getvalue().splitlines()
+
     def test_it_lists_what_the_project_itself_holds(self):
-        """`records calendar` reads no copy: the letters, those already sent, the update packets and the reminder settings are
-        the project's own. The one file it makes is the packets' empty lock file, where a backup left it out: it waits for a writer."""
-        project = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        build(project, [row("alpha-pd", "R-1")])
         for name, day in (("waits", "2026-11-12"), ("is-sent", "2026-11-13")):
-            letter = approval_queue.add_draft(project, item_id=name, kind="followup-playbook", agency_id="alpha-pd", request_id=name,
+            letter = approval_queue.add_draft(self.project, item_id=name, kind="followup-playbook", agency_id="alpha-pd", request_id=name,
                                               body="x", evidence={"pattern": "partial", "planned_send_date": day}, source_run_id=RUN)
-        sends = project / "approvals" / mail_send.RESULTS
+        sends = self.project / "approvals" / mail_send.RESULTS
         put(sends, None, raw=json.dumps({"schema": mail_send.SCHEMA, "queue_id": letter["id"], "revision": letter["revision"],
                                          "state": "sent"}) + "\n")
-        public_packets.propose(str(project), {"kind": "site_update", "agency_key": "alpha-pd", "request_id": "R-1", "source": "s",
-                                              "title": "t", "text": "x", "documents": [], "citations": []}, now=NOW.timestamp())
-
-        def said():
-            before, out = sorted(project.rglob("*")), io.StringIO()
-            with mock.patch("sys.argv", ["records calendar", "--project", str(project), "--run-id", RUN]), redirect_stdout(out), \
-                    mock.patch.object(cc, "datetime", wraps=datetime) as clock:
-                clock.now.return_value = NOW
-                self.assertEqual(cc.main(), 0)
-            self.assertEqual(sorted(project.rglob("*")), sorted({*before, project / public_packets.LOCK}))
-            return out.getvalue().splitlines()
-
-        lines = said()
+        lines = self.said()
         self.assertEqual([line.split("  ")[:2] for line in lines], [
             ["2026-11-09", "Statutory due"], ["2026-11-10", "Follow-up draft due"], ["2026-11-12", "Follow-up planned send"],
             ["2026-11-19", "Publication step"], ["2026-11-23", "Extension limit"]])
-        with public_packets._Locked(str(project)), mock.patch("time.monotonic", side_effect=range(0, 10 ** 6, 9)):  # it waits for a writer
-            self.assertIn("note: public packets: unavailable (journal_busy)", said())
-        (project / public_packets.LOCK).unlink()
-        self.assertEqual(said(), lines)
+        with public_packets._Locked(str(self.project)), mock.patch("time.monotonic", side_effect=range(0, 10 ** 6, 9)):
+            self.assertIn("note: public packets: unavailable (journal_busy)", self.said())
+        self.lock.unlink()
+        self.assertEqual(self.said(), lines)
         sends.write_text("broken\n")
-        self.assertIn("note: follow-up planned sends: unavailable (sends_unreadable)", said())
+        self.assertIn("note: follow-up planned sends: unavailable (sends_unreadable)", self.said())
+
+    def test_it_waits_for_a_writer_that_makes_the_missing_lock_file(self):
+        """The writer makes and holds the lock just before the calendar opens its first file of the packets, and takes the
+        packet back while the calendar waits. Its deadline must not be listed."""
+        lines = self.said()
+        without = [line for line in lines if "Publication step" not in line]
+        self.assertEqual(len(without), len(lines) - 1)
+        self.lock.unlink()
+        writer, opened, real_open = public_packets._Locked(str(self.project)), [], os.open
+
+        def first_open(path, *args, **kwargs):
+            if not opened and os.path.basename(path) in (public_packets.LOCK, public_packets.JOURNAL):
+                opened.append(path)
+                writer.__enter__()
+            return real_open(path, *args, **kwargs)
+
+        def while_it_waits(_seconds):
+            writer.append("cancelled", NOW.timestamp(), id=self.packet["id"], revision=self.packet["revision"], actor="ada")
+            writer.__exit__()
+
+        with mock.patch("os.open", first_open), mock.patch("time.sleep", while_it_waits):
+            self.assertEqual(self.said(), without)
 
 
 if __name__ == "__main__":
