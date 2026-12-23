@@ -127,8 +127,8 @@ travels in a later export and sync. A flag is not a review, publishes nothing an
 does not make the text confirmed. A PDF page with its own text carries the same mark and
 waits here too. A waiting record of which OCR read no page keeps the state name
 `ocr_unreviewed` (saved reports know seven names), but `text-state.json` gives it
-`own_text: true` and the words "Text came from the file itself ...", which /documents
-and /document follow; a Flock report still labels it OCR text (AGE-7997).
+`own_text: true` and the words "Text came from the file itself ...", which /documents,
+/document and a new Flock report follow.
 Under-80 or confidence-less text is still gated only
 by this queue and the existing `needs_visual_review` flag. This unit does not enable
 vision, perform OCR, choose human samples, authorize live runs, or send/publish

@@ -286,8 +286,21 @@ def local(c, sid, step, last):  # non-subprocess steps -> names that differ (com
         return [n for n in names if not (path / n).is_file() or not (step[2] / n).is_file() or (path / n).read_bytes() != (step[2] / n).read_bytes()]
     elif kind == "cmpout": return [] if path.is_file() and path.read_bytes() == last else [path.name]
     return []
-def execute(c, i, state):
+def report_waits(c, i, rec, parts):  # why the text state cannot be read, while the report in place may stay for it; else None
+    # It may stay only as the two files this stage recorded, over the same inventory, findings, verdicts, facts and config: these say what may be shown.
+    # Anything else is not known to be allowed: the stage moves the report aside and builds, and a failed build leaves none.
+    old, outputs = rec.get("parts") or {}, rec.get("outputs") or {}
+    if "text_state_file" not in c["cfg"]["review"] or len(outputs) < 2 or any(old.get(k) != parts[k] for k in ("deps", "config", "review")) \
+            or not all(out_ok(c, i, rel, h) for rel, h in outputs.items()): return None
+    tool = _tool("flock_report")
+    try: tool.text_state(c["cfg"]["review"]["text_state_file"])
+    except (tool.Fail, OSError, ValueError, RuntimeError) as exc: return tool.fault(exc)
+def execute(c, i, state, parts):
     sid, base = IDS[i], root(c, i)
+    rec = state["stages"].get(sid) or {}
+    if sid == "report" and (why := report_waits(c, i, rec, parts)):  # nothing moved, nothing built; the record goes on naming the report in place
+        put(log := c["out"] / ".review" / "logs" / "report.log", ("# flock_report.py\n%s\n" % why).encode())
+        return 1, rec["outputs"], log
     steps, capture = plan(c, sid, state)
     log, before, rc, logged, stdout = c["out"] / ".review" / "logs" / (sid + ".log"), snap(base, c["out"]), 0, [], []
     for step in steps:
@@ -362,7 +375,7 @@ def run(c, until):
             halt["waiting"] = sid
         else:
             parts = {k: digest(v) for k, v in fingerprint_parts(c, i, dig, state).items()}  # the fp inputs, for status reasons
-            rc, outputs, log = execute(c, i, state)
+            rc, outputs, log = execute(c, i, state, parts)
             if rc == 3 and sid == "f4-start":  # F4's own family refusal: nothing is recorded
                 print("stage f4-start WAITING (family refused)")
                 halt["waiting"] = sid
