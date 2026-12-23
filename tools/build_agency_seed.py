@@ -294,7 +294,7 @@ COMPLETE_COUNTIES = {
 }
 
 
-# UC and CSU campus police (kind campus_police, opt-in only): (county_fips, system, campus, display name).
+# UC and CSU campus police (kind campus_police): (county_fips, system, campus, display name).
 # Contributor knowledge, unverified; campus records offices differ from city/county ones.
 _UC = ("Berkeley", "06001"), ("Davis", "06113"), ("Irvine", "06059"), ("Los Angeles", "06037"), \
     ("Merced", "06047"), ("Riverside", "06065"), ("San Diego", "06073"), ("San Francisco", "06075"), \
@@ -312,7 +312,7 @@ CAMPUSES = [(fips, "UC", campus, f"University of California, {campus} Police Dep
 CAMPUS_NOTE = ("UC/CSU campus police department; seeded from contributor knowledge; "
                "submit to the campus records office, verify")
 
-# California community college district police (kind ccd_police, opt-in only):
+# California community college district police (kind ccd_police):
 # (county_fips of the district office, district, display name). Only districts that operate their OWN
 # police department (Education Code 72330) are listed; a district that contracts a city police or sheriff
 # is not. Each row was read from an official district or member-college page naming the department; those
@@ -360,7 +360,7 @@ CCD_POLICE = [
 CCD_NOTE = ("community college district police department; seeded from the district's official page; "
             "submit to the district records office, verify")
 
-# California K-12 school district police (kind school_police, opt-in only):
+# California K-12 school district police (kind school_police):
 # (county_fips of the district office, district, display name). Only districts that operate their OWN
 # police department (Education Code 38000(b)) are listed; a district whose campuses are served by a city
 # police department or the county sheriff through school resource officers is NOT listed, because the
@@ -392,14 +392,14 @@ SCHOOL_POLICE = [
 SCHOOL_NOTE = ("school district police department; seeded from the district's official page; "
                "submit to the district records office, verify")
 
-# California special-district police departments (kind district_police, opt-in only):
+# California special-district police departments (kind district_police):
 # (county_fips served, district, display name, district_type) with district_type one of DISTRICT_TYPES.
 # Only a special district or joint powers authority that employs its OWN sworn police department
 # (Penal Code 830.33 and similar) is listed; a department that contracts with a sheriff or city police
 # (for example SacRT, VTA, Oxnard Harbor District) is not, and neither is a harbor, airport or
 # port department that is a city department (Los Angeles, Long Beach, Oakland, San Francisco, San Jose).
-# A district serving several counties has ONE ROW PER COUNTY (same district and name), so a county kit
-# finds it. Each row was read from an official district page; those page titles and URLs are recorded
+# A district serving several counties has ONE ROW PER COUNTY (same district and name), so each of
+# them finds it. Each row was read from an official district page; those page titles and URLs are recorded
 # in the PR that added the row, not in the seed (url stays null). A row is admitted only when an
 # official district page names the county it serves; a district whose official pages do not name the
 # county (Burbank-Glendale-Pasadena Airport Authority, Stockton Port District) is omitted until one
@@ -419,7 +419,7 @@ DISTRICT_POLICE = [
 DISTRICT_NOTE = ("special-district police department ({type}); serves {county} County; seeded from the "
                  "district's official page; submit to the district records office, verify")
 
-# California regional intelligence (fusion) centers (kind fusion_center, opt-in only). A center is
+# California regional intelligence (fusion) centers (kind fusion_center). A center is
 # listed only when official pages state BOTH facts, each on a page of the center, its host agency or a
 # government site: the counties it serves (one official page, county_source_url) and its host or
 # governing agency (one official page, host_source_url). Each fact is cited by the page that states it

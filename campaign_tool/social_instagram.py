@@ -54,7 +54,7 @@ def parse_moment(value):
             return None
     try:
         moment = datetime.fromisoformat(match.group(1) + ("+00:00" if zone == "Z" else zone))
-        moment.astimezone(timezone.utc)  # refuse instants outside the UTC range: partition converts every start
+        moment.astimezone(timezone.utc)  # refuse instants outside the UTC range: _moment converts to Pacific time
     except (ValueError, OverflowError):
         return None
     return moment

@@ -76,7 +76,8 @@ class InstagramDraftTests(unittest.TestCase):
                 social_instagram.build_instagram(self.root, path, "strict")
         for batch in ("strict", "second"):  # the folder kit/instagram of an earlier batch is used again
             self.assertEqual(social_instagram.build_instagram(self.root, good, batch), 4)
-        for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00", "2027-01-05T18:00:00+14:30", None):
+        for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00",
+                      "2027-01-05T18:00:00+14:30", "2027-01-05T18:00:00+05:60", "0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00", None):
             with self.subTest(value=value):
                 self.assertIsNone(social_instagram.parse_moment(value))
         for value in ("2027-01-05T18:00:00+14:00", "2027-01-05T18:00:00+05:30", "2027-01-05T18:00:00-08:00"):

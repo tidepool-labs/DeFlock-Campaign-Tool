@@ -1,4 +1,4 @@
-"""DF0022-10: organizer-verified regular meeting schedules, agenda-watch prompts and the meetings.html rule line.
+"""DF0022-10: organizer-verified regular meeting schedules and the dates to watch for an agenda.
 
 Synthetic bodies and URLs only; no network. Run from the repository root:
 python3 -B -m unittest tests.test_body_schedules -v
@@ -187,15 +187,6 @@ class CalendarTests(unittest.TestCase):
         self.assertFalse(fresh("2027-03-01", date(2028, 3, 1)))   # 366 days
         self.assertTrue(fresh("2024-02-29", date(2025, 2, 28)))
         self.assertFalse(fresh("2024-02-29", date(2025, 3, 1)))
-
-
-class SpyBytes(bytes):
-    """Payload bytes that record whether the reader decoded them."""
-    decoded = []
-
-    def decode(self, *args, **kwargs):
-        SpyBytes.decoded.append(len(self))
-        return super().decode(*args, **kwargs)
 
 
 if __name__ == "__main__":
