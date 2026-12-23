@@ -296,7 +296,7 @@ def local(c, sid, step, last):  # non-subprocess steps -> names that differ (com
         return [n for n in names if not (path / n).is_file() or not (step[2] / n).is_file() or (path / n).read_bytes() != (step[2] / n).read_bytes()]
     elif kind == "cmpout": return [] if path.is_file() and path.read_bytes() == last else [path.name]
     return []
-def execute(c, i, state):
+def execute(c, i, state, *, expected_derived=None):
     sid, base = IDS[i], root(c, i)
     steps, capture = plan(c, sid, state)
     log, before, rc, logged, stdout = c["out"] / ".review" / "logs" / (sid + ".log"), snap(base, c["out"]), 0, [], []
@@ -311,7 +311,8 @@ def execute(c, i, state):
                     rc = 1
                     break
                 continue
-            done = subprocess.run(step[1], stdin=subprocess.DEVNULL, capture_output=True, cwd=str(c["out"]), check=False)
+            argv = step[1] + ["--expected-derived", expected_derived] if expected_derived is not None else step[1]
+            done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, cwd=str(c["out"]), check=False)
             logged += [("# %s\n" % Path(step[1][2]).name).encode(), done.stdout, done.stderr]
             stdout, rc = stdout + [done.stdout], done.returncode
         except OSError as exc:
@@ -371,8 +372,14 @@ def run(c, until):
             print("stage %s WAITING (%s)" % (sid, why or "upstream not done"))
             halt["waiting"] = sid
         else:
-            parts = {k: digest(v) for k, v in fingerprint_parts(c, i, dig, state).items()}  # the fp inputs, for status reasons
-            rc, outputs, log = execute(c, i, state)
+            inputs = fingerprint_parts(c, i, dig, state)
+            parts = {k: digest(v) for k, v in inputs.items()}  # the fp inputs, for status reasons
+            if sid == "report":
+                # Use one input observation for both completion and the builder's assertion.
+                fp = digest(inputs)
+                rc, outputs, log = execute(c, i, state, expected_derived=parts["external"])
+            else:
+                rc, outputs, log = execute(c, i, state)
             if rc == 3 and sid == "f4-start":  # F4's own family refusal: nothing is recorded
                 print("stage f4-start WAITING (family refused)")
                 halt["waiting"] = sid

@@ -60,7 +60,10 @@ def stem(row):  # title without its extension
     ext = row.get("ext", "").lstrip(".")
     return row["title"][:-len(ext) - 1] if ext and row["title"].lower().endswith("." + ext.lower()) \
         else re.sub(r"\.[A-Za-z][A-Za-z0-9]{1,4}$", "", row["title"])
-def context(config, out):
+def derived_binding(external):
+    return hashlib.sha256(json.dumps(external, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+def context(config, out, expected_derived=None):
     try:
         cfg = json.loads(Path(config).read_text(encoding="utf-8"))
         fi, ri, cp, rv = (cfg.get(k) if isinstance(cfg.get(k), dict) else {} for k in ("facts_intake", "rules_intake", "compare", "review"))
@@ -72,6 +75,7 @@ def context(config, out):
                       ("facts_intake.fact_agency", isinstance(agency, str) and agency.strip())):
         if not ok:
             raise Fail("config: %s is missing or invalid" % field)
+    assert store is not None and co is not None
     deny = [cfg.get("not_posted_analysis_only_ids"), rv.get("report_denylist")]
     if not all(isinstance(d, (list, type(None))) and all(isinstance(s, str) for s in d or ()) for d in deny):
         raise Fail("config: not_posted_analysis_only_ids and review.report_denylist must be lists of strings")
@@ -80,7 +84,11 @@ def context(config, out):
         raise Fail("out: is inside the repository")
     if not ((co / "VERIFY.csv").is_file() and (co / "VERIFY-PLAN.json").is_file()):
         raise Fail("verify: missing (run the G2 verify first)")
-    return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out, "derived": derived_counts(cfg, slug),
+    derived = derived_counts(cfg, slug)
+    external = [cfg[DERIVED_KEY], derived[1]] if derived is not None else None
+    if expected_derived is not None and expected_derived != derived_binding(external):
+        raise Fail("config: derived counts declaration or receipt changed before report build")
+    return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out, "derived": derived,
             "deny": [s for d in deny for s in d or ()], "ts": text_state(rv["text_state_file"]) if "text_state_file" in rv else None}
 TEXT_STATES, TS_MAX = ("text_reviewed", "ocr_flagged", "ocr_unreviewed", "awaiting_ocr", "could_not_be_read", "waiting", "unknown_state"), 64 << 20
 def _ts_pairs(pairs):  # receipt-local: a repeated member name at any depth is ambiguous JSON (never echoed)
@@ -300,10 +308,10 @@ def claim_notes(report, sources_text=None):  # DF-4 alert-only: legal-claim and 
     return privacy.review_notes([("line %d" % i, line) for i, line in enumerate((report or "").splitlines(), 1)] +
                                 [("line %d (SOURCES.json)" % i, line) for i, line in enumerate((sources_text or "").splitlines(), 1)],
                                 compare.GATED)
-def prepare(config, out):  # build and check share it: -> (c, report, sources_text, n, errs); writes nothing
+def prepare(config, out, expected_derived=None):  # build and check share it: -> (c, report, sources_text, n, errs); writes nothing
     c, report, sources_text, errs, n = None, None, None, [], Counter({k: 0 for k in COUNTS})
     try:
-        c = context(config, out)
+        c = context(config, out, expected_derived)
         findings, plan, verify, facts, inventory, reqs, errs = load(c)
         c.update(findings=findings, facts=facts, inventory=inventory)  # region reads these back
         report, sources_text, marks, body_end, entries, n = render(c, findings, plan, verify, facts, inventory, reqs, errs)
@@ -350,8 +358,8 @@ def disk_state(c, report, sources_text, errs, files=None):  # check and region: 
                                             if got[k] != text.encode("utf-8")]
         state = "invalid" if hard else "missing" if missing else "stale" if errs else "current"
     return state
-def build(config, out):
-    c, report, sources_text, n, errs = prepare(config, out)
+def build(config, out, expected_derived=None):
+    c, report, sources_text, n, errs = prepare(config, out, expected_derived)
     try:
         if not errs:
             c["out"].mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -520,9 +528,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["build", "check"]), parser.add_argument("config"), parser.add_argument("--out")
     parser.add_argument("--json", action="store_true", help="check only: one flock-report-check-v1 document")
+    parser.add_argument("--expected-derived", help="build only: bind the declaration and receipt to the review stage inputs")
     args = parser.parse_args(argv)
     if args.json and args.command == "build":
         parser.error("--json works with check only")
-    return check(args.config, args.out, args.json) if args.command == "check" else build(args.config, args.out)
+    if args.expected_derived is not None and args.command != "build":
+        parser.error("--expected-derived works with build only")
+    return check(args.config, args.out, args.json) if args.command == "check" else build(args.config, args.out, args.expected_derived)
 if __name__ == "__main__":
     sys.exit(main())
