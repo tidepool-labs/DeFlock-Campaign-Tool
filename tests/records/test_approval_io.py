@@ -317,6 +317,13 @@ class DescriptorTests(Base):
         self.assertEqual((proc.returncode, proc.stderr.strip()), (1, "source_invalid"))
 
 
+class StrictLoadTests(unittest.TestCase):
+    def test_a_key_that_comes_twice_is_refused(self):
+        with self.assertRaises(aq.ApprovalQueueError) as caught:
+            aq._strict_load(b'{"status": "pending", "status": "approved"}', "queue_invalid")
+        self.assertEqual(caught.exception.code, "queue_invalid")
+
+
 class LifecycleTests(Base):
     def test_regular_file_approval_lifecycle_and_campaign_isolation(self):
         other = self.project("other")
