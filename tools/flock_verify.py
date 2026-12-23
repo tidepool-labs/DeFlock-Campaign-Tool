@@ -7,7 +7,7 @@
 Exit 1 = errors, 2 = usage, 3 = family refusal (equal, missing or unknown); for diff, 3 = a public-ok row was lost; matrix: 1 for every refusal.
 Prints ids, labels and counts only.
 start/finish RUNDIR must lie outside the repository."""
-import argparse, contextlib, csv, importlib.util, io, json, os, re, sys, tempfile
+import argparse, contextlib, csv, hashlib, importlib.util, io, json, os, re, sys, tempfile
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 
@@ -93,14 +93,24 @@ def load(run):
     errs += ["FINDINGS.csv finding_id %s: has no VERIFY.csv row" % f["finding_id"] for f in findings if f["finding_id"] not in verify]
     return errs, findings, facts, verify
 
+def findings_hash(run):
+    return hashlib.sha256((run / "FINDINGS.csv").read_bytes()).hexdigest() if (run / "FINDINGS.csv").is_file() else ""
+
+def moved(run):  # True when the findings are no longer the bytes VERIFY.json was started on (older files record none)
+    try:
+        signed = json.loads((run / "VERIFY.json").read_text(encoding="utf-8")).get("findings_sha256")
+    except (OSError, ValueError, AttributeError):
+        return False  # family() already refuses an unreadable VERIFY.json
+    return signed is not None and signed != findings_hash(run)
+
 def start(run, provider, model):
-    identity = json.dumps({"schema": 1, "verifier_provider": provider.strip().lower(), "verifier_model": model}) + "\n"
-    # A repeated start by the same verifier keeps the verdicts: flock_review.py reruns f4-start when a tool's bytes change.
-    # Never for findings written after the verdicts: nobody verified those.
+    identity = json.dumps({"schema": 1, "verifier_provider": provider.strip().lower(), "verifier_model": model,
+                           "findings_sha256": findings_hash(run)}) + "\n"
+    # A repeated start keeps the verdicts only for the same verifier and the same findings bytes: flock_review.py
+    # reruns f4-start when a tool's bytes change.
     kept = bool(rows(run / "VERIFY.csv"))
     errs = ["findings: " + e for e in compare.check(run)[0]]
-    if kept and not ((run / "VERIFY.json").is_file() and (run / "VERIFY.json").read_bytes() == identity.encode("utf-8")
-                     and (run / "FINDINGS.csv").stat().st_mtime_ns <= (run / "VERIFY.csv").stat().st_mtime_ns):
+    if kept and not ((run / "VERIFY.json").is_file() and (run / "VERIFY.json").read_bytes() == identity.encode("utf-8")):
         errs += ["VERIFY.csv already has rows"]
     if errs:
         return print("\n".join(errs + ["start refused: errors=%d" % len(errs)])) or 1
@@ -132,6 +142,7 @@ def outputs(run, golden):  # (errs, PUBLIC-OK.csv text, QUESTIONS.md text, count
 
 def finish(run, golden):
     errs, public, questions, counts = outputs(run, golden)
+    errs = ["findings: FINDINGS.csv changed since the verify start"] if moved(run) else errs  # verdicts are for other findings
     if errs or any((run / name).exists() for name in ("PUBLIC-OK.csv", "QUESTIONS.md")):
         errs = errs or ["finish refused: PUBLIC-OK.csv or QUESTIONS.md already exists"]
         return print("\n".join(errs + ["errors=%d" % len(errs)])) or 1
