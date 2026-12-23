@@ -596,7 +596,9 @@ class AutomationHttp(HttpBase):
             self.assertIn("no-store", str(headers))
             path.write_text("invalid")
             self.assertIn("Run report unavailable", self.request("GET", "/automation")[1])
+            before = server.kept()
             self.assertEqual(self.request("POST", "/automation", {"csrf_token": server.csrf_token})[0], 404)
+            self.assertEqual(server.kept(), before)
             self.assertEqual(self.request("GET", "/automation?ignored=1")[0], 404)
         server.jobs_hooks = {"environ": {}}
         self.assertIn('href="/automation"', self.request("GET", "/jobs")[1])

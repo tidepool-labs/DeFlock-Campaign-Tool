@@ -285,4 +285,6 @@ class JobsHttp(Base):
         self.assertIn("GitHub Actions: not configured", page)
         self.assertEqual(banned_words(page), [])  # the real route, not only the renderer
         self.assertIn('href="/jobs"', home)
+        before = server.kept()
         self.assertEqual(self.request("POST", "/jobs", {"csrf_token": server.csrf_token})[0], 404)
+        self.assertEqual(server.kept(), before)

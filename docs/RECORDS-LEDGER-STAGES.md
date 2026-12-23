@@ -1,7 +1,7 @@
 # Stage controller authority contract
 
 This WP1 component enforces generic stage/subject/content/prerequisite/independence
-and transaction invariants, not substantive extraction or WP8 legal analysis.
+and transaction invariants, not substantive extraction or legal analysis.
 It ships NO production domain adapters and no blanket-true production validator.
 Missing adapters produce an operational blocked stage without accepting a receipt.
 

@@ -180,16 +180,9 @@ related evidence and proposed factual claims. **Output v1:** source-grounded dig
 counterevidence, reproduced material counts, authenticated factual/privacy reviews
 of exact artifacts and explicit unresolved challenges.
 
-`review_bundle.Authority`, `create_bundle`, `record_review`, `assess_bundle` and
-`record_owner_decision` provide a trusted-startup WP8 library. Authenticated
-principal roles, policy hashes and signed envelopes prevent some attribution and
-binding errors; they do not prove that originals were inspected or that a first
-pass was blind. `test_only=True` cannot supply production handoff readiness.
-Do not create keys/principals or change that flag to clear a hold.
-
-Ordinary ledger review declarations and model challenge are not this authority.
-The installed genuine Authority and authenticated stage bridge remain unverified;
-WP8's existing recovery publication bridge is not an ordinary review-stage bridge.
+Ordinary ledger review declarations and model challenge do not authenticate a
+reviewer, and no authenticated stage bridge exists. Do not create keys/principals
+to clear a hold.
 Bind subject/content/public artifacts, coverage, exact review set and policy through
 a separately tested integration. Work may draft a digest while that seam is held,
 but cannot report independently accepted review. Bound local inference and visual

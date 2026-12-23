@@ -44,6 +44,10 @@ class SpecificGateRegressions(unittest.TestCase):
             review["reviewer_agent"] = "one-reviewer"
         self.blocked("at least two distinct independent reviewers required")
 
+    def test_missing_privacy_review_specific_blocker(self):
+        self.reviews = [r for r in self.reviews if r["role"] != "privacy"]
+        self.blocked("missing independent roles: privacy")
+
     def test_challenge_specific_blocker(self):
         extra = copy.deepcopy(self.reviews[0])
         extra["verdict"] = "challenge"
@@ -106,6 +110,15 @@ class SpecificGateRegressions(unittest.TestCase):
     def test_missing_locator_specific_blocker(self):
         self.finding["primary_evidence"][0]["locator"] = " "
         self.blocked("evidence[0] missing locator", refresh=True)
+
+    def test_locator_bound_to_its_source_specific_blocker(self):
+        bound = {k: self.finding["primary_evidence"][0][k] for k in ("locator", "path", "sha256")}
+        self.reviews[0]["checked_locators"] = [bound]
+        self.assertTrue(gate.gate(self.finding, self.reviews, True)["ready"])
+        for field, value in (("locator", " "), ("path", "original.txt"), ("sha256", "not-a-hash")):
+            with self.subTest(field=field):
+                self.reviews[0]["checked_locators"] = [{**bound, field: value}]
+                self.blocked("review did not record primary-source checks")
 
     def test_duplicate_ready_findings_are_blocked_across_agencies(self):
         root = self.fixture.path.parent

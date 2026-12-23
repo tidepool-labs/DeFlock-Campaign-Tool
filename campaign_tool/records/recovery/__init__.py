@@ -1,1 +1,1 @@
-"""Bounded private backup/restore and test-only publication infrastructure."""
+"""Bounded private backup/restore."""

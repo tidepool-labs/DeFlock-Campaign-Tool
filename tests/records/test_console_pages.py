@@ -85,7 +85,9 @@ class ConsolePagesTests(Base):
                     self.assertEqual(client.send('GET', '/fixture-tail')[0], 404)  # callback declined
                     for path in ('/fixture-hidden', '/fixture-also-hidden'):
                         self.assertEqual(client.send('GET', path)[0], 404)  # callback declined
+                    before = server.kept()
                     self.assertEqual(client.post('/fixture-page', {})[0], 404)
+                    self.assertEqual(server.kept(), before)
                     self.assertEqual(client.send('GET', '/fixture-page', host='example.invalid')[0], 403)
                 finally:
                     server.shutdown()

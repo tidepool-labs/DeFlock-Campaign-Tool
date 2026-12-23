@@ -84,13 +84,18 @@ class ManualEvents(unittest.TestCase):
         fields = Inputs(page).fields
         return fields | {"type": "portal check", "date": "2026-11-05", "summary": "Portal checked <private>", "corrects": ""}
 
+    def refused(self, status, fields, headers=None):
+        before = self.server.kept()
+        self.assertEqual(self.request("POST", "/manual-event", fields, headers)[0], status)
+        self.assertEqual(self.server.kept(), before)
+
     def next_update(self):
         """The project as the records run leaves it that took the notes over."""
         cm.append_events(self.project, tl.read_manual_events(self.journal))
         tl.write_run_timeline(self.project, RUN)
 
     def test_three_types_append_actor_and_immediate_timeline_no_rewrite(self):
-        before, previous = self.server.kept(), b""
+        before, previous = self.server.kept()[0], b""
         for kind in cm.TYPES:
             fields = self.form() | {"type": kind}
             status, page, _ = self.request("POST", "/manual-event", fields)
@@ -99,7 +104,7 @@ class ManualEvents(unittest.TestCase):
             raw = self.journal.read_bytes()
             self.assertTrue(raw.startswith(previous))
             previous = raw
-        self.assertEqual(self.server.kept(), before)
+        self.assertEqual(self.server.kept()[0], before)
         events = tl.read_manual_events(self.journal)
         self.assertEqual([e["type"] for e in events], list(cm.TYPES))
         self.assertTrue(all(e["actor"] == "Operator <one>" for e in events))
@@ -287,15 +292,15 @@ class ManualEvents(unittest.TestCase):
     def test_expired_stale_and_tampered_forms_refuse_without_append(self):
         fields = self.form()
         with patch.object(cm.time, "time", return_value=cm.time.time() + cm.TTL + 2):
-            self.assertEqual(self.request("POST", "/manual-event", fields)[0], 410)
-        self.assertEqual(self.request("POST", "/manual-event", fields | {"ticket": fields["ticket"] + "x"})[0], 403)
-        self.assertEqual(self.request("POST", "/manual-event", fields | {"ticket": fields["ticket"] + "é"})[0], 403)
+            self.refused(410, fields)
+        self.refused(403, fields | {"ticket": fields["ticket"] + "x"})
+        self.refused(403, fields | {"ticket": fields["ticket"] + "é"})
         payload = fields["ticket"].rpartition(".")[0]
         forged = payload + "." + cm._sign(payload, fields["csrf_token"])
-        self.assertEqual(self.request("POST", "/manual-event", fields | {"ticket": forged})[0], 403)
+        self.refused(403, fields | {"ticket": forged})
         register = self.project / "run-outputs" / RUN / "CURRENT-REQUEST-REGISTER.json"
         register.write_text(register.read_text() + "\n")
-        self.assertEqual(self.request("POST", "/manual-event", fields)[0], 409)
+        self.refused(409, fields)
         self.assertFalse(self.journal.exists())
 
     def test_invalid_fields_and_existing_http_guards(self):
@@ -306,9 +311,9 @@ class ManualEvents(unittest.TestCase):
                  ({"summary": "x" * 2001}, 400), ({"summary": "line\nbreak"}, 400)]
         for changes, expected in cases:
             with self.subTest(changes=changes):
-                self.assertEqual(self.request("POST", "/manual-event", fields | changes)[0], expected)
+                self.refused(expected, fields | changes)
         for headers in ({"Origin": "http://evil.test"}, {"Host": "evil.test"}):
-            self.assertEqual(self.request("POST", "/manual-event", fields, headers)[0], 403)
+            self.refused(403, fields, headers)
         self.assertEqual(self.request("DELETE", "/manual-event")[0], 405)
         self.assertFalse(self.journal.exists())
 

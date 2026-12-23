@@ -6,18 +6,18 @@ Type=oneshot
 UMask=0077
 # How the last run ended, for Health: "began", then systemd's own word (success, exit-code, timeout, signal). It is there also when
 # Docker did not start or systemd ended the run, and after a restart of the machine. "-": a word that cannot be written costs no backup.
-ExecStartPre=-/bin/sh -c 'echo began > @BACKUP_HOST_DIR@-alerts/last-run'
-ExecStopPost=-/bin/sh -c 'echo "$$SERVICE_RESULT" > @BACKUP_HOST_DIR@-alerts/last-run'
+ExecStartPre=-/bin/sh -c 'echo began > @RUNTIME_DIR@/backup/last-run'
+ExecStopPost=-/bin/sh -c 'echo "$$SERVICE_RESULT" > @RUNTIME_DIR@/backup/last-run'
 # Takes and checks one set beside the running engine (docs/RECORDS-DAILY-BACKUP.md). It stops nothing, takes no run lock and
 # no writer lease, has no network, and can write only into the two backup folders. Only BACKUP_OK exits 0.
-# The container's user cannot read the two decision files (0600, the host user's own). This side reads them and hands them over
-# as a tar through stdin, into a tmpfs under their own paths. Each side hashes what it holds, the host first. When the two
-# answers differ, the container drops both files and the set says BACKUP_GAPS; a file that is missing here is a gap as well.
-ExecStart=/bin/sh -c 'F="@ANALYSIS_ROOT@/.analysis/finding-reviews.jsonl @DECISIONS_DIR@/decisions.jsonl"; H=$$(sha256sum $$F); tar -cf - $$F | "$$@" "$$H"' sh \
+# The container's user may be another user of this host, who can read neither the engine nor the two decision files. This side
+# reads them and hands them over as a tar through stdin, each into a tmpfs, the files under their own paths. Each side hashes the
+# two files, the host first. When the answers differ, the container drops both and the set says BACKUP_GAPS; one that is missing
+# here is a gap as well.
+ExecStart=/bin/sh -c 'F="@ANALYSIS_ROOT@/.analysis/finding-reviews.jsonl @DECISIONS_DIR@/decisions.jsonl"; H=$$(sha256sum $$F); tar -cf - -C @ENGINE_DIR@ campaign_tool $$F | "$$@" "$$H"' sh \
   @DOCKER@ run --rm -i --init --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-  --user @CONTAINER_USER@ --workdir /engine --entrypoint /bin/sh \
-  --tmpfs @ANALYSIS_ROOT@/.analysis:mode=1777 --tmpfs @DECISIONS_DIR@:mode=1777 \
-  --mount type=bind,src=@ENGINE_DIR@,dst=/engine,readonly \
+  --user @CONTAINER_USER@ --workdir / --entrypoint /bin/sh \
+  --tmpfs /campaign_tool:mode=1777 --tmpfs @ANALYSIS_ROOT@/.analysis:mode=1777 --tmpfs @DECISIONS_DIR@:mode=1777 \
   --mount type=bind,src=@BACKUP_PROJECT@,dst=@CONTAINER_PROJECT_DIR@,readonly@BACKUP_ROOT_MOUNTS@ \
   --mount type=bind,src=@BACKUP_HOST_DIR@,dst=@BACKUP_DIR@ \
   --mount type=bind,src=@BACKUP_HOST_DIR@-alerts,dst=@BACKUP_DIR@-alerts \
@@ -25,5 +25,6 @@ ExecStart=/bin/sh -c 'F="@ANALYSIS_ROOT@/.analysis/finding-reviews.jsonl @DECISI
   [ "$$(sha256sum "$$@")" = "$$0" ] || rm -f "$$@" && exec @CONTAINER_PYTHON@ -B -m campaign_tool.records backup-daily \
   --project @CONTAINER_PROJECT_DIR@ --into @BACKUP_DIR@ --also "$$1" --also "$$2" --floor @BACKUP_FLOOR@'
 TimeoutStartSec=45min
-StandardOutput=journal
+# The row of the run. System health reads it here, so nobody needs a right in the folders of the container's user.
+StandardOutput=append:@RUNTIME_DIR@/backup/backup-digests.jsonl
 StandardError=null

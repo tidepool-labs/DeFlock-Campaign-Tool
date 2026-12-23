@@ -18,8 +18,8 @@ class StagePage(Base):
         self.archive = Path(self.tmp.name) / "target" / "reports"
         self.archive.mkdir(parents=True)
         self.outputs.mkdir(parents=True)
-        server = serve_export(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
-                              run_report_path=str(self.archive.parent / "run-report.json"))
+        self.server = server = serve_export(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
+                                            run_report_path=str(self.archive.parent / "run-report.json"))
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
@@ -72,7 +72,9 @@ class StagePage(Base):
                       "it is machine-valid evidence, not semantic acceptance. "
                       "External stages are not provable from run reports.", html)
         self.assertEqual(self.get(), html)
+        before = self.server.kept()
         self.assertEqual(self.http.post("/stages", {})[0], 404)
+        self.assertEqual(self.server.kept(), before)
         self.assertEqual(self.http.send("PUT", "/stages")[0], 405)
         self.assert_ledger_signpost(html, "Warning codes from all eligible runs.")
 
