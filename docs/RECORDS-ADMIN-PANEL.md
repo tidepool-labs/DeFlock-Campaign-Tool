@@ -6,9 +6,12 @@ Review-copy approval is a draft-copy decision only, never permission to send or 
 not installed, enabled or started by this repository.
 
 ```sh
-records panel --project PROJECT --run-id RUN_ID [--run-report FILE] \
+records panel --export-root DIR --run-id auto [--decisions-dir J] [--run-report FILE] \
               [--port 8765] --actor LABEL [--timer-unit records-run.timer] [--no-system]
 ```
+
+It opens an exported copy only ([Serving an export](#serving-an-export-dfgl-16a)), never the project folder. `--project`,
+`--mail-drafts-config` and `--phone-enrol-dir` are gone: the start stops with one sentence and exit 2 before a folder is opened.
 
 ## Prepared export review context (CONDRAFT-03)
 
@@ -123,8 +126,7 @@ the new body pending without the old approval evidence. Even saving identical
 words requires a new signature. An older tab receives 409; reload instead of
 retrying it. Opening, Back and Next do not save anything.
 
-In live mode the save updates the queue, never places or sends. In hosted journal
-mode it records an intent only: **Your edit is saved and still being applied** does not mean live
+The save records an intent only, never places or sends: **Your edit is saved and still being applied** does not mean live
 approval is already cleared. Wait for real apply and a fresh live-derived export,
 reread the complete saved words and new payload, then sign with a currently trusted
 key and Approve again. Do not reuse the old signature, or sign the pre-edit export.
@@ -143,7 +145,7 @@ Exported reviews show their pinned timestamp and age at rendering: status is
 **as of export; not proof of current trust or delivery**. Missing/invalid timestamps
 mean age unknown and refresh needed; future timestamps report clock skew, not
 freshness. An old snapshot can truthfully show historical Approved, not current
-trust. Live views do not invent export ages.
+trust.
 
 Delivery checks cover every revision of the queue identity. Sent rows cannot be
 recalled and offer no Revise or disguised resend. Unresolved delivery must be
@@ -266,15 +268,14 @@ approval alone does not make a working draft ready to send.
   Result: `approved`, marked approved-to-send, nothing sent. A typed label never approves.
 - **Reject** needs a reason; **Edit** saves new text (the queue returns it to pending; it is never auto-approved).
   Both record the startup `--actor` label, which is local single-operator attribution, not authenticated identity.
-- Approved and rejected drafts are read-only here. The decisions file is the queue's append-only journal; the panel
-  adds no second store. State is reloaded on every GET and success is confirmed by reading the queue back.
-- No stale-revision protection beyond the queue's own state rules; concurrent CLI edits keep upstream semantics.
+- Approved and rejected drafts are read-only here. Each decision is one line of the [decision journal](#decision-journal-dfgl-16b);
+  the next records update applies it.
 
 ## Review page
 
 Open a pending draft from Home, Approve or the list of drafts at
 `/review?id=DRAFT_ID`. The page shows the full editable body, read-only placement
-headers (using the server's Drafts configuration), threading, attachment names,
+headers, threading, attachment names,
 residue warnings and body-header line warnings. Attachment names are evidence
 metadata, not a promise that placement attaches files. Unknown headers stay Unknown.
 The reason and evidence limits are escaped text, never document-provided links.
@@ -409,15 +410,14 @@ The `/next-steps` page lists recommended social, site and follow-up drafts with 
 
 ### Manual events with a read-only snapshot
 
-Use `records panel --manual-events DIR` to keep manual form events outside the
-project. DIR must already exist, be absolute, owned by the running uid, have no
+Use `records panel --manual-events DIR` to take manual form events. DIR must already exist, be absolute, owned by the running uid, have no
 group/other permissions (for example 0700), and not be a symlink. Its real path
-must neither contain nor be inside the project. Events append to
-`DIR/manual-events.jsonl` under `DIR/manual-events.lock`; nothing in the project
+must neither contain nor be inside the export root. Events append to
+`DIR/manual-events.jsonl` under `DIR/manual-events.lock`; nothing in the export
 is rewritten. The confirmation links back to the agency; the event appears on
 the timeline after the next data refresh. Snapshot-builder merging of this
-journal is staged separately in CDATA-MANUAL-MERGE-1. Without the flag the
-existing project journal and immediate timeline refresh remain unchanged.
+journal is staged separately in CDATA-MANUAL-MERGE-1. Without the flag the form is
+not offered.
 
 ## Navigation
 
@@ -425,7 +425,7 @@ Every console page shares a plain left navigation: Home, Approvals, Agencies,
 Calendar, Timeline and Library. The small More line retains Oversight,
 Public updates, Packets, and Drafts and next steps. On narrow screens the nav
 stacks above the page; overdue notices are bold red (on our records, not a legal finding).
-A short phone guide to every page, its sources, buttons and options is in [RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md). More: Changes (`GET /changes`) shows what is new in the selected run against the newest older installed export (or, live, the previous settled run), read-only. It opens on one count of changes with one "Open <agency>" button for the first agency whose request changed, then one collapsed box per section in plain words (Requests, Documents received, Statements in the records, Policy checks, Suggested follow-ups) with the raw rows under Technical details; a request is named by its number on that agency's page ("a request" when that page does not list it); run ids, times and counts sit under Run details.
+A short phone guide to every page, its sources, buttons and options is in [RECORDS-CONSOLE-PAGES.md](RECORDS-CONSOLE-PAGES.md). More: Changes (`GET /changes`) shows what is new in the selected run against the newest older installed export, read-only. It opens on one count of changes with one "Open <agency>" button for the first agency whose request changed, then one collapsed box per section in plain words (Requests, Documents received, Statements in the records, Policy checks, Suggested follow-ups) with the raw rows under Technical details; a request is named by its number on that agency's page ("a request" when that page does not list it); run ids, times and counts sit under Run details.
 
 The old all-in-one page `/dashboard` is gone. Its address opens Home (303), for a saved link and for a form of it that is
 still open in a browser; a decision made in such a form is saved as always.
@@ -445,7 +445,7 @@ or record contents, or run the health writer.
 Pass `--run-report RUNTIME/TARGET/run-report.json` to see the latest report and
 the sibling `alerts/` folder. A historical `reports/RUN_ID.json` is also accepted
 for stage evidence, but saved alarms then show unknown. No report path is guessed.
-In hosted/export mode, the same explicit option is needed and must be readable by
+The option must be readable by
 the service; absent it, stage and alarm evidence are unknown. Unit state is current
 host state, not part of the pinned export. This change installs nothing.
 
@@ -507,8 +507,8 @@ signature is written (only `signature_sha256` and the signer name). The live pro
 `records console-import --out DIR --from-tar FILE|-` runs on the host. `DIR` must be absolute, owner-only 0700 and symlink-free
 (else `EXPORT_DIR_INVALID`). The stream is verified against `EXPORT.json`, unpacked to `DIR/exports/<UTC>-<run_id>/` (directories
 0500, files 0400) and `DIR/current` is repointed with a relative link `exports/<name>`. Earlier exports are kept; a failed import leaves
-`current` unchanged. `current` is only a pointer: the panel is to be pointed at the resolved `exports/<name>` path (`--export-root DIR`,
-DFGL-16A), never at `DIR/current` with `--project`. The existing journal writers fail closed on a copy.
+`current` unchanged. `current` is only a pointer: the panel resolves it to one `exports/<name>` (`--export-root DIR`,
+DFGL-16A). The existing journal writers fail closed on a copy.
 
 `run-records.sh` gets an optional post-step when `CONSOLE_EXPORT_DIR` is in the render values (it also needs `CONTAINER_USER`,
 `CONTAINER_ENGINE_DIR`, `CONTAINER_PYTHON` and `CONTAINER_PROJECT_DIR`). It pipes `console-export --latest --stdout` from the container
@@ -518,9 +518,9 @@ notify/backstop reserve inside the unit timeout; a run or arrival follow-up that
 
 ### Serving an export (DFGL-16A)
 
-`records panel --export-root DIR --run-id auto --actor NAME` serves the export `DIR/current` points at; `--project` is not given.
-It is refused (`export_mode_invalid`, exit 2) with `--project`, `--run-id` other than `auto` or
-`--mail-drafts-config`, and when `DIR` is not absolute, not owner-only 0700 or not its own `realpath` (a symlink). `--manual-events DIR2` is allowed
+`records panel --export-root DIR --run-id auto --actor NAME` serves the export `DIR/current` points at.
+It is refused (`export_mode_invalid`, exit 2) without `--export-root`, with a `--run-id` other than `auto`,
+and when `DIR` is not absolute, not owner-only 0700 or not its own `realpath` (a symlink). `--manual-events DIR2` is allowed
 only when `DIR2` is disjoint from `DIR`; without it the manual-event POST is refused like every other POST.
 
 **One export per request.** Each request reads `current` once (it must be exactly `exports/<name>`), opens `DIR`, `exports`, `<name>`
@@ -537,9 +537,9 @@ placements and send results are read only through `console_snapshot.SnapshotSour
 `<export>/console-model/<file>.json` with `O_NOFOLLOW` relative to the pinned directory (cap 64 MiB, strict JSON) and never locks, folds,
 verifies a signature, recomputes a project id or creates a file. A file that is missing (`console_model_missing`), invalid
 (`console_model_invalid`), bound to another project than `EXPORT.json` (`console_model_mismatch`) or exported unavailable raises the error
-class the live reader raises, so each page shows "unavailable" with the code and never an empty list or a zero. In particular an
+class the project's own reader raises, so each page shows "unavailable" with the code and never an empty list or a zero. In particular an
 unavailable `sends.json` (`send_results_invalid`, `send_io`) is a `MailSendError`: the review page of an approved mail row answers 503
-and no status is built from an empty list. Live mode uses `LiveSource`, which calls the existing readers unchanged. Packet ages are the
+and no status is built from an empty list. Packet ages are the
 ages at export time.
 
 **Read-only.** An approved row's review page says "Approved by <principal>: signature verified on the live project (<id>) at export
@@ -550,7 +550,7 @@ any handler or writer runs (with `--decisions-dir` they are journaled instead, b
 ### Decision journal (DFGL-16B)
 
 `records panel --export-root DIR --run-id auto --actor NAME --decisions-dir J` renders the decision forms again and records each
-organizer decision instead of writing it. `--decisions-dir` without `--export-root` is refused (`journal_needs_export`, exit 2); `J` must
+organizer decision. `J` must
 be absolute, owner-only 0700, its own `realpath` and disjoint from `DIR` (else `decisions_dir_invalid`). Without `--decisions-dir` the
 export stays read-only (every POST is 503 `read_only_export`).
 
@@ -570,7 +570,7 @@ today (e.g. 409 for a stale edit), journaling nothing. A passing decision append
 `action`, `target_id`, `revision_seen`, `value` (signature, reason, edited body or packet reason as the writer would receive it, `\r\n`
 folded to `\n`; a message-link approve also carries `choice`), `source_project_id`, `export_run_id` and `export_name`, and answers with
 the redirect it always did. No writer, signature check, `approval_queue` or `public_packets` function runs, and nothing is written under
-`DIR` or the live project; `/send` is 404 and mail-draft placement stays unavailable. Signature checks happen only when DFGL-16C applies the
+`DIR` or the live project; `/send` is 404 and the console places no draft. Signature checks happen only when DFGL-16C applies the
 entries to the live project.
 
 **Signing text** is the exported live payload (`console-model/queue.json` / `packets.json`), byte for byte what the live project would
@@ -586,10 +586,10 @@ immediate stop run `records public-updates off|kill --project <live project> --a
 ### Applying the journal (DFGL-16C)
 
 `records decisions-apply --project P --from-journal FILE|-` runs in the container, inside the records run's lock. Each entry, in order, goes
-through the one existing function its organizer action calls on the live console: `approval_queue.approve|reject|edit` (an edit passes
+through the one existing function of its organizer action: `approval_queue.approve|reject|edit` (an edit passes
 `revision_seen` as `expected_revision`; an approve is verified by the existing code against the exported live payload, so G's signature is
 checked on the live project and nothing is verified or trusted anew), `public_packets.approve|decide` with `revision_seen`, and
-`public_updates.retract|turn_off|kill`. A message-link approve also appends its link as the console does. No mail-draft placement and no send runs.
+`public_updates.retract|turn_off|kill`. A message-link approve also appends its link. No mail-draft placement and no send runs.
 Outcomes print one line per entry and, when final, are appended to `P/approvals/decisions-applied.jsonl` (0600, `{entry_id, outcome, at}`):
 `APPLIED`, `STALE_REVISION`, `SIGNATURE_REFUSED`, `INVALID_TRANSITION` or `REFUSED <code>`. A receipted entry is never retried (`ALREADY`, no event);
 the organizer decides again on the next export. Each unreceipted entry first gets a write-ahead `INTENT` line (`{entry_id, outcome: "INTENT", at, base}`;

@@ -96,7 +96,7 @@ ANALYSIS_PACKET_BEGIN = "# ANALYSIS-PACKET-IMPORT-BEGIN\n"
 ANALYSIS_PACKET_END = "# ANALYSIS-PACKET-IMPORT-END\n"
 # DFCON17-15: rendered only when console_port and console_export_root are both given (lower-case keys, popped
 # from VALUES before the shell-safe check; console_decisions_dir is optional). The panel is hard-bound to
-# 127.0.0.1 and has no bind option, so no value may add a bind, --send-config or any other panel flag.
+# 127.0.0.1 and has no bind option, so no value may add a bind or any other panel flag.
 CONSOLE_TEMPLATES = (("records-console.service.in", "records-console.service", 0o600),
                      ("records-console-check.service.in", "records-console-check.service", 0o600),
                      ("records-console-check.timer.in", "records-console-check.timer", 0o600))
@@ -248,10 +248,10 @@ def check_console_listener(port, files):
 
 
 def check_console_service(text):
-    """The rendered panel argv may only carry the expected flags: never --send-config, never a bind."""
+    """The rendered panel argv may only carry the expected flags, never a bind."""
     start = next((line for line in text.splitlines() if line.startswith("ExecStart=")), "")
     flags = {token.split("=", 1)[0] for token in start.split() if token.startswith("--")}
-    if flags - CONSOLE_PANEL_FLAGS or "--send-config" in start:
+    if flags - CONSOLE_PANEL_FLAGS:
         raise RenderError(f"console service: unexpected flag(s) {sorted(flags - CONSOLE_PANEL_FLAGS)}")
 
 

@@ -72,33 +72,12 @@ TRUNCATED = "Only part of the OCR review queue is in this export."
 UNREADABLE = "The OCR review queue could not be read."
 
 
-def _live_ocr_rows(project, digest, pages):
-    # LiveSource.ocr_pages() reads page text to build the review screen; this route must not call it.
-    rows = [{"original_sha256": digest, "page_no": page, "confidence": confidence, "derivative_sha256": derivative}
-            for page, method, status, reason, flagged, confidence, derivative in pages
-            if _ocr_text(method, status, reason) and flagged == 1]
-    if rows:
-        reviews = Path(project) / "ocr-review-v1" / "reviews.jsonl"
-        done = {ocr_review.binding(r): r["decision"]
-                for r in ocr_review.read_reviews(reviews) if r["original_sha256"] == digest}
-        fixed = {ocr_review.binding(r) for r in ocr_review.read_corrections(reviews)}  # AGE-2758, as console_ocr
-        for row in rows:
-            row["state"] = done.get(ocr_review.binding(row), "corrected" if ocr_review.binding(row) in fixed else "pending")
-    return {"rows": rows, "truncated": False}
-
-
 def _ocr(options, digest, pages, state):
     """(flagged rows, note): rows None when the review data is not known; note TRUNCATED or UNREADABLE (technical)."""
     source = options["source"]
     scanned = state in ("ocr_unreviewed", "ocr_flagged")
     try:
-        if source.snapshot:
-            # Use the frozen review projection, including its truncation; do not fill gaps from live data.
-            doc = source.ocr_pages()
-        elif pages:
-            doc = _live_ocr_rows(options["project"], digest, pages)
-        else:
-            return None, UNREADABLE if scanned or pages is None else ""
+        doc = source.ocr_pages()  # the frozen review projection with its truncation; gaps are not filled
     except (console_ocr.OcrPagesError, OSError, ValueError, TypeError, KeyError):
         return None, UNREADABLE  # RETURN #2297: an unreadable review source is not an empty one
     methods = {row[0]: row[1:4] for row in pages or ()}

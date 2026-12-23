@@ -1,13 +1,13 @@
 """Phone enrolment (A6 PR 3): the public record of one new passkey, and the trust line an operator may add, attended.
 
-Only public data ever reaches the box. The console page (``console_phone_enrol``) asks the phone to create an ES256
-passkey (``navigator.credentials.create``, attestation none) and stores the browser's public answer: credential id,
-attestationObject, clientDataJSON, the server challenge and the receive time. ``records phone-key line`` turns that
+Only public data ever reaches the box. ``store`` keeps the browser's public answer to a request for an ES256 passkey
+(``navigator.credentials.create``, attestation none): credential id, attestationObject, clientDataJSON, the server
+challenge and the receive time. The console page that asked for it is gone; the /golive rehearsal calls ``store``. ``records phone-key line`` turns that
 record into one ``allowed_signers`` line for ``phone_approval`` (namespace ``deflock-phone-approval`` only, with a
 ``valid-before`` date) and prints it with its SHA256 fingerprint. Nothing here writes the trust file; adding the line
 is the attended sitting step (docs/APPROVALS.md).
 
-Both the page and the command run ``parse``: a minimal strict CBOR reader (maps, byte and text strings and small
+Both ``store`` and the command run ``parse``: a minimal strict CBOR reader (maps, byte and text strings and small
 integers in shortest form, nothing else, no trailing bytes) and the WebAuthn checks for this one shape: attestation
 format ``none``; rpIdHash = sha256(rp id); user presence, user verification and attested credential data set and no
 extensions; a COSE EC2 P-256 ES256 key whose point is on the curve; clientDataJSON of type ``webauthn.create`` with
@@ -204,17 +204,12 @@ def fingerprint(blob):
 
 # ---- the public record --------------------------------------------------------------------------------------------
 
-def check_dir(path, *others):
-    """The absolute, real, owner-only 0700 enrol directory, disjoint from every other console location, else
-    ValueError. Never creates or changes anything."""
+def check_dir(path):
+    """The absolute, real, owner-only 0700 enrol directory, else ValueError. Never creates or changes anything."""
     try:
         info = os.lstat(path)
         ok = (isinstance(path, str) and os.path.isabs(path) and os.path.realpath(path) == path
               and stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700)
-        for other in others:
-            if ok and other is not None:
-                other = os.path.realpath(other)
-                ok = os.path.commonpath((other, path)) not in (other, path)
     except (OSError, TypeError, ValueError):
         ok = False
     if not ok:
@@ -250,7 +245,7 @@ def store(directory, rp_id, challenge, credential_id, attestation_object, client
             os.fsync(fd)
         finally:
             os.close(fd)
-    except BaseException as failure:
+    except BaseException:
         try:
             os.unlink(path)  # a failed write/fsync/close must not leave a partial record behind
         except FileNotFoundError:
@@ -302,7 +297,7 @@ def main(argv=None):
         "It never writes the trust file; adding the line is the attended step in docs/APPROVALS.md.")
     commands = parser.add_subparsers(dest="command", required=True)
     one = commands.add_parser("line", help="print one allowed_signers line (stdout) and its fingerprint (stderr)")
-    one.add_argument("--from", dest="source", required=True, metavar="FILE", help="record written by /phone/enrol")
+    one.add_argument("--from", dest="source", required=True, metavar="FILE", help="enrolment record")
     one.add_argument("--principal", required=True, metavar="NAME", help="the approver's existing principal name")
     one.add_argument("--valid-days", type=int, default=DEFAULT_VALID_DAYS, metavar="N",
                      help="days until the line expires (1..%d; default %%(default)s)" % MAX_VALID_DAYS)

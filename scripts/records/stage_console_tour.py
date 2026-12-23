@@ -196,14 +196,14 @@ def _safe_404(pin):
     footer = '<footer class="muted"><p>Run %s, export %s, exported %s.</p></footer></main>' % (
         ap.esc(pin.run_id), ap.esc(pin.name), ap.esc(pin.exported_at))
     # The tour serves a single export with no run report. Age or layout drift may prevent a match, never prove one.
-    return console_data_age.insert(page.replace("</main>", footer, 1), pin=pin, now=ap.parse_as_of(None)[0])
+    return console_data_age.insert(page.replace("</main>", footer, 1), pin=pin, now=ap.parse_as_of(None))
 
 
 def console_view(server):
     """Pair the loopback reader with the verified pin from that same server's private, single-export root."""
     from campaign_tool.records import console_snapshot
     try:
-        pin = server.pinner.pin() if server.pinner is not None else None
+        pin = server.pinner.pin()
     except console_snapshot.SnapshotError:
         pin = None
     identity = (pin.source_project_id, pin.run_id) if pin is not None else None

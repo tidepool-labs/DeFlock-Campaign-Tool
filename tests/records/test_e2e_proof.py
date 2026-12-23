@@ -17,6 +17,7 @@ from unittest import mock
 
 from campaign_tool import law
 from campaign_tool.records import approval_queue, console_documents, e2e_proof, native_extract, notify_text, run_stages
+from tests.records.export_console import _Fresh
 from tests.records.mail_fixture import synthetic_email
 
 
@@ -283,6 +284,7 @@ class SeededReplayTests(unittest.TestCase):
         saved = run.parent / "reports" / (report["run_id"] + ".json")
         items = e2e_proof._items(project, report["run_id"], raw, run)
         server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        server.pinner = _Fresh(project, report["run_id"], self.tmp)  # each change of the project is exported again
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(server.server_close)
@@ -347,6 +349,7 @@ class SeededReplayTests(unittest.TestCase):
         project, run = (self.tmp / "out/loose-None" / rel for rel in ("project", "runtime/run-report.json"))
         items = e2e_proof._items(project, report["run_id"], raw, run)
         server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        server.pinner = _Fresh(project, report["run_id"], self.tmp)  # each change of the project is exported again
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

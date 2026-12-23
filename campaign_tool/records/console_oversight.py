@@ -10,7 +10,7 @@ Read-only views over files that other units own: the timeline (REC-TL-1), the re
 (REC-LINK-1), the run reports and the health watch (REC-HEALTH-1), the approval queue (REC-AUTO-4) and the
 public-updates journal (REC-PUB-1). Each source fails alone and is named unavailable. The only writes are the
 Screen F buttons: retract, OFF and kill only ever make things safer, and /public-updates/approve-line (CON-LINE-APPROVE-1)
-records G's pasted signature over one exact line (scope public-update-line-v1; journal mode only journals it). Nothing here
+saves G's pasted signature over one exact line (scope public-update-line-v1); the next records update verifies it. Nothing here
 turns the switch ON, advances or posts a line, fetches, sends or publishes. Agencies, requests and
 campaign are data. Overdue marks and "stuck" are arithmetic on our records, not a legal finding.
 """
@@ -27,7 +27,7 @@ from . import public_updates as pu
 from . import console_board as cb
 from .outcomes import release_links as _rl
 from .outcomes.reading import esc
-from . import console_journal, console_layout, console_snapshot
+from . import console_journal, console_layout
 
 STUCK_HOURS = 72
 EXPIRING_DAYS = cb.EXPIRING_DAYS
@@ -130,10 +130,8 @@ class _Files:
         return os.path.join(self.project, name)
 
 
-def _load_public(project, source=None):
-    """Read-only fold of the public-updates journal. A missing journal is an empty one, not an error."""
-    if source is not None and source.snapshot:
-        return source.public_updates()
+def _load_public(project):
+    """Read-only fold of the project's public-updates journal, for the export. A missing journal is an empty one, not an error."""
     try:
         project = pu._dir(project)
         files = _Files(project)
@@ -155,14 +153,13 @@ def _load_public(project, source=None):
         return _unavailable("journal_unreadable")
 
 
-def load(project, run_id, run_report_path=None, now=None, *, source=None):
+def load(project, run_id, run_report_path=None, now=None, *, source):
     now = now or datetime.now(timezone.utc)
-    source = source or console_snapshot.LiveSource(project)
     board = cb.load(project, run_id, source)
     target = _target(run_report_path)
     return {"run_id": run_id, "now": now, "timeline": board["timeline"], "links": board["links"], "tiers": board["tiers"],
             "runs": _load_runs(target, now), "health": _load_health(project, target, now),
-            "queue": _load_queue(project, source, run_id), "public": _load_public(project, source), "project": project,
+            "queue": _load_queue(project, source, run_id), "public": source.public_updates(), "project": project,
             "source": source}
 
 
@@ -668,8 +665,7 @@ def _packets_waiting(model):
     from . import console_packets  # console_packets imports this module
 
     try:
-        rows = (model.get("source") or console_snapshot.LiveSource(model["project"])).packets_pending(
-            model["now"].timestamp())
+        rows = model["source"].packets_pending(model["now"].timestamp())
     except (public_packets.PacketError, OSError, ValueError, KeyError, TypeError):
         return None
     try:
@@ -835,21 +831,8 @@ def serve(handler):
     return True
 
 
-def _journal_actor(label):
-    """Fit any panel-accepted actor label to the journal's stricter actor syntax.
-
-    The panel allows any printable label up to 80 characters (e.g. "Graham (operator)");
-    the journal allows [A-Za-z0-9 ._@-], 64 characters. Disallowed characters become "-"
-    so the label stays recognisable and Undo/OFF/kill never fail on the label alone.
-    """
-    text = re.sub(r"[^A-Za-z0-9 ._@-]", "-", str(label)).strip()
-    text = re.sub(r"^[^A-Za-z0-9]+", "", text)[:64]
-    return text or "console"
-
-
 def _post_line_approval(handler, fields):
-    """Record one pasted signature for one line. Journal mode only journals it; live mode records the verified approval and
-    never advances, posts or touches the switch."""
+    """Journal one pasted signature for one line; never advances, posts or touches the switch."""
     ident, revision, signature = fields["id"], fields["revision"], fields["signature"].replace("\r\n", "\n")
     if not re.fullmatch(r"[0-9a-f]{16}", ident) or not re.fullmatch(r"[0-9a-f]{64}", revision):
         handler._fail(400)
@@ -857,20 +840,8 @@ def _post_line_approval(handler, fields):
     if not signature.strip() or len(signature) > approval.MAX_SIGNATURE:
         handler._fail(403)
         return True
-    if handler.server.decisions_dir is not None:
-        if console_journal.line_approval(handler, ident, revision, signature):
-            handler._send(303, "", location="/public-updates")
-        return True
-    try:
-        pu.approve_line(handler.server.options["project"], ident, signature, revision=revision)
-    except pu.PublicUpdatesError as error:
-        handler._fail(403 if error.code == "approval_required" else 409 if error.code in (
-            "invalid_transition", "line_unknown", "stale_revision", "killed", "text_mismatch") else 503)
-        return True
-    except OSError:
-        handler._fail(503)
-        return True
-    handler._send(303, "", location="/public-updates")
+    if console_journal.line_approval(handler, ident, revision, signature):
+        handler._send(303, "", location="/public-updates")
     return True
 
 
@@ -894,27 +865,6 @@ def post(handler):
         return True
     if handler.path == "/public-updates/approve-line":
         return _post_line_approval(handler, fields)
-    if handler.server.decisions_dir is not None:  # journal mode: checked against the snapshot, journaled, never written
-        if console_journal.oversight(handler, handler.path.rpartition("/")[2], fields.get("id")):
-            handler._send(303, "", location="/public-updates")
-        return True
-    project, actor = handler.server.options["project"], _journal_actor(handler.actor or handler.server.actor)
-    try:
-        if handler.path == "/public-updates/retract":
-            if not re.fullmatch(r"[0-9a-f]{16}", fields["id"]):
-                handler._fail(400)
-                return True
-            pu.retract(project, fields["id"], actor)
-        elif handler.path == "/public-updates/off":
-            pu.turn_off(project, actor)
-        else:
-            pu.kill(project, actor)
-    except pu.PublicUpdatesError as error:
-        handler._fail(409 if error.code in ("invalid_transition", "line_unknown") else 400 if error.code in (
-            "actor_invalid", "reason_invalid") else 503)
-        return True
-    except OSError:
-        handler._fail(503)
-        return True
-    handler._send(303, "", location="/public-updates")
+    if console_journal.oversight(handler, handler.path.rpartition("/")[2], fields.get("id")):
+        handler._send(303, "", location="/public-updates")
     return True

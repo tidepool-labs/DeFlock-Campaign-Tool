@@ -822,8 +822,8 @@ RUNTIME_DIR/SCHEDULED_TARGET/run-report.json --port PORT --actor G`), `records-c
 console-check --port PORT --export-root ROOT --max-age-hours 36`) and an hourly `records-console-check.timer`.
 `console_decisions_dir` (optional, absolute) adds `--decisions-dir`; without it every POST is refused. Neither key alone,
 a decisions directory without the pair, any send/bind-style key, a console port equal to another rendered unit's listener,
-or a port outside the range is refused before any file is written. The panel binds 127.0.0.1 only and is never given
-`--send-config`. Without the keys the output is unchanged. Rendering and `systemd-analyze --user verify` are syntax and
+or a port outside the range is refused before any file is written. The panel binds 127.0.0.1 only.
+Without the keys the output is unchanged. Rendering and `systemd-analyze --user verify` are syntax and
 argv evidence only, not a phone or host run.
 
 - **ATTENDED install** (operator, after the target values are chosen): copy the three rendered units into

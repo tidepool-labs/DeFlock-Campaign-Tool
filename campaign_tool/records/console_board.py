@@ -1248,9 +1248,7 @@ def tie_links(handler):
         links = source.message_links()
     except (approval_queue.ApprovalQueueError, OSError, ValueError, KeyError, TypeError) as error:
         return {"state": "unavailable", "code": getattr(error, "code", "message_links_unavailable")}
-    pin = handler.pin
-    return {"state": "ok", "links": links, "token": handler.csrf_token(),
-            "age": None if pin is None else "export taken %s" % pin.exported_at}
+    return {"state": "ok", "links": links, "token": handler.csrf_token(), "age": "export taken %s" % handler.pin.exported_at}
 
 
 def _tie_section(model, agency):
@@ -1440,7 +1438,7 @@ def serve(handler):
         if model["timeline"]["state"] == "ok":
             model["agency_draft"] = _agency_draft(options["project"], options["source"], model, agency)
         model["message_links"] = tie_links(handler)
-        try:  # FLK-REC-8: read-only machine reading from the selected source (pinned export or live), contained on failure
+        try:  # FLK-REC-8: read-only machine reading from the pinned export, contained on failure
             model["followups"] = options["source"].followup_reading(options["run_id"])
         except Exception:
             model["followups"] = None

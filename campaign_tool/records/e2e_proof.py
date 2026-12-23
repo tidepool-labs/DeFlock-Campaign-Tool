@@ -27,13 +27,14 @@ import re
 import sqlite3
 import stat
 import sys
+import tempfile
 import threading
 import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
-from . import approval_queue, arrival, arrival_summary, console_layout, draft_templates, followup_clock, followup_route
+from . import approval_queue, arrival, arrival_summary, console_apply, console_journal, console_layout, draft_templates, followup_clock, followup_route
 from . import native_extract, notify_text, run_orchestrator, run_stages
 from .outcomes import gap_proposals, received_items
 from .outcomes.reading import esc
@@ -671,6 +672,9 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
                 ident = next((r for r in rows if r["kind"] == "next-followup-probe"), rows[0])["id"]  # PROBE first
                 code = _post(port, "/approvals/reject", {"csrf_token": token.group(1), "id": ident,
                                                         "reason": "e2e-proof deny check", "return": "/next-steps"})
+                journal = os.path.join(server.decisions_dir, console_journal.FILE)
+                with contextlib.redirect_stdout(io.StringIO()):  # the next records run applies what the console saved
+                    console_apply.main(["--project", str(project), "--from-journal", journal])
                 after = {r["id"]: r["status"] for r in approval_queue.load_queue(str(project))}
                 if code != 303 or after.get(ident) != "rejected":
                     raise ProofError("CONSOLE_DENY_FAILED")
@@ -785,9 +789,17 @@ def _counts(stage):
 
 
 def _build_server(project, run_id, report_path, as_of):
-    from . import admin_panel
-    return admin_panel.build_server(str(project), run_id, actor="e2e-proof", port=0, run_report_path=report_path,
-                                    as_of=as_of, system=False)
+    """The console as it runs live: on an exported copy of the project, its decisions in a journal beside the copy."""
+    from . import admin_panel, console_export
+    built, root, journal = (tempfile.mkdtemp(prefix="console-%s-" % name, dir=Path(project).resolve().parent)
+                            for name in ("built", "copy", "decisions"))
+    console_export.build(str(project), run_id, built)
+    with io.BytesIO() as tar:
+        console_export.write_tar(built, tar)
+        tar.seek(0)
+        console_export.install(root, tar)
+    return admin_panel.build_server(root, "auto", actor="e2e-proof", run_report_path=report_path, as_of=as_of,
+                                    system=False, decisions_dir=journal)
 
 
 def render_markdown(report):

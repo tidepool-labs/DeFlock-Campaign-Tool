@@ -16,10 +16,10 @@ import time
 import urllib.parse
 from datetime import date, datetime, timezone
 
-from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, site_prs
+from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, site_prs
 from . import ask_gate, console_origin, console_automation
 from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
-from . import console_data_age, console_pages, console_phone, console_phone_enrol
+from . import console_data_age, console_pages, console_phone
 from .outcomes import unmatched
 from .outcomes.reading import esc
 
@@ -38,8 +38,6 @@ MISSING_CSRF = "The form expired; reload the page and try again."
 STALE_FORM = "The console was updated while this page was open. Your text is still below; press the button again"
 EMPTY_FIELD = {"approve": "Paste your signature", "reject": "Say why you are turning it down",
                "edit": "The edited text is empty"}
-ACTION_STATUS = {"unknown_id": 404, "invalid_transition": 409, "approval_required": 403,
-                 "invalid_draft": 400, "invalid_actor": 400}
 # Error pages in plain words (AGE-3184, G 12-12: system messages too). A heading says what happened, one short
 # paragraph says what to do; an internal code is never the heading and sits only in a closed Technical details box.
 REASONS = {400: "Something was missing", 403: "Not allowed", 404: "Not found", 405: "This page cannot do that",
@@ -76,13 +74,6 @@ TITLES = {  # headings for the codes some refusals pass; any other code falls ba
     "Phone approval already recorded",
 }
 CODE = re.compile(r"[a-z]+(?:_[a-z0-9]+)+")
-UNSYNCED_DETAIL = ("Your change was saved, but the disk did not confirm it, so it could still be lost in a crash. Nothing "
-                   "else was done, and nothing went to your Drafts folder. Reload the draft to see where it stands "
-                   "before you act on it.")
-PLACED_UNSYNCED_DETAIL = ("Your approval was saved. We tried to put the letter in your Drafts folder, but the record of that "
-                          "try was not confirmed on disk, so it could still be lost in a crash. Nothing was sent. Reload the "
-                          "draft and check your Drafts folder. If we try again later, a letter already there is not added "
-                          "twice.")
 STYLE = console_layout.STYLE
 
 
@@ -102,15 +93,14 @@ def _load_disk(path):
 
 
 def parse_as_of(value):
-    """Aware UTC instant and day for a fixed deadline/health clock; None means capture now once."""
+    """Aware UTC instant for a fixed deadline/health clock; None means capture now once."""
     if value is None:
-        now = datetime.now(timezone.utc)
-        return now, now.date()
+        return datetime.now(timezone.utc)
     try:
         day = date.fromisoformat(value)
     except ValueError:
         raise PanelError("as_of_invalid") from None
-    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc), day
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
 
 
 def check_run_id(run_id):
@@ -177,22 +167,6 @@ def after_approve(row, ident):
     return "/review?id=" + urllib.parse.quote(ident)
 
 
-def _place_after_approve(project, config_path, ident):
-    """Draft-only placement of the one approved row. A failure is journaled and shown; it never undoes the approval.
-    Returns True when placement journaled its result but the disk did not confirm it (journal_unsynced)."""
-    try:
-        mail_drafts.place(project, mail_drafts.load_config(config_path), only_id=ident)
-    except Exception as error:  # nothing here may break the approval that already happened
-        code = error.code if isinstance(error, mail_drafts.MailDraftError) else "placement_failed"
-        if code == "journal_unsynced":  # the placement row is committed (not yet durable); a failure row would mislabel it
-            return True
-        try:
-            mail_drafts.record_failure(project, ident, code)
-        except Exception:
-            pass
-    return False
-
-
 class _Handler(http.server.BaseHTTPRequestHandler):
     server_version = "RecordsPanel"
     sys_version = ""
@@ -204,24 +178,21 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):  # request lines and bodies may carry record text or tokens
         pass
 
-    def _send(self, status, body, location=None, csp=None):
+    def _send(self, status, body, location=None):
         if self.pin is not None:  # every export page names its run and export
             body = body.replace("</main>", '<footer class="muted"><p>Run %s, export %s, exported %s.</p></footer></main>' % (
                 esc(self.pin.run_id), esc(self.pin.name), esc(self.pin.exported_at)), 1)
         # Options are set only after admission. An unadmitted request never reads reports.
         options = self.options or {}
         body = console_data_age.insert(
-            body, live=self.options is not None and getattr(self.server, "pinner") is None,
-            pin=self.pin, now=parse_as_of(options.get("as_of"))[0] if self.pin is not None else None,
+            body, pin=self.pin, now=parse_as_of(options.get("as_of")) if self.pin is not None else None,
             report_path=options.get("run_report_path"), stale_hours=getattr(self.server, "stale_hours"))
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         for k, v in SECURITY:
-            if k == "Content-Security-Policy" and csp:  # csp: /phone/enrol's own script
-                v = csp
-            elif k == "Content-Security-Policy" and self.allow_script:  # the phone tap script (A6)
+            if k == "Content-Security-Policy" and self.allow_script:  # the phone tap script (A6)
                 v += "; script-src 'self'"
             self.send_header(k, v)
         if location:
@@ -298,12 +269,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return True
 
     def _begin(self):
-        """Per-request options: in export mode a new dict pinned to one real export, so a swap of `current`
+        """Per-request options: a new dict pinned to one real export, so a swap of `current`
         during the request cannot mix two exports and shared server state is never mutated."""
         self.options, self.pin = self.server.options, None
         pinner = self.server.pinner
-        if pinner is None:
-            return True
         try:
             self.pin = pinner.pin()
         except console_snapshot.SnapshotError:
@@ -324,7 +293,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def csrf_token(self):
         """The form token; None (no form is rendered) for a read-only export without a decision journal."""
-        return None if self.pin is not None and self.server.decisions_dir is None else self.server.csrf_token
+        return None if self.server.decisions_dir is None else self.server.csrf_token
 
     def do_GET(self):
         if not self._host_ok():
@@ -334,8 +303,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if not self._begin():
             return
         if console_packets.serve(self):
-            return
-        if console_phone_enrol.serve(self):  # A6 enrolment: public key record only, with --phone-enrol-dir
             return
         if console_settings.serve(self):
             return
@@ -431,8 +398,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return fields
 
     def _post_relink(self):
-        """POST /message-links/relink: "This tie is wrong" for one message. It only queues the replacement decision (live) or
-        journals a queue-only action (journal mode); no link is appended and nothing is approved here."""
+        """POST /message-links/relink: "This tie is wrong" for one message. It only journals a
+        queue-only action; no link is appended and nothing is approved here."""
         fields = self._body()
         if isinstance(fields, int):
             return self._fail(fields)
@@ -443,19 +410,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         sha, supersedes = fields["message_sha256"], fields["supersedes"]
         if not (unmatched.HEX64.fullmatch(sha) and unmatched.HEX64.fullmatch(supersedes)):
             return self._fail(400)
-        if self.server.decisions_dir is not None:
-            if console_journal.relink(self, sha, supersedes):
-                self._send(200, console_layout.shell("Saved", "<h1>Saved</h1><p>You said this message is under the wrong "
-                           "request. A later records update may bring it back to you to choose the right one, or turn "
-                           "it down. Nothing has changed yet, and nothing is sent.</p><p><a href=\"/\">Back to Home</a></p>"))
-            return
-        try:
-            ident, _ = unmatched.queue_relink(self.server.options["project"], self.options["run_id"], sha, supersedes)
-        except ValueError as error:
-            return self._fail(409 if str(error) == "message_link_stale" else 400 if str(error) == "message_link_invalid" else 503)
-        except (approval_queue.ApprovalQueueError, OSError):
-            return self._fail(503)
-        self._send(303, "", location="/review?id=" + urllib.parse.quote(ident))
+        if console_journal.relink(self, sha, supersedes):
+            self._send(200, console_layout.shell("Saved", "<h1>Saved</h1><p>You said this message is under the wrong "
+                       "request. A later records update may bring it back to you to choose the right one, or turn "
+                       "it down. Nothing has changed yet, and nothing is sent.</p><p><a href=\"/\">Back to Home</a></p>"))
 
     def _post_edit_click(self):
         """Journal one Access-verified click for Drafts placement only; never send."""
@@ -507,10 +465,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.actor = self.server.actor
         if self.server.access_keys is not None and not self._access_actor():
             return
-        if self.server.pinner is not None:
-            journal = self.server.decisions_dir is not None
-            if (self.path == "/manual-event" and not self.server.manual_events_dir) or (self.path != "/manual-event" and not journal):
-                return self._fail(503, "read_only_export")  # no journal: nothing runs before this
+        if not (self.server.manual_events_dir if self.path == "/manual-event" else self.server.decisions_dir):
+            return self._fail(503, "read_only_export")  # no journal: nothing runs before this
         if not self._begin():
             return
         if self.path == "/approvals/edit-click-approve":
@@ -518,8 +474,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if console_phone.post(self):  # one phone tap (A6): journaled only, verified at decisions-apply
             return
         if console_packets.post(self):
-            return
-        if console_phone_enrol.post(self):  # stores one public record in --phone-enrol-dir, never journaled
             return
         if console_oversight.post(self):  # Screen F: Undo, OFF and kill only
             return
@@ -570,18 +524,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if back == "review":
                 return console_review.refuse(self, ident, EMPTY_FIELD[action], (names[2], value), choice)
             return self._fail(400, detail="%s. %s Go back and fill it in." % (EMPTY_FIELD[action], NOTHING))
-        link = None
         try:
             row = next((r for r in self.options["source"].queue_rows() if r["id"] == ident), None)
             if row is not None and row["kind"] == draft_templates.MESSAGE_LINK and action == "approve":
-                link = unmatched.choose(row, choice)  # not among the candidates -> 400 before anything changes
-                supersedes = approval_queue.link_supersedes(row)
-                if supersedes is not None and row["status"] == "pending" and self.server.decisions_dir is None:
-                    unmatched.require_current(self.server.options["project"], row["item_id"], supersedes, link)  # stale: nothing recorded
+                unmatched.choose(row, choice)  # not among the candidates -> 400 before anything changes
             elif choice is not None:
                 return self._fail(400)
-        except ValueError as error:
-            return self._fail(409 if str(error) == "message_link_stale" else 400)
+        except ValueError:
+            return self._fail(400)
         except (approval_queue.ApprovalQueueError, OSError):
             return self._fail(503)
         if (action == "edit" or (action == "approve" and not link_approve)) and not REVISION.fullmatch(fields["expected_revision"]):
@@ -599,53 +549,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     and not ask_gate.eligible(self.options["source"].ask_history(), row)):
                 return self._fail(409, "ask_review_required")
         review = after_approve(row, ident) if action == "approve" else "/review?id=" + urllib.parse.quote(ident)
-        if self.server.decisions_dir is not None:  # journal mode: validated against the snapshot, journaled, never written
-            if console_journal.queue(self, action, ident, value, row, fields.get("expected_revision"), choice):
-                self._send(303, "", location=review if back == "review" else back)
-            return
-        project, actor = self.server.options["project"], self.actor or self.server.actor
-        hook = False
-        try:
-            if action == "approve":
-                approval_queue.approve(project, ident, {"kind": "ssh", "signature": value}, choice=choice,
-                                       **({} if link_approve else {"expected_revision": int(fields["expected_revision"]),
-                                                                  "expected_body": fields["body"]}))
-                expected = {"approved"}
-                hook = True
-            elif action == "reject":
-                approval_queue.reject(project, ident, actor, value)
-                expected = {"rejected"}
-            else:
-                approval_queue.edit(project, ident, actor, value,
-                                    expected_revision=int(fields["expected_revision"]))
-                expected = {"pending"}
-            rows = {r["id"]: r for r in approval_queue.load_queue(project)}
-        except approval_queue.ApprovalQueueError as error:
-            if error.code == "approve_unsaved_text":
-                return self._approve_refused(error.code)
-            if error.code == "stale_revision":
-                return self._stale(ident)
-            if error.code == approval_queue.UNSYNCED:  # committed but not confirmed on disk: never "nothing was saved"
-                return self._fail(503, "Saved, not yet confirmed", detail=UNSYNCED_DETAIL)
-            return self._fail(ACTION_STATUS.get(error.code, 503))
-        except OSError:
-            return self._fail(503)
-        if rows.get(ident, {}).get("status") not in expected:  # never claim success from a return value alone
-            return self._fail(503)
-        if link is not None:
-            if rows[ident].get("approved_choice") != link[1]:  # only the choice the signature names is ever linked
-                return self._fail(403)
-            try:
-                unmatched.append_link(project, rows[ident]["item_id"], link[0], link[1], rows[ident]["approved_by"],
-                                      supersedes=approval_queue.link_supersedes(rows[ident]))  # only the signed evidence's own fingerprint
-            except ValueError as error:
-                return self._fail(409 if str(error) in ("message_link_conflict", "message_link_stale") else 503)
-            except OSError:
-                return self._fail(503)
-        if hook and self.server.mail_drafts_config and rows[ident].get("kind") not in draft_templates.NON_MAIL_KINDS:
-            if _place_after_approve(project, self.server.mail_drafts_config, ident):  # never a plain success redirect
-                return self._fail(503, "Approved. The copy in Drafts is not confirmed yet", detail=PLACED_UNSYNCED_DETAIL)
-        self._send(303, "", location=review if back == "review" else back)
+        # validated against the snapshot and journaled; the next records update applies it
+        if console_journal.queue(self, action, ident, value, row, fields.get("expected_revision"), choice):
+            self._send(303, "", location=review if back == "review" else back)
 
 
 def _access_cfg(public_origin, access_config, access_keys):
@@ -698,15 +604,15 @@ def _check_backup_alerts_dir(path, *write_locations):
     return real
 
 
-def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, as_of=None,
-                 timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, public_origin=None,
-                 access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None, export_root=None,
+def build_server(export_root, run_id, *, actor, port=0, run_report_path=None, as_of=None,
+                 timers=DEFAULT_TIMERS, system=True, public_origin=None,
+                 access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None,
                  decisions_dir=None, access_keys=None, analysis_root=None, flock_store=None, backup_alerts_dir=None,
-                 stale_hours=console_data_age.DEFAULT_STALE_HOURS, phone_enrol_dir=None):
+                 stale_hours=console_data_age.DEFAULT_STALE_HOURS):
     """Unstarted loopback-only server; the caller serves and closes it.
 
-    export_root (DFGL-16A) with run_id "auto" serves the one real export DIR/current points at, pinned per request.
-    decisions_dir (DFGL-16B, needs export_root) journals decisions there instead of refusing every POST.
+    export_root (DFGL-16A), with run_id "auto", holds the one real export that DIR/current points at, pinned per request.
+    decisions_dir (DFGL-16B) journals decisions there; without it every POST is refused.
     A public_origin always requires access_config and an owner-only JWKS file (access_keys).
     Each public GET and every POST needs a verified signature. Only the public Host can POST in this mode.
     The verified email identifies the decision's actor.
@@ -715,22 +621,16 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     check_actor(actor)
     parse_as_of(as_of)
     _check_stale_hours(stale_hours)
-    if decisions_dir is not None and export_root is None:
-        raise PanelError("journal_needs_export")
-    if export_root is not None:
-        try:
-            console_export._check_dir(export_root)
-        except console_export.ExportError:
-            raise PanelError("export_mode_invalid") from None
-        try:
-            if decisions_dir is not None:
-                console_journal.check_dir(decisions_dir, export_root)
-        except ValueError:
-            raise PanelError("decisions_dir_invalid") from None
-        if project is not None or run_id != "auto" or mail_drafts_config:
-            raise PanelError("export_mode_invalid")
-        project = export_root
-    elif project is None or run_id == "auto":
+    try:
+        console_export._check_dir(export_root)
+    except console_export.ExportError:
+        raise PanelError("export_mode_invalid") from None
+    try:
+        if decisions_dir is not None:
+            console_journal.check_dir(decisions_dir, export_root)
+    except ValueError:
+        raise PanelError("decisions_dir_invalid") from None
+    if run_id != "auto":
         raise PanelError("export_mode_invalid")
     if type(port) is not int or not 0 <= port <= 65535:
         raise PanelError("port_invalid")
@@ -739,36 +639,27 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     except ValueError:
         raise PanelError("public_origin_invalid") from None
     try:
-        manual_events_dir = console_manual_events.check_manual_events_dir(manual_events_dir, project)
+        manual_events_dir = console_manual_events.check_manual_events_dir(manual_events_dir, export_root)
     except ValueError:
         raise PanelError("manual_events_dir_invalid") from None
     if analysis_root is not None:
-        try:  # read-only input: it may overlap no enabled console write location (project, export, journal, manual events, meetings)
-            analysis_root = console_findings.check_root(analysis_root, project, export_root, decisions_dir, manual_events_dir, meetings_dir)
+        try:  # read-only input: it may overlap no enabled console write location (export, journal, manual events, meetings)
+            analysis_root = console_findings.check_root(analysis_root, export_root, decisions_dir, manual_events_dir, meetings_dir)
         except ValueError:
             raise PanelError("analysis_root_invalid") from None
     if flock_store is not None:
         try:  # read-only input: it may not be, hold or sit inside any enabled console write location
-            flock_store = console_redactions.check_store(flock_store, project, export_root, decisions_dir, manual_events_dir, meetings_dir)
+            flock_store = console_redactions.check_store(flock_store, export_root, decisions_dir, manual_events_dir, meetings_dir)
         except ValueError:
             raise PanelError("flock_store_invalid") from None
     if backup_alerts_dir is not None:
         try:
-            backup_alerts_dir = _check_backup_alerts_dir(backup_alerts_dir, project, export_root, decisions_dir, manual_events_dir, meetings_dir)
+            backup_alerts_dir = _check_backup_alerts_dir(backup_alerts_dir, export_root, decisions_dir, manual_events_dir, meetings_dir)
         except ValueError:
             raise PanelError("backup_alerts_dir_invalid") from None
-    if phone_enrol_dir is not None:  # A6: journal mode only; its own 0700 directory, apart from every other location
-        try:
-            if decisions_dir is None:
-                raise ValueError
-            phone_enrol_dir = console_phone_enrol.phone_enrol.check_dir(
-                phone_enrol_dir, project, export_root, decisions_dir, manual_events_dir, meetings_dir, analysis_root,
-                flock_store, backup_alerts_dir)
-        except ValueError:
-            raise PanelError("phone_enrol_dir_invalid") from None
     access_cfg = _access_cfg(public_origin, access_config, access_keys)
     _check_access_keys(access_keys, access_cfg)
-    try:  # journal mode keeps one form token across restarts (G card 54); otherwise a new one each start
+    try:  # a journal keeps one form token across restarts (G card 54); otherwise a new one each start
         csrf_token = console_journal.form_token(decisions_dir) if decisions_dir is not None else secrets.token_urlsafe(32)
     except (console_journal.JournalError, OSError):
         raise PanelError("form_token_unusable") from None
@@ -781,39 +672,41 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     server.manual_event_key = secrets.token_urlsafe(32)
     server.actor = actor
     server.manual_events_dir = manual_events_dir
-    server.mail_drafts_config = mail_drafts_config
     server.meetings_dir = meetings_dir
-    server.options = {"project": os.path.abspath(project), "run_id": run_id, "run_report_path": run_report_path,
-                      "as_of": as_of, "timers": tuple(timers), "system": system,
-                      "source": console_snapshot.LiveSource(os.path.abspath(project))}
-    server.pinner = console_snapshot.Pinner(os.path.abspath(project)) if export_root is not None else None
+    server.options = {"project": os.path.abspath(export_root), "run_id": run_id, "run_report_path": run_report_path,
+                      "as_of": as_of, "timers": tuple(timers), "system": system}
+    server.pinner = console_snapshot.Pinner(os.path.abspath(export_root))
     setattr(server, "stale_hours", stale_hours)
     server.decisions_dir = decisions_dir
     server.analysis_root = analysis_root
     server.flock_store = flock_store  # its own attribute: not among the options every page gets
     server.backup_alerts_dir = backup_alerts_dir  # likewise: read only by /health, never written
-    server.phone_enrol_dir = phone_enrol_dir  # public enrolment records only; never the export or the journal
-    server.phone_enrol_key = secrets.token_bytes(32)  # binds each enrol challenge to this console process
     return server
 
 
 # ---- command line ------------------------------------------------------------------------------------
 
+class _Gone(argparse.Action):
+    """An option of the console that opened the project folder: the start stops here, before anything is opened."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        parser.exit(2, "%s: %s is gone: the console only opens an exported copy (--export-root DIR --run-id auto) and "
+                       "saves decisions in --decisions-dir J\n" % (parser.prog, self.option_strings[0]))
+
+
 def panel_parser():
     parser = argparse.ArgumentParser(
         prog="records panel", description="Private local records dashboard; sends nothing.",
         epilog="Documentation: docs/RECORDS-ADMIN-PANEL.md")
-    parser.add_argument("--project")
+    for option in ("--project", "--mail-drafts-config", "--phone-enrol-dir"):
+        parser.add_argument(option, action=_Gone, nargs="?", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--export-root", metavar="DIR",
-                        help="serve the one real export DIR/current points at (use --run-id auto); read-only, no --project")
+                        help="serve the one real export DIR/current points at (use --run-id auto); read-only")
     parser.add_argument("--decisions-dir", metavar="J",
-                        help="with --export-root: journal each decision in J (absolute, 0700, outside DIR) for the next apply")
+                        help="journal each decision in J (absolute, 0700, outside DIR) for the next apply")
     parser.add_argument("--analysis-root", metavar="ROOT", help="read-only analysis root: adds /findings/review (finding review); never written here")
     parser.add_argument("--flock-store", metavar="STORE", help="read-only private Flock store: adds /redactions (redactions waiting for sign-off); never written here")
     parser.add_argument("--backup-alerts-dir", metavar="DIR", help="read-only host folder into which the unit of the daily backup writes (RUNTIME_DIR/backup): /health shows its last run; never written here")
-    parser.add_argument("--phone-enrol-dir", metavar="DIR",
-                        help="with --decisions-dir: adds /phone/enrol, which stores each new phone passkey's PUBLIC "
-                             "record in DIR (absolute, 0700, apart from every other location); trusts nothing")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-report")
     parser.add_argument("--meetings-dir", metavar="DIR", help="read-only campaign directory for calendar meetings")
@@ -823,8 +716,6 @@ def panel_parser():
     parser.add_argument("--actor", help="operator label for Reject and Edit (not authenticated identity)")
     parser.add_argument("--timer-unit", action="append", help="systemd user timer to report (repeatable)")
     parser.add_argument("--no-system", action="store_true", help="skip timer and disk checks")
-    parser.add_argument("--mail-drafts-config", metavar="FILE",
-                        help="owner-only mailbox config: after Approve, place that one draft in the Drafts folder")
     parser.add_argument("--access-config", metavar="FILE",
                         help="owner-only JSON {aud,email,team_domain}; required with --public-origin")
     parser.add_argument("--access-keys", metavar="FILE",
@@ -852,13 +743,10 @@ def main(argv=None):
     try:
         args.export_root = export_root_from_cwd(args.export_root, os.getcwd())
         check_run_id(args.run_id)
-        if args.decisions_dir is not None and args.export_root is None:
-            raise PanelError("journal_needs_export")
-        if (args.project is None) == (args.export_root is None) or (args.export_root is not None and (
-                args.run_id != "auto" or args.mail_drafts_config)):
+        if args.export_root is None or args.run_id != "auto":
             raise PanelError("export_mode_invalid")
         try:
-            console_manual_events.check_manual_events_dir(args.manual_events, args.project or args.export_root)
+            console_manual_events.check_manual_events_dir(args.manual_events, args.export_root)
         except ValueError:
             raise PanelError("manual_events_dir_invalid") from None
         if not args.actor:
@@ -869,31 +757,25 @@ def main(argv=None):
             except ValueError:
                 raise PanelError("public_origin_invalid") from None
         access = _access_cfg(args.public_origin, args.access_config, args.access_keys)
-        if args.mail_drafts_config:
-            try:
-                mail_drafts.load_config(args.mail_drafts_config)
-            except mail_drafts.MailDraftError:
-                raise PanelError("mail_drafts_config_invalid") from None
         if not 1 <= args.port <= 65535:
             raise PanelError("port_invalid")
-        server = build_server(args.project, args.run_id, actor=args.actor, port=args.port,
+        server = build_server(args.export_root, args.run_id, actor=args.actor, port=args.port,
                               run_report_path=args.run_report,
-                              timers=timers, system=not args.no_system, mail_drafts_config=args.mail_drafts_config,
+                              timers=timers, system=not args.no_system,
                               public_origin=args.public_origin,
                               access_config=access, manual_events_dir=args.manual_events, meetings_dir=args.meetings_dir,
-                              export_root=args.export_root, decisions_dir=args.decisions_dir, access_keys=args.access_keys,
+                              decisions_dir=args.decisions_dir, access_keys=args.access_keys,
                               analysis_root=args.analysis_root, flock_store=args.flock_store,
-                              backup_alerts_dir=args.backup_alerts_dir,
-                              phone_enrol_dir=args.phone_enrol_dir)
+                              backup_alerts_dir=args.backup_alerts_dir)
     except PanelError as error:
         print(error.code, file=sys.stderr)
-        return 2 if error.code.endswith(("_invalid", "_required", "_unused", "_needs_export")) else 1
+        return 2 if error.code.endswith(("_invalid", "_required", "_unused")) else 1
     except OSError:
         print("panel_start_failed", file=sys.stderr)
         return 1
     print(f"Records dashboard on http://127.0.0.1:{server.server_address[1]}/ (loopback only). Nothing is sent."
           + (" Public origin: " + args.public_origin if args.public_origin else ""), flush=True)
-    if args.export_root and os.environ.get("INVOCATION_ID"):
+    if os.environ.get("INVOCATION_ID"):
         from .golive_adapt_host_console import log_panel_source
 
         log_panel_source(__spec__)

@@ -1,7 +1,7 @@
 """Apply the console decision journal to the live project inside the records run (DFGL-16C).
 
 ``records decisions-apply --project P --from-journal FILE|-`` runs in the container under the run's lock. Each journal entry
-(DFGL-16B) goes through the one existing function the same organizer action calls on the live console: the approval queue,
+(DFGL-16B) goes through the one existing function that organizer action has on the project: the approval queue,
 the packet writer or the public-updates oversight writer. Those functions still verify G's signature, enforce transitions and
 revisions on the live project; one ``delegated_tie_batch`` entry instead files the first message ties of one batch G approved
 in one message (AGE-2432, ``approval_queue.delegate_ties``), never anything outbound. Every final outcome is receipted in
@@ -21,7 +21,6 @@ from pathlib import Path
 
 from . import approval_queue as aq, console_journal as cj, console_ocr, draft_templates, ocr_review, public_packets as pp, public_updates as pu
 from .run_stages import LedgerBusy, ledger_ro
-from .console_oversight import _journal_actor
 from .outcomes import unmatched
 
 FILE = "decisions-applied.jsonl"
@@ -103,6 +102,18 @@ def _receipt(project, ident, outcome, base=None):
 def _link_choice(project, ident, entry):
     row = next((r for r in aq.load_queue(project) if r["id"] == ident), None)
     return unmatched.choose(row, entry.get("choice")) if row and row["kind"] == draft_templates.MESSAGE_LINK else None
+
+
+def _journal_actor(label):
+    """Fit any panel-accepted actor label to the journal's stricter actor syntax.
+
+    The panel allows any printable label up to 80 characters (e.g. "Graham (operator)");
+    the journal allows [A-Za-z0-9 ._@-], 64 characters. Disallowed characters become "-"
+    so the label stays recognisable and Undo/OFF/kill never fail on the label alone.
+    """
+    text = re.sub(r"[^A-Za-z0-9 ._@-]", "-", str(label)).strip()
+    text = re.sub(r"^[^A-Za-z0-9]+", "", text)[:64]
+    return text or "console"
 
 
 def _append_link(project, ident, link):  # as the console does after a message-link approve; the mail-draft placement hook is not run

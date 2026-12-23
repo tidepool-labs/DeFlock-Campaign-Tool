@@ -1,7 +1,7 @@
 """GET /next-steps: "Drafts and next steps", the suggested posts, website updates and follow-up letters.
 
 Reads the approval queue; its forms post to the approval routes of admin_panel. See docs/RECORDS-NEXT-STEPS.md."""
-from . import approval_queue, console_layout, console_snapshot
+from . import approval_queue, console_layout
 from .outcomes.reading import esc
 
 PATHS = ("/next-steps",)
@@ -28,8 +28,7 @@ def _diag(code):
     return {"state": "unavailable", "code": code}
 
 
-def _load_queue(project, source=None):
-    source = source or console_snapshot.LiveSource(project)
+def _load_queue(source):
     try:
         rows = source.queue_rows()
     except approval_queue.ApprovalQueueError as error:
@@ -47,15 +46,6 @@ def _load_queue(project, source=None):
                     pass
             drafts.append(row)
     return {"state": "ok", "drafts": drafts}
-
-
-def _source_note(name, source):
-    state = source.get("state")
-    if state == "ok":
-        return ""
-    if state == "not_configured":
-        return '<p class="diag" role="status">' + esc(name) + ": not configured.</p>"
-    return '<p class="diag" role="status">' + esc(name) + ": unavailable (" + esc(source.get("code")) + ").</p>"
 
 
 def approval_fields(row):
@@ -110,8 +100,8 @@ def render_next_steps(model, *, csrf_token=None):
         out.append('<section class="task-list" id="%s"><h2>%s</h2>%s</section>' % (
             ident, esc("%s: %d waiting" % (STEP_TITLES[kind], pending)), "".join(cards)))
     if not ok:
-        out.append('<details class="tech"><summary>Technical details</summary>%s</details>' % _source_note(
-            "Approval queue", q))
+        out.append('<details class="tech"><summary>Technical details</summary><p class="diag" role="status">Approval queue: '
+                   'unavailable (%s).</p></details>' % esc(q.get("code")))
     out.append(console_layout.run_details("<p>%s</p>" % esc(
         "Live: a decision is recorded only; nothing is sent or published." if csrf_token is not None
         else "Static copy: decisions are not available here.")))
@@ -215,7 +205,6 @@ def _step_card(d, number, approved_word, token):
 
 
 def serve(handler):
-    options = handler.options
-    handler._send(200, render_next_steps({"queue": _load_queue(options["project"], options["source"])},
+    handler._send(200, render_next_steps({"queue": _load_queue(handler.options["source"])},
                                          csrf_token=handler.csrf_token()))
     return True

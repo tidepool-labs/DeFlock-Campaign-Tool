@@ -18,7 +18,7 @@ from unittest import mock
 from campaign_tool.records import console_export, console_journal, console_ocr, console_page_document as doc
 from campaign_tool.records.extraction_ledger import ensure_schema
 from campaign_tool.records.ledger import store
-from tests.records.export_console import console_for
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_console_documents import H1, H2, RUN, build, put
 
@@ -42,7 +42,7 @@ class DocumentPlainWords(unittest.TestCase):
             db.executemany("INSERT INTO page_state(original_sha256, page_no, method, status, needs_visual_review, "
                            "confidence, derivative_sha256) VALUES (?, ?, ?, ?, 1, ?, ?)", [
                 (H1, 1, "local-ocr-3", "partial", 47, H1), (H1, 2, "local-ocr-3", "partial", 93, H1)])
-        server = console_for(self)(self.project, RUN, actor="op", system=False)
+        server = serve_export(self.project, RUN, actor="op", system=False)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -219,8 +219,6 @@ class DocumentPlainWords(unittest.TestCase):
                 self.assertNotIn('class="task-primary"', other)
                 self.assertNotIn("scanned pages", visible_text(other[other.index("<main"):]))
                 self.assertNotIn(doc.UNREADABLE, other)
-                live = {"project": self.project, "source": mock.Mock(snapshot=False)}  # the project folder says it too
-                self.assertEqual(doc._ocr(live, H1, doc._ledger(self.project, H1, doc.PAGES), "ocr_unreviewed"), (None, doc.UNREADABLE))
 
 
 TEXT_ROUTE = doc.TEXT_ROUTES["ocr_unreviewed"]

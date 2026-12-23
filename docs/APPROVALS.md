@@ -147,11 +147,9 @@ calculated) and `State: pending-approval`. Nothing is sent.
   signature path above is unchanged and stays the fallback. Removing the phone line (lost phone)
   makes its approvals unverified, as for any removed key.
 - Phone enrolment (A6, attended; follow the enrolment packet kept with the go-live sitting records,
-  not this file): `records panel ... --decisions-dir J --phone-enrol-dir E` adds `/phone/enrol`
-  (E is an absolute, owner-only 0700 directory apart from the export, J and every other console
-  location). On the console's public address the page asks the phone for a new passkey (ES256,
-  user verification required, attestation none) and stores only its **public** record as one 0600
-  file in E, then shows the key fingerprint. `records phone-key line --from FILE --principal NAME
+  not this file): the console page that asked a phone for a new passkey is gone. An enrolment record
+  holds only the **public** part of a passkey (ES256, user verification required, attestation none),
+  one 0600 file. `records phone-key line --from FILE --principal NAME
   [--valid-days N]` (default 365, at most 400) checks that record again and prints one trust line
   limited to `namespaces="deflock-phone-approval"` with a `valid-before` date, plus the fingerprint.
   Nothing writes the trust file: the line is added by hand at the sitting, only after G confirms the
@@ -244,8 +242,7 @@ there is no SMTP call in `campaign_tool/records/mail_drafts.py`. Sending is a se
   `exact_request_invalid`, exit 1, code-only stderr, checked before argparse can print usage. The queue's shared
   lock is held from that check until the Drafts append is journaled, so an edit, approval or cancellation
   meanwhile waits (then `queue_busy`) and the placed text is always the revision that was checked.
-  `records panel ... --mail-drafts-config FILE` places the one draft right after a successful Approve; a
-  placement failure is shown on the page and never undoes the approval.
+  The console places nothing itself; what a placement ended with is shown on the letter's page.
 - The draft is threaded (`In-Reply-To`, `References`, `To` from `Reply-To`/`From`) when the ledger links the
   received item to a stored agency message; otherwise it is placed unthreaded, `To` empty, and the page says
   why. A thread is never guessed from subject text.

@@ -786,15 +786,6 @@ def _fail_all(journal, todo, summary, code, now):
     return summary
 
 
-def record_failure(project, queue_id, code, *, now=None):
-    """Journal a placement failure (for example a refused config) for one approved row; sends nothing."""
-    now = now or _now()
-    rows = [r for r in approval_queue.load_queue(project) if r["id"] == queue_id and r["status"] == "approved"
-            and r["kind"] not in draft_templates.NON_MAIL_KINDS]
-    with _Journal(project, True) as journal:
-        journal.append([_row(r, "failed", now, code=str(code)[:80]) for r in rows])
-
-
 # ---- command line --------------------------------------------------------------------------
 
 def main(argv=None):
