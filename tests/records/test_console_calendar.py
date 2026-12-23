@@ -822,9 +822,9 @@ class Calendar(unittest.TestCase):
 
 
 class Command(unittest.TestCase):
-    def test_it_lists_what_the_project_itself_holds_and_leaves_nothing_behind(self):
+    def test_it_lists_what_the_project_itself_holds(self):
         """`records calendar` reads no copy: the letters, those already sent, the update packets and the reminder settings are
-        the project's own. It makes no file, not even the packets' lock file, which a backup leaves out."""
+        the project's own. The one file it makes is the packets' empty lock file, where a backup left it out: it waits for a writer."""
         project = Path(self.enterContext(tempfile.TemporaryDirectory()))
         build(project, [row("alpha-pd", "R-1")])
         for name, day in (("waits", "2026-11-12"), ("is-sent", "2026-11-13")):
@@ -842,7 +842,7 @@ class Command(unittest.TestCase):
                     mock.patch.object(cc, "datetime", wraps=datetime) as clock:
                 clock.now.return_value = NOW
                 self.assertEqual(cc.main(), 0)
-            self.assertEqual(sorted(project.rglob("*")), before)
+            self.assertEqual(sorted(project.rglob("*")), sorted({*before, project / public_packets.LOCK}))
             return out.getvalue().splitlines()
 
         lines = said()

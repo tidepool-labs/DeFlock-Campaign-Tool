@@ -761,16 +761,6 @@ def render(model, today, first):
 
 # ---- panel seam and CLI ------------------------------------------------------------------------------
 
-def _packets(project, now):
-    """The project's update packets. Their reader makes the lock file where there is none (a backup leaves it out); this
-    command writes nothing, so without that file it reads the journal as it stands."""
-    if os.path.lexists(os.path.join(project, public_packets.LOCK)):
-        return public_packets.pending(project, now)
-    rows = public_packets.fold(public_packets._Locked(project).events()).values()
-    return [{**public_packets._view(r, now), "request_id": r["packet"].get("request_id"),
-             "expires_at": public_packets._iso(r["proposed_ts"] + public_packets.EXPIRY_SECONDS)} for r in rows]
-
-
 def _project_source(project):
     """What ``records calendar`` asks of the project itself. The pages ask an exported copy, which never has the reminder
     settings (``snapshot``)."""
@@ -779,7 +769,7 @@ def _project_source(project):
         queue_rows=lambda: approval_queue.load_queue(project),
         ask_history=lambda: None,  # says whose turn a letter is; no date comes from it
         send_results=lambda: mail_send.results(project, strict=True),
-        packets_pending=lambda now: _packets(project, now))
+        packets_pending=lambda now: public_packets.pending(project, now))
 
 
 def serve(handler):
