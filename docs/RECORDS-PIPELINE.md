@@ -9,8 +9,6 @@ import a campaign, enable a timer, contact a portal, or publish content.
 
 - `campaign_tool/records/gates/validate_findings.py`: existing source-bound gate.
 - `reconcile_coverage.py`: exact-hash inventory versus prior digest declarations.
-- `collect_reviews.py`: preserves canonical receipts; never manufactures approvals.
-- `batch_report.py`: digest declarations and finding gate status.
 - The existing 23 finding-gate tests, copied byte-for-byte without assertion changes.
 - New synthetic starter, package integration, and public-tree scan tests.
 - Python 3.11/3.12/3.13 CI, offline unit tests and a conservative credential scan.
@@ -41,7 +39,7 @@ no credentials, and synthetic data only.
 
 All operands below are operator-provided private paths. None belongs in Git.
 Use an owner-only batch directory and `umask 077`. Reports contain private
-locators; never serve them on a public route. All four gate commands now atomically replace report files with mode 0600,
+locators; never serve them on a public route. Both gate commands atomically replace report files with mode 0600,
 reject symlink targets/ancestors, and never modify a linked target inode. Keep
 parent directories owner-controlled. Multi-file report sets are not transactional.
 
@@ -49,15 +47,12 @@ parent directories owner-controlled. Multi-file report sets are not transactiona
 python3 -m campaign_tool.records validate-findings "$FINDINGS" \
   --reviews "$REVIEWS" --check-files --require-ready --output "$REPORT"
 python3 -m campaign_tool.records reconcile-coverage "$BATCH" --output "$COVERAGE"
-python3 -m campaign_tool.records collect-reviews "$BATCH"
-python3 -m campaign_tool.records batch-report "$BATCH" --output "$REPORT" \
-  --require-agency synthetic-north --require-agency synthetic-south
 ```
 
-`--require-agency` is repeatable campaign configuration. No pilot agencies are
-implied by default. Existing JSON/JSONL schemas, hash bindings and classifications
-are preserved. `batch_report` now supports package-relative imports as well as
-direct-script use. Engine adaptations share secure output writing and collection-level
+`--reviews` takes a list of reviews, or an object with `reviews` and `collection_errors`. Anything
+in `collection_errors` but an empty list blocks every finding with `review_collection_failed`, so a
+review that could not be read never counts as absent. Existing JSON/JSONL schemas, hash bindings
+and classifications are preserved. Engine adaptations share secure output writing and collection-level
 duplicate-ID rejection; source and adapted hashes are retained in the import manifest.
 `validate-findings --require-ready` retains its nonzero exit for blocked or empty
 finding sets. Coverage counts and author-declared full review are not independent
@@ -97,8 +92,8 @@ issues. This PR is not merge-ready until corrections and regression tests pass:
 1. Existing permissive report files retain their modes, and direct output writes
    can follow symlinks. Use owner-only output directories; do not operate this
    candidate on private records until secure report writes are implemented.
-2. The batch report lacks the validator CLI's duplicate-finding-ID protection;
-   its ready counts must not be used as a publication authorization.
+2. The batch report (removed since) lacked the validator CLI's duplicate-finding-ID
+   protection; its ready counts could not be used as a publication authorization.
 3. The conservative scan misses compact JSON credential assignments and some
    punctuated values. A clean scan is not a complete credential clearance.
 4. Eight inherited negative gate tests can pass on the unrelated missing-byte-
@@ -110,9 +105,10 @@ No corpus processing or production deployment was performed with this candidate.
 ## Reconciliation and approved corrections
 
 The initial review findings above are retained as audit history. Corrections now
-include descriptor-relative private output writes, batch-wide duplicate-ID
-rejection (including cross-agency collisions), compact/punctuated credential
-detection, and supplemental positive-baseline tests with exact rejection reasons.
+include descriptor-relative private output writes, duplicate-ID rejection within
+one findings file (the check across agencies left with the batch report),
+compact/punctuated credential detection, and supplemental positive-baseline tests
+with exact rejection reasons.
 The original 23 gate tests remain byte-for-byte intact. CI installs the intake
 test requirements only when that separate slice is present. Final independent
 review and CI results are recorded on the PR, not implied by this description.

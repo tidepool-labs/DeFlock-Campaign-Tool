@@ -18,20 +18,6 @@
       "identical_bytes": false
     },
     {
-      "source_relative_path": "gates/collect_reviews.py",
-      "source_sha256": "4e7d039cb6a84016d82a5d85b6be267c8ecbf037e671bd200af4adae8819053c",
-      "engine_path": "campaign_tool/records/gates/collect_reviews.py",
-      "engine_sha256": "a11f4dab1f7aeed3b8f12bdf0a438478c3b99571695300a8dbf5b88c5db08844",
-      "identical_bytes": false
-    },
-    {
-      "source_relative_path": "gates/batch_report.py",
-      "source_sha256": "b67e675d9d1dd7590c275828e7a53a46ef3b93fefc2b9fea5b3866b53fe2ec08",
-      "engine_path": "campaign_tool/records/gates/batch_report.py",
-      "engine_sha256": "614db0bbb4809cca6cb15f1f506c2c63d828c599b49e994255242b63f43fd8f3",
-      "identical_bytes": false
-    },
-    {
       "source_relative_path": "gates/tests/test_gate.py",
       "source_sha256": "664534899b0a658c37053646f5bc15f1214265d6e29ffe8060b61c7c867bba3e",
       "engine_path": "campaign_tool/records/gates/tests/test_gate.py",

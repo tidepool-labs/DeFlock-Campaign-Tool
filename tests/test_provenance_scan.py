@@ -1,5 +1,4 @@
 """Synthetic adversarial cases for narrow provenance-only scan approvals."""
-import copy
 import hashlib
 import json
 from pathlib import Path
@@ -264,7 +263,7 @@ class ImportPinGuidanceTests(unittest.TestCase):
                 self.expected[entry["engine_path"]] = name
 
     def test_guidance_maps_every_manifest_engine_path(self):
-        self.assertEqual(len(self.expected), 9)
+        self.assertEqual(len(self.expected), 7)
         self.assertEqual(guidance_rows(self.agents), self.expected)
         self.assertEqual(guidance_problems(self.agents, self.expected), [])
 

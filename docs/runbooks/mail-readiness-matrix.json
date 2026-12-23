@@ -58,9 +58,9 @@
     },
     "S6": {
       "purpose": "Adoption dry run on a frozen -TEST copy",
-      "tools": [{"name":"adoption TEST verifier","status":"EXECUTABLE","path":"scripts/verify_adoption_test.py","argv":["python3","-B","scripts/verify_adoption_test.py","--test-root","</private/frozen-TEST>","--config","</private/owner-only-adoption.json>","--receipt","</private/new-test-receipt.json>","--dry-run-only"],"owner":"operator","prerequisite":"reviewed engine pin"}],
+      "tools": [{"name":"adoption dry run","status":"EXECUTABLE","path":"campaign_tool/records/mail_adoption.py","argv":["python3","-m","campaign_tool.records","adopt-mail","--root","</private/frozen-TEST/processing-v1>","--mail-history","</private/frozen-TEST/mail-history>","--config","</private/owner-only-adoption.json>"],"owner":"operator","prerequisite":"reviewed engine pin"}],
       "gate_evidence": {"required":true,"status":"UNSUPPLIED","owner":"custodian","prerequisite":"frozen TEST copy, engine pin and owner-only config","what":"Pinned engine and frozen snapshot plus processing-v1; expected coded-gap histogram and explained drift"},
-      "backup_receipt": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"TEST copy receipt","what":"TEST copies only; receipt outside the fixture"},
+      "backup_receipt": {"required":true,"status":"UNSUPPLIED","owner":"operator","prerequisite":"TEST copy receipt","what":"TEST copies only"},
       "rollback_rehearsal": {"required":false,"status":"NOT_APPLICABLE","owner":"operator","prerequisite":"dry-run-only","what":"No apply; live root untouched"},
       "authority": {"required":true,"status":"MET","owner":"operator","prerequisite":"operator admission","what":"Offline TEST qualification only; no live activation"}
     },

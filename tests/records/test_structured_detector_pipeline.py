@@ -188,7 +188,7 @@ class StructuredPipelineTests(unittest.TestCase):
         self.assertEqual(entry["hit_count"], 0)
 
     def test_malformed_join_evidence_is_bounded(self):
-        for value in ('[' * 1500 + ']' * 1500, 'x' * 20000, 'null', '[]'):
+        for value in ('[' * 1500 + ']' * 1500, '[' * 16000, 'x' * 20000, 'null', '[]', '{"source_sha256":[]}'):
             args, con = self.prepare()
             con.execute("UPDATE joins SET evidence=?", (value,))
             with self.assertRaises(ContractError):
@@ -261,7 +261,7 @@ class StructuredPipelineTests(unittest.TestCase):
         self.assertEqual(args["normalized"]["units"][0]["record"]["locator"], {"row": 1})
 
     def test_malformed_oversize_and_nonfinite_inputs_fail_closed(self):
-        for mutation in ("oversize", "nan", "malformed", "deep"):
+        for mutation in ("oversize", "nan", "malformed", "unnamed", "deep"):
             args, _ = self.prepare()
             if mutation == "oversize":
                 args["normalized"]["units"] *= 5001
@@ -269,6 +269,8 @@ class StructuredPipelineTests(unittest.TestCase):
                 args["config"]["bad"] = float("nan")
             elif mutation == "malformed":
                 args["normalized"]["units"] = [None]
+            elif mutation == "unnamed":
+                args["normalized"]["units"][0]["source"]["unit_id"] = []
             else:
                 nested = {}
                 args["config"]["deep"] = nested
