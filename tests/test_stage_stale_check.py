@@ -98,6 +98,16 @@ class StaleCheckTest(unittest.TestCase):
                 self.series(2, start=1, extract=('ok', 4, 0))
                 self.assertEqual(self.run_check()[0], 0)
 
+    def test_a_stage_that_a_report_of_the_window_lacks_is_not_judged(self):
+        for lacks, alerts in ((None, ["stale:delta"]), (2, []), (0, [])):  # all eight; the newest has six; the oldest, after an undo
+            with self.subTest(lacks=lacks):
+                for index in range(3):
+                    rep = report(index, delta=("ok", 5, 0))
+                    if index == lacks:
+                        rep["stages"] = [s for s in rep["stages"] if s["name"] not in ("delta", "digest_gates")]
+                    self.put(rep)
+                self.assertEqual(self.ids(self.run_check()[1]), alerts)
+
     def test_last_produced_and_window_ids(self):
         self.put(report(0, portal=('ok', 1, 1)))
         self.series(3, start=1, portal=('warn', 3, 0, 'PORTAL_RATE_LIMITED'))

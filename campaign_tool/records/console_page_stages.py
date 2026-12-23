@@ -141,6 +141,8 @@ def _why(row):
         row.get("last_proven_run") and type(after) is int and after > 0) else ""
     if row.get("state") == "not proven":
         return last.strip() or "It has not passed in any real update yet."
+    if row.get("state") == "not reported" and last:  # an update without this stage came after its last proof
+        return "The last real update did not check it." + last
     return WHY.get(row.get("state"), "It did not pass its check.") + last
 
 

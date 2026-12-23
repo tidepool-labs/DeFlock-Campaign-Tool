@@ -463,9 +463,10 @@ Run report
 
 `schemas/records-run-report-v1.json`, validated by
 `campaign_tool.records.run_report.validate_run_report` before every write.
+It holds only enums, counts, codes and timestamps.
 A run writes eight stages. Every reader also takes a report with exactly sync,
 adoption, portal, extract, outputs and notify, in that order, and no other list.
-It holds only enums, counts, codes and timestamps. The orchestrator writes it
+The orchestrator writes the report
 with the notify stage `skipped` / `NOTIFY_PENDING`. The notify step then
 sets that stage to `ok`, or to `fail` with `NOTIFY_<REASON>` and
 `notify_failed: true`, and extends `finished_at` to cover the notify step. A

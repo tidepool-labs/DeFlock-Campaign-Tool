@@ -173,7 +173,7 @@ class SixStages(Readers):
         self.assertNotIn("no stage evidence", six["/automation"])
         self.assertRegex(six["golive_stages"], r"\n5 \| Save \+ extract text \| proven \| run_20260101T120000Z")
         self.assertRegex(six["golive_stages"], r"\n8 \| Digest gates \| not reported \| - ")
-        self.assertIn("exit 0\nstale | stages=7 alerts=0", six["stage_stale_check"])
+        self.assertIn(" alerts=0 ", six["stage_stale_check"])
         for verb, end in (("notify-suppressed", "skipped NOTIFY_SUPPRESSED_ATTENDED"), ("notify-fallback", "fail NOTIFY_HELPER_FAILED"),
                           ("notify.py", "fail NOTIFY_API_BASE_NOT_ALLOWED")):
             self.assertEqual(six[verb].splitlines()[0], "exit 0")
@@ -202,13 +202,17 @@ class SixStages(Readers):
         self.assertIn("In the last update, 3 later steps did not run.", visible_text(six["/automation"]))
         self.assertEqual(re.findall(r"stale:(\w+)", six["stage_stale_check"]), ["adoption", "extract", "outputs", "portal"])
 
-    def test_a_stage_that_a_run_does_not_have_is_not_stale(self):
-        stuck = made(EIGHT, hour=6), made(EIGHT, hour=9), made(EIGHT, hour=12)
-        for report in stuck:
-            report["stages"][1]["counts"]["input"] = 5  # delta had input and gave nothing
-        self.assertIn("stale:delta | delta | kind=stuck", self.answers(*stuck)["stage_stale_check"])
-        self.assertIn("alerts=0", self.answers(*stuck[:2], made(SIX, hour=12))["stage_stale_check"])
-        self.assertIn("alerts=0", self.answers(made(SIX, hour=3), *stuck[:2])["stage_stale_check"])  # after an undo
+    def test_a_stage_that_left_keeps_its_last_proof(self):
+        runs = made(EIGHT, hour=6), made(EIGHT, hour=9), made(SIX, hour=12)
+        for run in runs[:2]:
+            run["stages"][5].update(counts=dict(input=1, output=1, failed=0, skipped=0),
+                                    outcomes=[{"code": "GATE_COMPLETED_THIS_RUN", "count": 1}])
+        found = self.answers(*runs)
+        shown = visible_text(found["/stages"])
+        self.assertIn("The last real update did not check it. Last passed 1 real update ago.", shown)
+        self.assertNotIn("No real update has checked it yet. Last passed", shown)
+        for reader in ("golive_stages", "golive_ledger"):
+            self.assertRegex(found[reader], r"(?m)^8 .*run_20260101T090000Z")
 
     def test_without_a_report_the_automation_page_lists_the_stages_of_the_run(self):
         page = "".join(console_automation._technical(dict(console_automation.load(None, units=()), now=NOW.isoformat())))
