@@ -177,6 +177,15 @@ class CheckTests(Base):
         self.assertEqual((report["schema"], report["state"], report["exit_code"]), ("records-health-v1", "ok", 0))
         self.assertEqual(ph.status_line(report), "Run health: ok - last run 60 min ago, 0 waiting")
 
+    def test_console_reads_the_schedule_snapshot_that_the_health_check_reads(self):
+        (self.target_dir / "schedule-snapshot-v2.json").write_text(json.dumps({
+            "schema": "records-schedule-snapshot-v1", "generated_at": NOW.isoformat(),
+            "runs": [{"started_at": (NOW - timedelta(minutes=90)).isoformat(),
+                      "ended_at": (NOW - timedelta(minutes=89)).isoformat(), "status": "failed"}]}))
+        item = self.check(self.assess(console_daily_poll=True), "schedule")
+        self.assertEqual((item["state"], item["reason_code"]), ("stop", "schedule_failed"))
+        self.assertEqual(self.check(self.assess(), "schedule")["reason_code"], "schedule_ok")  # no path: the ledger
+
     def test_arrival_not_consumed(self):
         self.write_stamp(NOW - timedelta(minutes=31))
         report = self.assess()
