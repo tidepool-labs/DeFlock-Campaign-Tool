@@ -623,7 +623,9 @@ class Server(Base):
         self.assertEqual(self.server.apply(), ["APPLIED"] * 3)  # under a name the update journal takes
         self.assertEqual(co.lines_in(self.model(), "retracted")[0]["retract_reason"], "undo")
         self.assertEqual(self.model()["public"]["switch"], "KILLED")
+        before = self.server.kept()
         self.assertEqual(self.post("/public-updates/retract", id=ident)[0], 409)  # it is stopped already
+        self.assertEqual(self.server.kept(), before)
 
 
 if __name__ == "__main__":

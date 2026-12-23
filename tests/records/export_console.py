@@ -62,9 +62,10 @@ def serve_export(project, run_id, **options):
         raise
 
     def kept():
-        """What a page could have written to: the exports, made anew first if the project has changed, and the journal."""
+        """All a page could have written to: the exports, made anew first if the project has changed, with the journal;
+        then each folder the case itself gave the console, such as the one for notes."""
         server.pinner.pin()
-        return tree_state(base.name)
+        return [tree_state(base.name), *(tree_state(path) for name, path in options.items() if name.endswith("_dir") and path)]
 
     def saved():
         """The decision journal, line by line: action, item, revision seen, who, the text as typed (and the chosen request)."""

@@ -92,17 +92,16 @@ class JournalLine(Apply):
 
     def test_refusals_change_nothing(self):
         self.up()
-        kept = lambda: (tree_state(self.root), tree_state(self.j))  # noqa: E731
-        before = kept()
+        before = self.kept()
         for code, fields in ((403, {"signature": "  "}), (403, {"signature": "x" * (approval.MAX_SIGNATURE + 1)}),
                              (409, {"id": "0" * 16}), (400, {"id": "zz"}), (400, {"revision": "short"})):
             self.assertEqual(self.post_form(**fields)[0], code, fields)
-        self.assertEqual(kept(), before)
+        self.assertEqual(self.kept(), before)
         pu.retract(self.live, self.line, "g")  # a veto first: the line is no longer open
         self.make_export(RUN2)
-        before = kept()
+        before = self.kept()
         self.assertEqual(self.post_form()[0], 409)
-        self.assertEqual(kept(), before)
+        self.assertEqual(self.kept(), before)
 
     def test_a_line_changed_or_vetoed_after_the_page_is_stale_or_refused_at_apply(self):
         self.up()

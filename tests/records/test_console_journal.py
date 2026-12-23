@@ -54,6 +54,10 @@ class Journal(Panel):
         path = self.j / console_journal.FILE
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def kept(self):
+        """All that this console could have written to."""
+        return tree_state(self.root), tree_state(self.j)
+
     def approve_fields(self, ident):
         row = next((r for r in console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin()).queue_rows()
                     if r["id"] == ident), None)

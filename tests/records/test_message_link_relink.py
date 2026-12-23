@@ -490,10 +490,11 @@ class JournalRelink(Apply):
         self.h1 = self.tie_live()
         self.make_export()
         self.up()
+        before = self.kept()
         for fields, code in (({"supersedes": "cd" * 32}, 409), ({"message_sha256": "cd" * 32}, 409), ({"supersedes": "short"}, 400),
                              ({"message_sha256": "x"}, 400), ({"csrf_token": "bad"}, 403), ({"extra": "1"}, 400)):
             self.assertEqual(self.wrong(**fields)[0], code, fields)
-        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.kept(), before)
 
     def test_export_without_tie_metadata_and_read_only_export_refuse(self):
         self.h1 = self.tie_live()
