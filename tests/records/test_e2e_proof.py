@@ -330,17 +330,29 @@ class SeededReplayTests(unittest.TestCase):
 
     @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
     def test_each_stated_date_of_a_message_without_a_request_is_asked_for_too(self):
-        # Three kinds: a day, a day without its year, and words that are no date. Each one lost alone turns the stage red.
-        self.message.write_bytes(pdf_email().replace(b"The responsive policy is attached.", b"We will provide the first records by "
-                                                     b"January 29, 2027, more by October 30 and the rest by February 31, 2027."))
+        # Three kinds: a day, a day without its year, and words that are no date. Each one lost alone is missed; the stage says so.
+        raw = pdf_email().replace(b"The responsive policy is attached.", b"We will provide the first records by "
+                                  b"January 29, 2027, more by October 30 and the rest by February 31, 2027.")
+        self.message.write_bytes(raw)
         real = console_documents._stated
-        for lost in (None, "January 29, 2027", "October 30", "February 31, 2027"):
-            with self.subTest(lost=lost), mock.patch.object(
-                    console_documents, "_stated", lambda d: "" if d["date_text"] == lost else real(d)):
+
+        def without(lost):
+            return mock.patch.object(console_documents, "_stated", lambda d: "" if d["date_text"] == lost else real(d))
+
+        for lost, said in (("October 30", ("fail", "CONSOLE_DEADLINES_NOT_SHOWN", None)), (None, ("ok", None, 3))):
+            with without(lost):
                 report = e2e_proof.replay(self.message, self.tmp / "out", self.campaign, label="loose-%s" % lost)
-                console = next(s for s in report["stages"] if s["stage"] == "console")
-                self.assertEqual((console["status"], console["code"], console["detail"].get("items", {}).get("deadlines")),
-                                 ("fail", "CONSOLE_DEADLINES_NOT_SHOWN", None) if lost else ("ok", None, 3))
+            console = next(s for s in report["stages"] if s["stage"] == "console")
+            self.assertEqual((console["status"], console["code"], console["detail"].get("items", {}).get("deadlines")), said)
+        project, run = (self.tmp / "out/loose-None" / rel for rel in ("project", "runtime/run-report.json"))
+        items = e2e_proof._items(project, report["run_id"], raw, run)
+        server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for lost in ("January 29, 2027", "February 31, 2027"):
+            with without(lost), self.assertRaisesRegex(e2e_proof.ProofError, "CONSOLE_DEADLINES_NOT_SHOWN"):
+                e2e_proof._read_pages(server.server_address[1], items, self.tmp)
 
     def test_seed_naming_an_unknown_request_fails_and_inserts_nothing(self):
         doc = json.loads(self.seed.read_text())

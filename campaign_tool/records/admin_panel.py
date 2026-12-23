@@ -92,10 +92,6 @@ class PanelError(Exception):
         self.code = code
 
 
-def _diag(code):
-    return {"state": "unavailable", "code": code}
-
-
 def _load_disk(path):
     """{total, free} in bytes, or None when it cannot be read. For the System health page."""
     try:

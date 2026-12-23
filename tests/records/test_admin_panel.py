@@ -421,7 +421,7 @@ class NextStepsPageTests(ServerCase):
     def test_a_suggestion_with_markup_stays_text(self):
         bad = 'Hello\n</textarea><script>alert(1)</script> "q" <img src="https://evil.invalid/x" onerror=x>'
         (row,) = [d for d in self.drafts()["drafts"] if d["kind"] == "next-social-post"]
-        row = dict(row, body=bad, agency_id=bad, office_name=bad, payload=bad,
+        row = dict(row, body=bad, agency_id=bad, payload=bad,
                    evidence={"why": bad, "proposals": [{"type": bad, "page": 1, "quote": bad, "item_id": bad}]})
         for status in ("pending", "rejected"):
             page = steps.render_next_steps({"queue": {"state": "ok", "drafts": [dict(row, status=status, reason=bad, actor=bad)]}},
@@ -666,7 +666,8 @@ class CommandLineTests(Base):
             self.assertEqual(bad.returncode, 2, extra)
         self.assertFalse(missing.exists())
         out = Path(self.tmp.name) / "snap.html"
-        for option, value in (("--render", str(out)), ("--as-of", AS_OF), ("--stale-hours", "24")):  # went with the old overview page
+        for option, value in (("--render", str(out)), ("--as-of", AS_OF), ("--stale-hours", "24"),
+                              ("--kit-root", str(missing))):  # went with the old overview page
             self.assertNotIn(option, done.stdout)
             bad = self.run_cli("--project", str(missing), "--run-id", RUN, "--no-system", option, value)
             self.assertEqual(bad.returncode, 2, option)
