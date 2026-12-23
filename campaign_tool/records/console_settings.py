@@ -6,7 +6,7 @@ stay in the collapsed "Technical details" and "About this data" boxes.
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import approval_anchor_status, console_layout, console_snapshot, followup_clock, mail_drafts, mail_send, public_packets, public_updates
+from . import approval_anchor_status, console_layout, mail_drafts, mail_send, public_packets, public_updates
 from .outcomes.reading import esc
 
 PURPOSE = "What this console may send, and when it drafts reminders. Nothing can be changed on this page."
@@ -25,13 +25,8 @@ _APPROVALS = {approval_anchor_status.OK: "Working. Each one is checked before it
                   "Your approvals are saved, but they wait until the approval check works again.",
               # An older or unreadable saved copy is not proof that the check is broken (AGE-3184 review).
               approval_anchor_status.UNKNOWN: "Not known. This saved copy does not show whether the approval check works."}
-_UNPINNED = "This page cannot tell. Each approval is still checked when it is used."
-# A supplied drafts setting is not a checked mailbox: only placing a letter touches the mailbox.
-_DRAFTS = {None: "Not set up. Approved letters are not put in your email Drafts.",
-           True: "Set up. Approved letters go to your email Drafts. The mailbox is only checked when a letter "
-                 "is placed, and you are told if that fails.",
-           False: "The drafts folder settings could not be read, so approved letters cannot go to your Drafts."}
-# AGE-3184 live 12-17: the live console reads a pinned copy, so G read "This saved copy of the records does not include
+NO_DRAFTS = "Not set up. Approved letters are not put in your email Drafts."
+# AGE-3184 live 12-17: the console reads a pinned copy, so G read "This saved copy of the records does not include
 # the reminder settings." on every visit: the internal copy, not the fact he needs.
 NO_SAVED_REMINDERS = "This page cannot show the reminder settings."
 
@@ -44,34 +39,6 @@ def _tech(*paragraphs):
     """Collapsed debugging box; each paragraph is trusted HTML (record text already escaped)."""
     return ('<details class="tech"><summary>Technical details</summary>%s</details>'
             % ''.join('<p>%s</p>' % p for p in paragraphs))
-
-
-def _reminder(effective):
-    if effective['autonomy'] != 'draft':
-        return 'Off. No reminder drafts.'
-    wait, notice = effective['silence_after_days'] + 1, effective['notice_after_days']
-    return ('Drafts a reminder %s after a missed date, then a formal notice %d day%s after you approve the reminder.'
-            % ('the day' if wait == 1 else '%d days' % wait, notice, '' if notice == 1 else 's'))
-
-
-def _reminders(project, source):
-    if getattr(source, 'snapshot', False):  # a pinned copy has no sealed settings; never read the local file
-        return '<p>%s</p>' % esc(NO_SAVED_REMINDERS)
-    settings = followup_clock.load_settings(project)
-    everyone = 'All other agencies' if settings['agencies'] else 'All agencies'
-    lines = [(everyone, 'default', settings['default'])] + [
-        (console_layout.words(key), key, dict(settings['default'], **override))
-        for key, override in sorted(settings['agencies'].items())]
-    out = ['<p class="diag" role="status">The reminder settings could not be read, so all reminders are off.</p>'
-           if settings['invalid'] else '', '<ul>']
-    out += ['<li><strong>%s:</strong> %s</li>' % (esc(name), esc(_reminder(effective))) for name, _, effective in lines]
-    out.append('</ul>')
-    out.append(_tech('Owner-only file <code>followup-settings.json</code>%s; <code>draft</code> makes reminder drafts, '
-                     'there is no send value. Agency, autonomy, silence_after_days, notice_after_days:'
-                     % (' is invalid: all reminders off' if settings['invalid'] else ''),
-                     '<br>'.join('%s, %s, %s, %s' % (esc(key), esc(e['autonomy']), esc(e['silence_after_days']),
-                                                     esc(e['notice_after_days'])) for _, key, e in lines)))
-    return ''.join(out)
 
 
 def _switches(source):
@@ -93,25 +60,11 @@ def _switches(source):
     return rows, tech
 
 
-def _drafts_readable(drafts_config):
-    """None when no drafts setting was given, else whether it loads. Reads the settings file only: no mailbox,
-    no password file contents."""
-    if not drafts_config:
-        return None
-    try:
-        mail_drafts.load_config(drafts_config)
-    except mail_drafts.MailDraftError:
-        return False
-    return True
-
-
-def _drafts_text(drafts, source):
-    """The Email drafts folder sentence. Without the console's own drafts setting, approved letters can still reach
+def _drafts_text(source):
+    """The Email drafts folder sentence. The console puts nothing there itself, but approved letters can still reach
     G's Drafts at a records update: AGE-3184 live 12-17 this section said "Not set up. Approved letters are not put
     in your email Drafts." while Home and three letter pages said a copy went to his Drafts folder. The records
     update's own copy log (the one those pages read) says which it is; an unreadable log claims neither."""
-    if drafts is not None:
-        return _DRAFTS[drafts]
     # It says what the log shows, never what the next records update will do (#2581 review): the mailbox or the
     # settings can fail after a copy went there, so a later failed try is said too.
     try:
@@ -122,7 +75,7 @@ def _drafts_text(drafts, source):
         return ("Approved letters are not put in your email Drafts right after you approve. We could not read "
                 "whether a records update put any there.")
     if not placed:
-        return _DRAFTS[None]
+        return NO_DRAFTS
     text = ("Approved letters are not put in your email Drafts right after you approve. "
             "Records updates have put them there.")
 
@@ -149,11 +102,9 @@ def _drafts_text(drafts, source):
     return "%s A later try on %s did not work." % (text, console_layout.day(tried, year=tried.year != now.year))
 
 
-def render(project, drafts_config=None, source=None):
-    source = source or console_snapshot.LiveSource(project)
-    anchor, pinned = approval_anchor_status.from_source(source), approval_anchor_status.pinned(source)
+def render(source):
+    anchor, pin = approval_anchor_status.from_source(source), source.pin
     switch_rows, switch_tech = _switches(source)
-    drafts = _drafts_readable(drafts_config)
     out = [console_layout.start('Settings', 'Settings', task=True, page_style=STYLE),
            '<h1>Settings</h1><p class="purpose">%s</p>' % esc(PURPOSE),
            '<section class="task"><h2>Right now</h2><p role="status">Sending is not set up. Nothing can be sent from '
@@ -161,23 +112,18 @@ def render(project, drafts_config=None, source=None):
            '<section class="task-list settings"><h2>Sending</h2>%s</section>' % _tech(
                'Send settings file: not given to the console.'),
            '<section class="task-list settings"><h2>Your approvals</h2><p>%s</p></section>' % esc(
-               _APPROVALS[anchor] if pinned else _UNPINNED),
-           '<section class="task-list settings"><h2>Email drafts folder</h2><p>%s</p>%s</section>' % (
-               esc(_drafts_text(drafts, source)),
-               _tech('Drafts settings file: %s. Change the console\u2019s <code>records panel '
-                                           '--mail-drafts-config ...</code> option.' % (
-                                               'not given' if drafts is None else 'given and valid' if drafts
-                                               else 'given but invalid or unavailable'))),
-           '<section class="task-list settings"><h2>Reminders</h2>%s</section>' % _reminders(project, source),
+               _APPROVALS[anchor]),
+           '<section class="task-list settings"><h2>Email drafts folder</h2><p>%s</p></section>' % esc(
+               _drafts_text(source)),
+           '<section class="task-list settings"><h2>Reminders</h2><p>%s</p></section>' % esc(
+               NO_SAVED_REMINDERS),
            # AGE-3184 live 12-15: "Public updates / Public updates Off" said the same words twice in a row.
            '<section class="task-list settings"><h2>Publishing</h2><dl>%s</dl>%s</section>' % (
                ''.join(switch_rows), _tech(*switch_tech))]
-    details = ['<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(anchor, pinned))]
-    if isinstance(source, console_snapshot.SnapshotSource):
-        pin = source.pin
-        stamp = pin.exported_at
-        details.insert(0, '<p>Pinned export readings: run %s; export time: %s.</p>' % (
-            esc(pin.run_id), esc(stamp if stamp and stamp != 'unknown time' else 'unavailable')))
+    stamp = pin.exported_at
+    details = ['<p>Pinned export readings: run %s; export time: %s.</p>' % (
+        esc(pin.run_id), esc(stamp if stamp and stamp != 'unknown time' else 'unavailable')),
+        '<p role="status" id="approval-anchor">%s</p>' % esc(approval_anchor_status.paragraph(anchor))]
     # AGE-3184 census 12-16: the box read "Pinned export readings: run run_...; export time: 2026-...Z. approvals verify.
     # Approval anchor state from the pinned export; ..." Your approvals (above) says it in words; this stays for checking.
     out.append(console_layout.run_details('<details class="tech"><summary>Technical details</summary>%s</details>'
@@ -188,6 +134,5 @@ def render(project, drafts_config=None, source=None):
 def serve(handler):
     if handler.path != '/settings':
         return False
-    options = handler.options
-    handler._send(200, render(options['project'], handler.server.mail_drafts_config, options['source']))
+    handler._send(200, render(handler.options['source']))
     return True

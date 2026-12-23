@@ -106,7 +106,7 @@ def _journal_lock(project, directory):
         os.close(root)
 
 
-def append(project, run_id, actor, key, fields, now=None, *, manual_events_dir=None):
+def append(project, run_id, actor, key, fields, now=None, *, manual_events_dir):
     """Validate a form's target/version, then append once under the existing journal lock discipline."""
     from .admin_panel import check_actor
     check_actor(actor)
@@ -226,9 +226,9 @@ def _request_words(options, agency, request):
 
 
 def can_save(server):
-    """False exactly when admin_panel refuses POST /manual-event (read_only_export): a pinned export console started
+    """False exactly when admin_panel refuses POST /manual-event (read_only_export): a console started
     without --manual-events. The form is then not offered, so nobody types a note that cannot be kept."""
-    return getattr(server, "pinner", None) is None or bool(getattr(server, "manual_events_dir", None))
+    return bool(server.manual_events_dir)
 
 
 def render_form(agency, request, name, actor, hidden, back, which="One of their requests"):
@@ -305,15 +305,9 @@ def post(handler, fields):
     try:
         options = handler.options
         event = append(options["project"], options["run_id"], handler.server.actor, handler.server.manual_event_key, fields,
-                       manual_events_dir=getattr(handler.server, "manual_events_dir", None))
-        # Refresh only the derived timeline, never the tracker or coordinator ledger.
-        if getattr(handler.server, "manual_events_dir", None) is None:
-            tl.write_run_timeline(options["project"], options["run_id"])
+                       manual_events_dir=handler.server.manual_events_dir)
         location = "/agency?" + urllib.parse.urlencode({"agency": event["agency_id"]})
-        if getattr(handler.server, "manual_events_dir", None) is not None:
-            handler._send(200, render_saved(event["event_id"], location))
-        else:
-            handler._send(303, "", location=location)
+        handler._send(200, render_saved(event["event_id"], location))
     except ManualError as error:
         handler._fail(error.status)
     except (OSError, ValueError, aq.ApprovalQueueError):

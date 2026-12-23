@@ -91,9 +91,3 @@ def exported(case, project, run_id, now=None):
     with mock.patch.object(console_export.time, "time", return_value=now.timestamp()) if now else nullcontext():
         pin = _Fresh(project, run_id, Path(base.name).resolve()).pin()
     return {"project": pin.path, "run_id": pin.run_id, "source": console_snapshot.SnapshotSource(pin), **({"now": now} if now else {})}
-
-
-def console_for(case):
-    """serve_export. But admin_panel.build_server, on the project itself, for a case that still needs that:
-    its class says in on_project how the names of those cases begin."""
-    return admin_panel.build_server if case._testMethodName.startswith(getattr(case, "on_project", ())) else serve_export

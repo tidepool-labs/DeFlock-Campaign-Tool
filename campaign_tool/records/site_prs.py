@@ -259,7 +259,7 @@ def _now(handler):
 
 
 def read(handler):
-    """The request's one read of the sidecar beside the export root (or the live project)."""
+    """The request's one read of the sidecar beside the export root."""
     return load(os.path.join(handler.server.options["project"], NAME), _now(handler))
 
 

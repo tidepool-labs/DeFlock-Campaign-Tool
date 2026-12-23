@@ -1,13 +1,13 @@
-"""Phone enrolment (A6 PR 3): the public record of one new passkey, and the trust line an operator may add, attended.
+"""Phone enrolment (A6 PR 3): from the public record of one passkey to the trust line an operator may add, attended.
 
-Only public data ever reaches the box. The console page (``console_phone_enrol``) asks the phone to create an ES256
-passkey (``navigator.credentials.create``, attestation none) and stores the browser's public answer: credential id,
-attestationObject, clientDataJSON, the server challenge and the receive time. ``records phone-key line`` turns that
+The record holds the browser's public answer to a request for an ES256 passkey (``navigator.credentials.create``,
+attestation none): credential id, attestationObject, clientDataJSON, the server challenge and the receive time. The
+console page that made these records is gone; ``records phone-key line`` still reads one that exists. It turns the
 record into one ``allowed_signers`` line for ``phone_approval`` (namespace ``deflock-phone-approval`` only, with a
 ``valid-before`` date) and prints it with its SHA256 fingerprint. Nothing here writes the trust file; adding the line
 is the attended sitting step (docs/APPROVALS.md).
 
-Both the page and the command run ``parse``: a minimal strict CBOR reader (maps, byte and text strings and small
+The command runs ``parse``: a minimal strict CBOR reader (maps, byte and text strings and small
 integers in shortest form, nothing else, no trailing bytes) and the WebAuthn checks for this one shape: attestation
 format ``none``; rpIdHash = sha256(rp id); user presence, user verification and attested credential data set and no
 extensions; a COSE EC2 P-256 ES256 key whose point is on the curve; clientDataJSON of type ``webauthn.create`` with
@@ -28,13 +28,10 @@ from . import console_origin
 
 SCHEMA = "deflock-phone-enrol-v1"
 RECORD_FIELDS = ("attestation_object", "challenge", "client_data", "credential_id", "received_at", "rp_id", "schema")
-PREFIX = "phone-enrol-"
 MAX_FIELD = 4096  # base64url characters per field; a real record is well under 1 KiB
 MAX_RECORD = 64 * 1024
-MAX_RECORDS = 20  # an admitted page cannot fill the disk; the operator clears old records
 CHALLENGE_BYTES = 32
 DEFAULT_VALID_DAYS, MAX_VALID_DAYS = 365, 400
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
 PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}")
 _B64URL = re.compile(r"[A-Za-z0-9_-]*")
 # NIST P-256 (the curve check refuses a point a broken or hostile page made up)
@@ -45,10 +42,6 @@ UP, UV, AT, ED = phone_approval.UP, phone_approval.UV, phone_approval.AT, phone_
 
 class EnrolError(ValueError):
     """A content-free refusal code; never carries record bytes."""
-
-
-class RecordLeftBehind(OSError):
-    """store() failed AND the new record could not be removed: a complete or partial record may remain."""
 
 
 # ---- minimal strict CBOR -------------------------------------------------------------------------------------------
@@ -204,65 +197,6 @@ def fingerprint(blob):
 
 # ---- the public record --------------------------------------------------------------------------------------------
 
-def check_dir(path, *others):
-    """The absolute, real, owner-only 0700 enrol directory, disjoint from every other console location, else
-    ValueError. Never creates or changes anything."""
-    try:
-        info = os.lstat(path)
-        ok = (isinstance(path, str) and os.path.isabs(path) and os.path.realpath(path) == path
-              and stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700)
-        for other in others:
-            if ok and other is not None:
-                other = os.path.realpath(other)
-                ok = os.path.commonpath((other, path)) not in (other, path)
-    except (OSError, TypeError, ValueError):
-        ok = False
-    if not ok:
-        raise ValueError("phone_enrol_dir_invalid")
-    return path
-
-
-def store(directory, rp_id, challenge, credential_id, attestation_object, client_data, now=None):
-    """Parse, then write ONE public record as a new 0600 file; -> (file name, parsed). EnrolError or OSError/ValueError
-    (directory unusable or full) leave nothing behind; if the failed record cannot be removed either, RecordLeftBehind
-    (an OSError) says so."""
-    parsed = parse(attestation_object, client_data, rp_id, challenge, credential_id)
-    check_dir(directory)
-    if sum(1 for name in os.listdir(directory) if name.startswith(PREFIX)) >= MAX_RECORDS:
-        raise ValueError("phone_enrol_full")
-    now = int(time.time() if now is None else now)
-    record = {"schema": SCHEMA, "rp_id": rp_id, "credential_id": b64url(credential_id),
-              "attestation_object": b64url(attestation_object), "client_data": b64url(client_data),
-              "challenge": b64url(challenge), "received_at": time.strftime(STAMP, time.gmtime(now))}
-    name = "%s%s-%s.json" % (PREFIX, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now)),
-                             hashlib.sha256(parsed["blob"]).hexdigest()[:12])
-    data = (json.dumps(record, sort_keys=True, indent=1) + "\n").encode("ascii")
-    path = os.path.join(directory, name)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)  # created here: ours to remove
-    try:
-        try:
-            view = memoryview(data)
-            while view:  # os.write may be short: write until every byte is out
-                written = os.write(fd, view)
-                if written <= 0:
-                    raise OSError("phone_enrol_short_write")
-                view = view[written:]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except BaseException as failure:
-        try:
-            os.unlink(path)  # a failed write/fsync/close must not leave a partial record behind
-        except FileNotFoundError:
-            pass  # already gone: nothing is left
-        except OSError as stuck:
-            # Removal cannot be established: a complete or partial record may remain, so say that instead of
-            # letting the caller report "nothing was recorded".
-            raise RecordLeftBehind("phone_enrol_record_may_remain: %s" % name) from stuck
-        raise
-    return name, parsed
-
-
 def load(path):
     """Parsed credential of one stored record file (re-checked in full), else EnrolError."""
     try:
@@ -302,7 +236,7 @@ def main(argv=None):
         "It never writes the trust file; adding the line is the attended step in docs/APPROVALS.md.")
     commands = parser.add_subparsers(dest="command", required=True)
     one = commands.add_parser("line", help="print one allowed_signers line (stdout) and its fingerprint (stderr)")
-    one.add_argument("--from", dest="source", required=True, metavar="FILE", help="record written by /phone/enrol")
+    one.add_argument("--from", dest="source", required=True, metavar="FILE", help="enrolment record")
     one.add_argument("--principal", required=True, metavar="NAME", help="the approver's existing principal name")
     one.add_argument("--valid-days", type=int, default=DEFAULT_VALID_DAYS, metavar="N",
                      help="days until the line expires (1..%d; default %%(default)s)" % MAX_VALID_DAYS)

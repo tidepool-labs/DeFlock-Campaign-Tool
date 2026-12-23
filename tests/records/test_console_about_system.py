@@ -73,18 +73,17 @@ class SystemPages(unittest.TestCase):
             def packets_status(self, now=None):
                 return {"switch": "OFF"}
 
-        with tempfile.TemporaryDirectory() as tmp:
-            for source, task in ((Copy(), "Nothing was waiting when this copy was saved."),
-                                 (SimpleNamespace(packets_pending=list, packets_status=lambda: {"switch": "OFF"}),
-                                  "Nothing can be signed on this page.")):
-                page = packets.render(tmp, None, source=source)
-                self.assertIn(task, page)
-                box = page.split("<summary>About this data</summary>", 1)[1].split("</details>", 1)[0]
-                self.assertEqual(box, "<!--run-stamp--><p>Nothing is sent or published from this page, and nothing "
-                                      "goes to the website.</p>")  # no Approve to explain, the copy said once
-                self.assertIn("Technical details</summary><p>Packets switch: OFF.</p>", page)
-            self.assertIn("Pending packets from the pinned export (not the live queue).",
-                          packets.render(tmp, None, source=Copy()))
+        for source, task in ((Copy(), "Nothing was waiting when this copy was saved."),
+                             (SimpleNamespace(packets_pending=list, packets_status=lambda: {"switch": "OFF"}),
+                              "Nothing can be signed on this page.")):
+            page = packets.render(None, source)
+            self.assertIn(task, page)
+            box = page.split("<summary>About this data</summary>", 1)[1].split("</details>", 1)[0]
+            self.assertEqual(box, "<!--run-stamp--><p>Nothing is sent or published from this page, and nothing "
+                                  "goes to the website.</p>")  # no Approve to explain, the copy said once
+            self.assertIn("Technical details</summary><p>Packets switch: OFF.</p>", page)
+        self.assertIn("Pending packets from the pinned export (not the live queue).",
+                      packets.render(None, Copy()))
 
     def test_redactions_name_the_tool_only_in_the_fold(self):
         self.check(redactions.render_page(None, None), "Signing does not approve anything for publication.",

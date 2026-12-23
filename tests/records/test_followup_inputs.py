@@ -30,11 +30,6 @@ if what == "settings":
     print(json.dumps(fc.load_settings(root)))
 elif what == "queue":
     print(json.dumps(fc.queue_followups(root, "run-1")))
-elif what == "console":
-    from campaign_tool.records import console_settings
-    page = console_settings.render(root)
-    print(json.dumps(["The reminder settings could not be read, so all reminders are off." in page,
-                      page.count("Drafts a reminder")]))
 else:
     try:
         print(json.dumps(fc.read_register(root, "run-1")))
@@ -146,11 +141,8 @@ class FifoInputs(Base):
         summary = json.loads(self.child("queue", str(self.root)).stdout)
         self.assertEqual((summary["settings_invalid"], summary["created"], summary["existing"], summary["skipped_off"]),
                          (True, 0, 0, 1))
-        self.assertEqual(json.loads(self.child("console", str(self.root)).stdout), [True, 0])
         self.assertEqual(self.tree(self.root), before)
         self.assertEqual(aq.load_queue(self.root), queued)
-        self.put_settings(self.root)
-        self.assertEqual(json.loads(self.child("console", str(self.root)).stdout), [False, 1])
 
 
 class Bounds(Base):
