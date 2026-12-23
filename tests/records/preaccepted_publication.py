@@ -8,6 +8,7 @@ import uuid
 from campaign_tool.records.ledger import store, stages
 from campaign_tool.records.publish import _write
 from campaign_tool.records.run import REVISIONS_SQL, encoded, root_lock, sha
+from tests.records.daily_steps import states as stage_states
 
 
 def record_proposal(pipeline, subject, public_text, states):
@@ -57,7 +58,7 @@ def seed(pipeline, original, public_text, *, revision=1):
         runner = stages.testing_runner(root.ledger, run_id=run_id, owner="synthetic-fixture",
                                        engine_version="synthetic-fixture", config_sha256=config,
                                        validators={stage: lambda context: True for stage in store.STAGES})
-        done = {name for name, row in pipeline._states(subject).items() if row["status"] == "done"}
+        done = {name for name, row in stage_states(pipeline, subject).items() if row["status"] == "done"}
         for stage in store.STAGES:
             if stage in done and stage in ("preserve", "extract", "catalog", "detect"):
                 continue
@@ -86,7 +87,7 @@ def seed(pipeline, original, public_text, *, revision=1):
             promoted = runner.promote(subject, stage, encoded(packet), claim_id=claim["claim_id"])
             if promoted["test_only"] is not True:
                 raise AssertionError("publisher fixture must not acquire production authority")
-        proposal = record_proposal(pipeline, subject, public_text, pipeline._states(subject))
+        proposal = record_proposal(pipeline, subject, public_text, stage_states(pipeline, subject))
         with store.ledger(root.ledger) as con:
             con.execute("UPDATE runs SET status='completed',ended_at=? WHERE run_id=?", (store.now(), run_id))
             con.commit()

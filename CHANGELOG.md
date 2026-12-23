@@ -9,6 +9,11 @@
   started when it ran. The console unit carries the calendar; render and install it again.
 - Every reader of a run report (console, health check, message, go-live rows, tools) also takes one with six stages: sync,
   adoption, portal, extract, outputs, notify. The run still writes eight, and any other list is refused as before.
+- The daily run makes no catalog cards any more; cards, receipts and rows that exist stay and are backed up. `--catalog-new-adoptions`
+  is still accepted on `extract` and does nothing. The commands `campaign_tool.records.catalog` and `campaign_tool.records.catalog_links`
+  end. `records.agency_reconciliation` stays and reads snapshots made before.
+- Remove the digest library `campaign_tool.digest` (redaction with placeholders, five text detectors, the optional
+  model and its two privacy tiers): no command used it any more. The gap proposals keep the words they looked for.
 - A new Flock report no longer calls the text of a record OCR text when the file carried its own text
   (`own_text: true`); it says that the text came from the file itself and is not checked yet. In a finished review
   only the stage `report` runs again. If the text state it names cannot be read, that stage fails and leaves the

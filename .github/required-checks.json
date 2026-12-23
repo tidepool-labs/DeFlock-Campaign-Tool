@@ -96,14 +96,6 @@
     {
       "context": "synthetic-imap (3.13)",
       "app_id": 15368
-    },
-    {
-      "context": "wp5 (3.11)",
-      "app_id": 15368
-    },
-    {
-      "context": "wp5 (3.13)",
-      "app_id": 15368
     }
   ]
 }

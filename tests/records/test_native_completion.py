@@ -140,9 +140,9 @@ class NativeCallerBudgetTests(unittest.TestCase):
                 self.assertEqual(seen,[min(allowance,512*1024**2)])
 
     @unittest.skipUnless(native.available(),"optional native MSG parser unavailable")
-    def test_native_embedded_item_reaches_pipeline_catalog_without_original_inflation(self):
+    def test_native_embedded_item_is_extracted_without_original_inflation(self):
         from campaign_tool.records.run import Pipeline
-        from tests.records.daily_steps import process
+        from tests.records.daily_steps import process, states
         with tempfile.TemporaryDirectory() as temporary:
             base=Path(temporary);base.chmod(0o700)
             inbox=base/"inbox";inbox.mkdir(mode=0o700)
@@ -153,8 +153,8 @@ class NativeCallerBudgetTests(unittest.TestCase):
             pipeline=Pipeline(base/"records")
             subject,=process(pipeline)
             self.assertEqual(subject,hashlib.sha256(raw).hexdigest())
-            self.assertEqual({stage:pipeline._states(subject)[stage]["status"] for stage in ("extract","catalog","review")},
-                             {"extract":"done","catalog":"done","review":"pending"})
+            self.assertEqual({stage:states(pipeline,subject)[stage]["status"] for stage in ("extract","catalog","review")},
+                             {"extract":"done","catalog":"pending","review":"pending"})
             process(Pipeline(base/"records"),inbox)
             self.assertEqual(len(pipeline._query("SELECT * FROM originals")),1)
 

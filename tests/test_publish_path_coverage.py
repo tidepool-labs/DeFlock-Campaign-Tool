@@ -17,9 +17,7 @@ from campaign_tool.content import ContentError
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "fictional-campaign"
 VALUES = {"email": "jane.doe@example.invalid", "phone": "805-555-0142", "plate": "7ABC123"}
-EXPECTED_EXCEPTIONS = [
-    ("campaign_tool/digest/redact.py", "email"), ("campaign_tool/digest/redact.py", "phone"),
-    ("campaign_tool/digest/redact.py", "plate"), ("tools/flock_email.py", "email")]
+EXPECTED_EXCEPTIONS = [("tools/flock_email.py", "email")]
 # Older wording BLOCKERS (review-status / state tools) that predate the alert-only guard; pinned, reviewed, not new copies.
 CLAIM_WORDING_BLOCKERS = {"campaign_tool/content.py", "tools/flock_state.py", "tools/run_report_review.py"}
 # Modules the walk below flags that were read and emit nothing a member of the public could read (reason each).
@@ -154,11 +152,8 @@ def second_copies(root):
     found = pattern_copies(root)
     # An exception permits one definition, not unlimited additional regexes in that module.
     for pair in allowed:
-        # The broad heuristic also counts the digest's SSN and plate regexes as phone-shaped (both contain 3/4-digit groups).
-        count = 3 if pair == ("campaign_tool/digest/redact.py", "phone") else 1
-        for _ in range(count):
-            if pair in found:
-                found.remove(pair)
+        if pair in found:
+            found.remove(pair)
     return sorted(found)
 
 
@@ -337,6 +332,8 @@ class SeededFailureControls(unittest.TestCase):
         folder = self.tree()
         (folder / "campaign_tool" / "weak_copy.py").write_text('import re\nMAIL = re.compile(r"[a-z]+@[a-z]+\\.[a-z]{2,}")\n')
         self.assertEqual(second_copies(folder), [("campaign_tool/weak_copy.py", "email")])
+        (folder / "campaign_tool" / "weak_copy.py").write_text('import re\nCALL = re.compile(r"\\d{3}-\\d{3}-\\d{4}")\nCAR = re.compile(r"\\d[A-Z]{3}\\d{3}")\n')
+        self.assertEqual(second_copies(folder), [("campaign_tool/weak_copy.py", "phone"), ("campaign_tool/weak_copy.py", "plate")])
         for rel in ("campaign_tool/content.py", "campaign_tool/records/public_scan.py"):
             with self.subTest(module=rel):
                 path = folder / rel

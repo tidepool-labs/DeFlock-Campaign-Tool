@@ -102,7 +102,7 @@ class PublishTests(unittest.TestCase):
         pipeline = Pipeline(self.root)
         stage = pipeline._open_stage_run()
         try:
-            stage["runner"].invalidate(subject, "review", reason="synthetic_correction")
+            stage["extraction"].runner.invalidate(subject, "review", reason="synthetic_correction")
         finally:
             pipeline._close_stage_run({"synthetic_correction": True})
         accepted_fixture.policy(pipeline, revision=2)

@@ -6,7 +6,7 @@ This is a staged product build, not a completed automation service.
 |---|---|---|
 | M0 Clean public foundation | Initial scaffold authored | Rights inventory and independent source/privacy review complete |
 | M2 Public site launch | Each campaign builds its site in its own repository; the launch steps are in [CLOUDFLARE.md](CLOUDFLARE.md) | New account launches public site; signup and restore verified |
-| M3 Reliable intake | Digest library and outbox authored and tested offline ([CONTRACTS.md](CONTRACTS.md#privacy-tiers), [OUTBOX.md](OUTBOX.md)) | Mail/MuckRock originals, retries, checkpoints, archive failures and duplicate sends covered |
+| M3 Reliable intake | Outbox authored and tested offline ([OUTBOX.md](OUTBOX.md)) | Mail/MuckRock originals, retries, checkpoints, archive failures and duplicate sends covered |
 | M4 Evidence and law review | Structural gate authored; California law package drafted as data (`status: draft`, not independently reviewed) | Reviewed California package, original-level digestion, authenticated independent review and privacy gate |
 | M5 Public action | Approved findings and packets are published from the records engine by hand ([PUBLICATION.md](PUBLICATION.md)) | Source-linked content, correction propagation, verified meeting participation |
 | M6 Supported pilots | Planned | SLO plus second CA locality; second state only after its own reviewed package |

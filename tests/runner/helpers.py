@@ -1,8 +1,5 @@
-"""Shared helpers: the repository root and a tiny synthetic PDF."""
+"""Shared helper: a tiny synthetic PDF."""
 import io
-from pathlib import Path
-
-REPO = Path(__file__).resolve().parents[2]
 
 
 def tiny_pdf(text="Synthetic ALPR policy. Retained for 30 days. Shared with federal agencies."):

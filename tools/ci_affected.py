@@ -23,16 +23,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # Source-test owners. Installed-wheel tests are a separate artifact contract.
 # These modules are not also run by broad source discovery.
 OWNERS = {
-    'records-wp5': 'catalog_stage catalog_stage_drift ledger_catalog pipeline_composition',
-    'records-runner': 'mail_delta runner export_proof runner_wp1_overlay runner_reliability',
+    'records-runner': 'mail_delta runner runner_wp1_overlay runner_reliability',
     'records-extraction': 'extraction_routes extraction_ledger extraction_validation ocr_closed_cas workbook_policy extraction_inherited_budget reconciliation_crash_composition',
     'records-detectors': 'detectors detector_persistence',
     'records-imap': 'imap_config_sources imap_failure_codes',
     'records-native-msg': 'mail_wire_intake native_completion rfc822_consumer',
-    'records-run': 'runtime publish publish_authority proposal_provenance context_revision context_runtime native_extract rehearse_ocr t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
+    'records-run': 'runtime publish publish_authority proposal_provenance native_extract rehearse_ocr t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
     'records-portal': 'portal_intake portal_legacy_approval',
 }
-PERMANENT = {'records-wp5'}
 SOURCE_OWNERS = {
     'tests.records.test_' + suffix: owner
     for owner, suffixes in OWNERS.items() for suffix in suffixes.split()
@@ -44,8 +42,7 @@ SOURCE_OWNERS.update({
 
 
 def owner(name, tier):
-    assigned = SOURCE_OWNERS.get(name, 'offline')
-    return assigned if tier == 'full' or assigned in PERMANENT else 'offline'
+    return SOURCE_OWNERS.get(name, 'offline') if tier == 'full' else 'offline'
 
 
 def select(paths, graph, modules):
@@ -454,7 +451,6 @@ def self_test():
     assert select(['app/alpha.py', 'unknown'], graph, modules) == modules
     assert owner('tests.records.test_detectors', 'full') == 'records-detectors'
     assert owner('tests.records.test_detectors', 'pr') == 'offline'
-    assert owner('tests.records.test_catalog_stage', 'pr') == 'records-wp5'
     with tempfile.TemporaryDirectory() as directory:
         paths = {}
         for name, body in {'app.alpha': 'VALUE = 1', 'app.beta': 'from .alpha import VALUE',
