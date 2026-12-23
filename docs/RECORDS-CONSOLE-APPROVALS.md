@@ -322,8 +322,8 @@ tool never runs the command and makes no network call:
   row must be a draft and its `url` exactly `https://github.com/OWNER/REPO/pull/<number>` for the named repository.
   Control characters are stripped from titles. Anything else (extra field, other host, duplicate number or key) is refused
   and nothing is written. A full 50-row capture may have been cut off by `--limit`: check the repository separately.
-- `--export-root DIR` is the existing console export root (the directory holding `current`) in snapshot mode, or the
-  project directory in live mode. The file is `DIR/site-prs.json` (mode 0600, with `captured_at`), beside the sealed
+- `--export-root DIR` is the existing console export root (the directory holding
+  `current`). The file is `DIR/site-prs.json` (mode 0600, with `captured_at`), beside the sealed
   export and never inside it, so the export manifest and pin are unchanged. A re-import replaces the previous snapshot.
 - `/site-prs` lists the rows with their age since the captured `updatedAt` (not proof of review inactivity), says
   "captured N hours ago" and shows a stale banner when the capture is more than 24 hours old. Home links the page when
