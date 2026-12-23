@@ -240,7 +240,7 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(len(t.calls),1)
         self.assertEqual(self.reason(),"redirect_not_approved")
         evidence=json.loads(self.queue.db.execute("SELECT evidence_json FROM portal_attempts").fetchone()[0])
-        self.assertEqual([x["host"] for x in evidence],[HOST,"denied.example.test"])
+        self.assertEqual([(x["host"],x["content_type"]) for x in evidence],[(HOST,"unknown"),("denied.example.test",None)])
         self.assertNotIn("sig",json.dumps(evidence))
 
     def test_redirect_egress_independent(self):

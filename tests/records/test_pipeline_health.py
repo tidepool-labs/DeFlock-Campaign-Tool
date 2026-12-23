@@ -201,6 +201,7 @@ class CheckTests(Base):
         def state(delta):
             self.write_poll(NOW - delta)
             item = self.check(self.assess(), "mail_poll")
+            self.assertEqual(item["since"], (NOW - delta).isoformat())
             return item["state"], item["reason_code"]
         self.assertEqual(state(timedelta(hours=5, minutes=59)), ("ok", "mail_poll_recent"))
         self.assertEqual(state(timedelta(hours=6, minutes=1)), ("warn", "mail_poll_stale"))
