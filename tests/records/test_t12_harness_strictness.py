@@ -131,7 +131,7 @@ class NotFound:
     """No network: every link answers HTTP 404."""
 
     def open(self, url, *, timeout):
-        return Response(status=404, headers={"Content-Type": "text/html"}, chunks=())
+        return Response(status=404, headers={"Content-Type": "application/pdf"}, chunks=(b"%PDF-1.7\n",))
 
 
 def fetch_not_found(project):
