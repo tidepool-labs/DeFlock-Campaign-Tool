@@ -265,6 +265,34 @@ class DescriptorBoundTests(unittest.TestCase):
                 self.assertEqual(self.check(), [{"sha256": sha(FIRST), **problem}])
             self.assertEqual(self.opened_paths, [])
 
+    def test_what_is_missing_or_does_not_belong_is_named(self):
+        self.put(FIRST)
+        self.rows += [(sha(b"gone"), 4), ("notes.txt", 1)]  # a bad ledger row does not cover the file of that name
+        for name in (sha(SECOND), ".intake-abc", "notes.txt", sha(FIRST).upper()):
+            (self.objects / name).write_bytes(b"x")
+        (self.objects / "folder").mkdir()
+        (self.objects / "link").symlink_to(self.base / "nowhere")
+        extra = {sha(SECOND): "no_ledger_row", ".intake-abc": "leftover_temp", "notes.txt": "unexpected_entry", sha(FIRST).upper(): "unexpected_entry",
+                 "folder": "unexpected_entry", "link": "unexpected_entry"}
+        self.assertEqual(store_check.check_store(self.root, rows=self.rows), {"checked_objects": 3, "problems": [
+            {"sha256": sha(b"gone"), "problem": "missing_file"}, {"sha256": "notes.txt", "problem": "invalid_ledger_row"},
+            *({"name": name, "problem": extra[name]} for name in sorted(extra))]})
+
+    def test_each_loose_entry_is_named(self):
+        self.put(FIRST)
+        private, ledgers = self.root / "private", ["ledger.sqlite" + end for end in ("", "-journal", "-wal", "-shm")]
+        for name in ledgers:
+            (private / name).write_bytes(b"")
+        self.assertEqual(self.check(), [])
+        for name in (".", "objects", *ledgers, "objects/" + sha(FIRST)[:12]):
+            path = private / name.replace(sha(FIRST)[:12], sha(FIRST))
+            tight = path.stat().st_mode & 0o777
+            for bit in (0o040, 0o001):
+                path.chmod(tight | bit)
+                with self.subTest(name=name, bit=oct(bit)):
+                    self.assertEqual(self.check(), [{"name": name, "problem": "loose_mode", "mode": oct(tight | bit)}])
+            path.chmod(tight)
+
     def test_a_short_read_is_a_change(self):
         self.put(FIRST)
         with mock.patch.object(store_check.os, "read", return_value=b""), self.assertRaisesRegex(ValueError, "changed during check"):
