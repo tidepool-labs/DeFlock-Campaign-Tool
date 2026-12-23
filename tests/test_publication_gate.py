@@ -5,6 +5,7 @@ python3 -B -m unittest tests.test_publication_gate -v
 """
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -191,7 +192,8 @@ class GateRules(unittest.TestCase):
         self.assertEqual(refusal("f1", gate.content_digest(edited), [approved]).reason, "content_changed_after_approval")
 
     def test_a_recorded_approval_keeps_its_digest(self):
-        self.assertEqual(gate.content_digest({"b": ["\u00e9", 1, None], "a": {"d": True, "c": 1.5}}), "4f864c5f8cf614863de83350a9decd0fac85efb8dc690eb7052a773ebb396fcd")
+        text = rb'{"a":{"c":1.5,"d":true},"b":["\u00e9",1,null]}'  # sorted keys, no spaces, ASCII
+        self.assertEqual(gate.content_digest({"b": ["\u00e9", 1, None], "a": {"d": True, "c": 1.5}}), hashlib.sha256(text).hexdigest())
 
     def test_two_approvals_one_stale_counts_the_matching_one_once(self):
         stale, fresh = approval(content_hash=NEW), approval()
