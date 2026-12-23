@@ -1,9 +1,5 @@
-"""DF1125-02 slice 1: ``content agency-profile policy-not-found`` records that an organizer looked for a posted ALPR
-usage policy and did not find one (``profile.policy_search``); the build validates it by field, never beside
-``profile.alpr_policy``, and ``agencies.html`` / the agency page show one fixed sentence and a linked "not found" glance
-cell. Slice 2: ``data/agencies.json`` carries it, ``doctor --stale-days`` / ``agency-profile list`` / ``recheck`` treat
-it like the other dated records and ``content link-check`` cites ``searched_url``. Synthetic agencies in temporary
-storage only; nothing is fetched.
+"""DF1125-02: ``profile.policy_search`` says that an organizer looked for a posted ALPR usage policy and did not find
+one; ``load_agencies`` checks it field by field. Synthetic agencies in temporary storage only; nothing is fetched.
 
 Run from the repository root: python3 -B -m unittest tests.test_policy_not_found -v
 """

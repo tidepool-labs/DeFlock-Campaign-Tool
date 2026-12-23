@@ -13,7 +13,7 @@ records and the ledger readable by other users. Close it with
 `chmod -R go= CAMPAIGN/private`.
 
 For each receipt record stable provider/message/attachment identity, original name,
-source agency/request, receipt time and SHA-256. 
+source agency/request, receipt time and SHA-256.
 
 Hash-deduplicate bytes, not correspondence context. A portal notice is not a
 received file. An extraction success is not proof of full reading. Track unsupported,

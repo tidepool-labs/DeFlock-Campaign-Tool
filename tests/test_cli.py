@@ -108,6 +108,12 @@ class StarterCLITests(unittest.TestCase):
         self.assertIn("campaign_tool.cli", loaded)
         self.assertEqual([name for name in loaded if name.startswith("campaign_tool.records.console_")], [])
 
+    def test_an_old_command_says_it_ended_and_init_names_itself(self):
+        for command, text in (("kit", "archive-starter-1221"), ("init", "usage: campaign_tool init [-h]")):
+            done = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", command],
+                                  cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.returncode, text in done.stderr, "archive-starter" in done.stderr), (2, True, command == "kit"))
+
     def test_config_validation_rejects_malformed_or_missing_fields(self):
         self.initialize()
         original = self.config()

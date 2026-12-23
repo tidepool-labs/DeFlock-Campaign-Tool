@@ -285,7 +285,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_c_one_copy_of_the_patterns(self):
         self.assertEqual(second_copies(ROOT), [])
-        self.assertEqual(sorted(set(claim_copies(ROOT)) - CLAIM_WORDING_BLOCKERS), [])  # a NEW copy of the claim words fails
+        self.assertEqual(set(claim_copies(ROOT)), CLAIM_WORDING_BLOCKERS)  # a NEW copy of the claim words fails, and so does a blind search
         self.assertEqual([(m, c) for m, c, _ in privacy_patterns.PATTERN_EXCEPTIONS], EXPECTED_EXCEPTIONS)
         self.assertTrue(all(reason.strip() for _, _, reason in privacy_patterns.PATTERN_EXCEPTIONS))
 

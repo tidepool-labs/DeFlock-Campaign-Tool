@@ -79,7 +79,7 @@ def initialize(args, root):
 def main(argv=None):
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="campaign_tool", usage=USAGE)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, prog="campaign_tool")
     init = commands.add_parser("init")
     for flag in ("--directory", "--name", "--county", "--state"):
         init.add_argument(flag, required=True)
