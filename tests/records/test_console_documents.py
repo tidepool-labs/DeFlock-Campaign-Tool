@@ -204,6 +204,26 @@ class ScreenC(unittest.TestCase):
         self.assertNotIn("No documents yet", empty)
         self.assertIn("received documents: unavailable", empty)
 
+    def test_a_document_with_its_own_text_is_not_called_scanned(self):
+        """AGE-7913: it waits for the same check and counts the same, but no OCR ran. Among scanned ones each keeps its own
+        words. A file saved by an older engine has no mark and reads as before (the tests above)."""
+        build(self.project)
+        path = self.project / "run-outputs" / RUN / "text-state.json"
+        own = {"sha256": H1, "state": "ocr_unreviewed", "words": "x", "own_text": True}
+        put(path, {"schema": "records-text-state-v1", "run_id": RUN, "records": [own, {"sha256": H2, "state": "text_reviewed"}]})
+        page = cd.render(self.model(), NOW)
+        self.assertIn("<h2>1 document to check</h2><p>2 documents from 2 offices. Text is not checked until you look at it.", page)
+        self.assertIn('href="/ocr-review">Check pages</a>', page)
+        self.assertIn("Records, received Aug 31, 2026 · text not checked yet · answers", page)
+        self.assertIn("<strong>Alpha pd</strong> · 1&nbsp;document · 1&nbsp;to&nbsp;check", page)
+        self.assertIn("<td>text from the file itself, not visually checked</td>", page)
+        self.assertNotRegex(page[page.index("<h1>"):], r"[Ss]canned|OCR")
+        put(path, {"schema": "records-text-state-v1", "run_id": RUN, "records": [own, {"sha256": H2, "state": "ocr_unreviewed"}]})
+        page = cd.render(self.model(), NOW)
+        self.assertIn("<h2>2 documents to check</h2>", page)
+        self.assertIn("Records, received Aug 31, 2026 · text not checked yet", page)
+        self.assertIn("Denial, received Sep 30, 2026 · scanned, not checked yet", page)
+
     def test_an_office_with_one_request_never_says_request_1_and_counts_what_to_check(self):
         """AGE-3184 live 12-15: an office's 23 lines each read "Other, received Oct 29, 2026 · for request 1 · ...".
 
