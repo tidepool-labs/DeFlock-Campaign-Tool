@@ -22,7 +22,7 @@ class WP0Acceptance(unittest.TestCase):
         self.assertNotIn("scheduled_runner", value["enabled_features"])
 
     def test_existing_gate_commands_remain_available(self):
-        for command in ("validate-findings", "reconcile-coverage", "collect-reviews", "batch-report"):
+        for command in ("validate-findings", "reconcile-coverage"):
             result = subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records", command, "--help"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 

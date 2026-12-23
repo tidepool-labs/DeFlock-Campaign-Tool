@@ -9,8 +9,6 @@ import a campaign, enable a timer, contact a portal, or publish content.
 
 - `campaign_tool/records/gates/validate_findings.py`: existing source-bound gate.
 - `reconcile_coverage.py`: exact-hash inventory versus prior digest declarations.
-- `collect_reviews.py`: preserves canonical receipts; never manufactures approvals.
-- `batch_report.py`: digest declarations and finding gate status.
 - The existing 23 finding-gate tests, copied byte-for-byte without assertion changes.
 - New synthetic starter, package integration, and public-tree scan tests.
 - Python 3.11/3.12/3.13 CI, offline unit tests and a conservative credential scan.
@@ -41,7 +39,7 @@ no credentials, and synthetic data only.
 
 All operands below are operator-provided private paths. None belongs in Git.
 Use an owner-only batch directory and `umask 077`. Reports contain private
-locators; never serve them on a public route. All four gate commands now atomically replace report files with mode 0600,
+locators; never serve them on a public route. Both gate commands atomically replace report files with mode 0600,
 reject symlink targets/ancestors, and never modify a linked target inode. Keep
 parent directories owner-controlled. Multi-file report sets are not transactional.
 
@@ -49,15 +47,12 @@ parent directories owner-controlled. Multi-file report sets are not transactiona
 python3 -m campaign_tool.records validate-findings "$FINDINGS" \
   --reviews "$REVIEWS" --check-files --require-ready --output "$REPORT"
 python3 -m campaign_tool.records reconcile-coverage "$BATCH" --output "$COVERAGE"
-python3 -m campaign_tool.records collect-reviews "$BATCH"
-python3 -m campaign_tool.records batch-report "$BATCH" --output "$REPORT" \
-  --require-agency synthetic-north --require-agency synthetic-south
 ```
 
-`--require-agency` is repeatable campaign configuration. No pilot agencies are
-implied by default. Existing JSON/JSONL schemas, hash bindings and classifications
-are preserved. `batch_report` now supports package-relative imports as well as
-direct-script use. Engine adaptations share secure output writing and collection-level
+`--reviews` takes a list of reviews, or an object with `reviews` and `collection_errors`. Anything
+in `collection_errors` but an empty list blocks every finding with `review_collection_failed`, so a
+review that could not be read never counts as absent. Existing JSON/JSONL schemas, hash bindings
+and classifications are preserved. Engine adaptations share secure output writing and collection-level
 duplicate-ID rejection; source and adapted hashes are retained in the import manifest.
 `validate-findings --require-ready` retains its nonzero exit for blocked or empty
 finding sets. Coverage counts and author-declared full review are not independent

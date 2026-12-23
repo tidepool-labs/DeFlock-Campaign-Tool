@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Itemize the documents the last extract run could not extract (G D4-A, 2026-10-20).
 
-Read-only test tooling for ``scripts/run_t11i_test_harness.py``. The harness declares
-the exact extraction gaps of a baseline (``--expect-extract-failures``); G asked that
-each one is recorded well enough to re-acquire it from the original mailbox or export
-(follow-up T4C), without any record content.
+Read-only. G asked that each extraction gap is recorded well enough to re-acquire it
+from the original mailbox or export (follow-up T4C), without any record content.
 
 Input: the newest private per-document list ``processing-v1/runs/extract-*.json``
 (``native_extract.write_private_list``) and the ledger, both opened read-only. For

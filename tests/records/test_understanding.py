@@ -4,27 +4,13 @@ Every fixture below is invented for these tests: the agency, request numbers,
 policy text and hashes do not describe any real record, person or source.
 """
 import hashlib
-import json
-import os
 from pathlib import Path
-import subprocess
-import sys
-import tempfile
 import unittest
 
 from campaign_tool.records import grounded_evidence, retained_units
-from campaign_tool.records.understanding import (
-    cli,
-    correspondence,
-    document,
-    evidence,
-    policy,
-    reconcile,
-)
+from campaign_tool.records.understanding import evidence
 
 REPO = Path(__file__).resolve().parents[2]
-AGENCY = "example-agency"
-REQUEST = "R-0001"
 
 PAGE_ONE = (
     "Public records request R-0001\n"
@@ -62,28 +48,6 @@ def native_receipt():
 def make_bundle():
     raw = evidence.canonical(native_receipt())
     return evidence.normalize_receipt(native_receipt(), ORIGINAL, digest(raw))
-
-
-def policy_versions(content_sha256=ORIGINAL, requirements=None):
-    return [{
-        "version_id": "v1",
-        "family_id": "retention",
-        "jurisdiction": "example-state",
-        "agency_id": "*",
-        "regulated_roles": ["operator"],
-        "effective_from": "2029-01-01",
-        "issued_at": "2028-12-01",
-        "retrieved_at": "2031-01-01",
-        "supersession_status": "not_superseded_as_of_retrieval",
-        "source": {
-            "source_id": "synthetic-policy",
-            "url": "https://example.invalid/policy",
-            "locator": "section 100.1",
-            "verification_status": "verified",
-            "content_sha256": content_sha256,
-        },
-        "requirements": requirements if requirements is not None else [],
-    }]
 
 
 class EvidenceTests(unittest.TestCase):
@@ -148,181 +112,6 @@ class RetainedUnitsTests(unittest.TestCase):
         with self.assertRaises(retained_units.RetainedUnitError) as caught:
             retained_units._outside_git(str(REPO / "campaign_tool"))
         self.assertEqual(caught.exception.code, "path_inside_git")
-
-
-class DocumentTests(unittest.TestCase):
-    def test_analyze_reports_candidates_without_acceptance(self):
-        result = document.analyze(make_bundle())
-        self.assertEqual(result["schema"], document.SCHEMA)
-        self.assertFalse(result["review_acceptance"])
-        self.assertEqual(result["semantic_assessment"], "NOT_ASSESSED")
-        labels = {c["candidate"] for c in result["classifications"]}
-        self.assertIn("policy", labels)
-        for item in result["classifications"]:
-            evidence.validate_citation(item["citation"], make_bundle())
-        self.assertTrue(any("2030-01-15" in json.dumps(d) for d in result["date_mentions"]))
-        pages = result["coverage"][0]["pages"]
-        self.assertEqual([p["page"] for p in pages], [1, 2])
-        self.assertTrue(all(p["visual_review"] == "not_established" for p in pages))
-
-    def test_model_proposal_must_be_cited(self):
-        bundle = make_bundle()
-        unit = bundle["units"][0]
-        cite = evidence.cite_text(unit, "Example Agency")
-        ok = document.apply_model(bundle, {"claims": [{"text": "Names an agency.", "citations": [cite]}]})
-        self.assertEqual(ok["status"], "structurally_cited_not_semantically_assessed")
-        self.assertEqual(len(ok["claims"]), 1)
-        uncited = document.apply_model(bundle, {"claims": [{"text": "Uncited.", "citations": []}]})
-        self.assertEqual(uncited["status"], "abstained")
-        self.assertEqual(uncited["claims"], [])
-        self.assertIn("model_claim_uncited", uncited["gaps"])
-
-
-class CorrespondenceTests(unittest.TestCase):
-    def test_tracks_explicit_events_and_never_sends(self):
-        events = [
-            {"agency_id": AGENCY, "request_number": REQUEST, "event_type": "request",
-             "occurred_at": "2030-01-01T10:00:00Z", "items_requested": ["audit logs"]},
-            {"agency_id": AGENCY, "request_number": REQUEST,
-             "text": "We received your request.", "occurred_at": "2030-01-02T10:00:00Z"},
-            {"agency_id": AGENCY, "event_type": "other"},
-        ]
-        result = correspondence.track(events, as_of="2030-02-01T00:00:00Z")
-        self.assertEqual(len(result["requests"]), 1)
-        request = result["requests"][0]
-        self.assertEqual(len(request["timeline"]), 2)
-        self.assertFalse(request["private_followup_draft"]["send"])
-        self.assertTrue(request["private_followup_draft"]["requires_human_review"])
-        self.assertIn("agency_or_request_number_missing", [h["reason"] for h in result["holds"]])
-        self.assertFalse(result["review_acceptance"])
-
-    def test_bundle_mode_requires_citations(self):
-        events = [{"agency_id": AGENCY, "request_number": REQUEST, "event_type": "request"}]
-        result = correspondence.track(events, as_of="2030-02-01T00:00:00Z", bundle=make_bundle())
-        self.assertEqual(result["requests"], [])
-        self.assertIn("event_citation_required", [h["reason"] for h in result["holds"]])
-
-
-class PolicyTests(unittest.TestCase):
-    def test_selects_single_in_force_version(self):
-        versions = policy_versions(requirements=[{"requirement_id": "r1", "text": "retain 30 days"}])
-        self.assertTrue(policy.validate_versions(versions)["valid"])
-        out = policy.requirements_for(versions, agency_id=AGENCY, jurisdiction="example-state",
-                                      regulated_role="operator", event_at="2030-01-15")
-        self.assertEqual(out["status"], "selected")
-        self.assertFalse(out["legal_conclusion"])
-        self.assertEqual(out["requirements"][0]["version_id"], "v1")
-
-    def test_gaps_are_explicit(self):
-        versions = policy_versions()
-        early = policy.select_version(versions, agency_id=AGENCY, jurisdiction="example-state",
-                                      regulated_role="operator", event_at="2028-06-01")
-        self.assertEqual(early["status"], "not_in_force")
-        role = policy.select_version(versions, agency_id=AGENCY, jurisdiction="example-state",
-                                     regulated_role="vendor", event_at="2030-01-15")
-        self.assertEqual(role["status"], "regulated_role_gap")
-        overlap = versions + [dict(versions[0], version_id="v2")]
-        codes = [i["code"] for i in policy.validate_versions(overlap)["issues"]]
-        self.assertIn("overlapping_versions", codes)
-
-
-class ReconcileTests(unittest.TestCase):
-    def setUp(self):
-        self.bundle = make_bundle()
-        unit = self.bundle["units"][0]
-        req_text = "audit log entries for 30 days"
-        self.rule_cite = evidence.cite_text(unit, req_text)
-        self.versions = policy_versions(requirements=[{
-            "requirement_id": "r1", "text": req_text, "citations": [self.rule_cite],
-            "test": {"field": "retention_days", "operator": "at_most", "expected": 30},
-        }])
-        data_unit = self.bundle["units"][1]
-        self.fact_cite = grounded_evidence.pointer_support(data_unit, "/retention_days")
-        self.scope = {"agency_id": AGENCY, "jurisdiction": "example-state",
-                      "regulated_role": "operator", "event_at": "2030-01-15"}
-
-    def compare(self, value):
-        facts = [{"fact_id": "f1", "field": "retention_days", "value": value,
-                  "citations": [self.fact_cite]}]
-        return reconcile.compare(facts, self.versions, bundle=self.bundle, **self.scope)
-
-    def test_classifications_never_reach_legal_conclusions(self):
-        ok = self.compare(30)
-        self.assertEqual(ok["findings"][0]["classification"], "no_conflict_observed")
-        self.assertEqual(ok["legal_conclusions"], 0)
-        self.assertEqual(ok["findings"][0]["legal_assessment"], "NOT_ASSESSED")
-        self.assertEqual(self.compare(45)["findings"][0]["classification"], "potential_conflict")
-        self.assertEqual(self.compare("n/a")["findings"][0]["classification"], "missing_evidence")
-
-    def test_uncited_facts_become_gaps(self):
-        facts = [{"fact_id": "f1", "field": "retention_days", "value": 30, "citations": []}]
-        out = reconcile.compare(facts, self.versions, bundle=self.bundle, **self.scope)
-        self.assertEqual(out["gaps"], [{"fact_id": "f1", "reason": "fact_uncited"}])
-
-
-class CliTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.root.chmod(0o700)
-        self.output = self.root / "out"
-
-    def write_input(self, value):
-        path = self.root / "input.json"
-        path.write_bytes(evidence.canonical(value))
-        path.chmod(0o600)
-        return path
-
-    def run_cli(self, *args):
-        env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-        return subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records.understanding", *args],
-                              cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
-
-    def test_code_pins_cover_package_and_dependencies(self):
-        pins = cli.code_pins()
-        self.assertIn("cli.py", pins)
-        self.assertIn("records/grounded_evidence.py", pins)
-        self.assertIn("records/retained_units.py", pins)
-
-    def test_policy_command_writes_private_immutable_run(self):
-        path = self.write_input({"versions": policy_versions()})
-        first = self.run_cli("policy", "--input", str(path), "--output", str(self.output))
-        self.assertEqual(first.returncode, 0, first.stderr)
-        result = json.loads(first.stdout)
-        self.assertFalse(result["reused"])
-        self.assertTrue(result["summary"]["version_validation_valid"])
-        run_dir = Path(result["output"])
-        self.assertEqual(sorted(p.name for p in run_dir.iterdir()), ["receipt.json", "result.json"])
-        receipt = json.loads((run_dir / "receipt.json").read_text())
-        self.assertEqual(receipt["production_database_writes"], 0)
-        self.assertEqual(receipt["external_content_transmission"], 0)
-        self.assertEqual(os.stat(run_dir / "result.json").st_mode & 0o777, 0o400)
-        second = self.run_cli("policy", "--input", str(path), "--output", str(self.output))
-        self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertTrue(json.loads(second.stdout)["reused"])
-
-    def test_document_command_from_native_binding(self):
-        receipt_raw = evidence.canonical(native_receipt())
-        receipt_path = self.root / "receipt.json"
-        receipt_path.write_bytes(receipt_raw)
-        receipt_path.chmod(0o600)
-        path = self.write_input({"native_binding": {
-            "receipt_path": str(receipt_path), "receipt_sha256": digest(receipt_raw),
-            "original_sha256": ORIGINAL}})
-        done = self.run_cli("document", "--input", str(path), "--output", str(self.output))
-        self.assertEqual(done.returncode, 0, done.stderr)
-        summary = json.loads(done.stdout)["summary"]
-        self.assertEqual(summary["normalized_units"], 2)
-        self.assertFalse(summary["review_acceptance"])
-
-    def test_rejects_world_readable_input_and_output_inside_source(self):
-        path = self.write_input({"versions": []})
-        path.chmod(0o644)
-        bad = self.run_cli("policy", "--input", str(path), "--output", str(self.output))
-        self.assertNotEqual(bad.returncode, 0)
-        with self.assertRaisesRegex(ValueError, "output_symlink_or_git|output_inside_source"):
-            cli.private_root(REPO / "build-understanding-output")
 
 
 if __name__ == "__main__":

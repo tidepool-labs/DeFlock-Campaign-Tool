@@ -4,9 +4,7 @@ import unittest
 
 from campaign_tool.records.understanding import rows
 from campaign_tool.records import workbook_rows
-from campaign_tool.records.detectors import preparation
 from campaign_tool.records.detectors.core import canonical
-from campaign_tool.records.detectors.sources import SourceSnapshot
 from tests.test_understanding_rows import args_for, h, producer_json, reasons, STAMP
 
 COLUMNS = [("ID", "event_id", "str"), ("When", "event_at", "str"),
@@ -71,10 +69,6 @@ class WorkbookRowsTests(unittest.TestCase):
                 # Each held record keeps its source block's exact locator, so the inventory still binds.
                 self.assertEqual({canonical(i["record"]["locator"]) for i in output["normalized"]["units"]},
                                  {canonical(s["locator"]) for s in args["source_bindings"]})
-                snapshot = SourceSnapshot(receipt["original_sha256"], canonical(args["source_bindings"]), "[]", "[]", None, "0" * 64)
-                supplied = preparation.ProviderInputs(output["normalized"], {}, {}, dict.fromkeys(preparation.DESCRIPTORS))
-                with self.assertRaisesRegex(preparation.PreparationError, "normalization_incomplete"):
-                    preparation._prepare(snapshot, supplied, args["source_bindings"], [], [], [])
 
     def test_a_target_sized_15_column_receipt_is_refused_whole_by_name(self):
         """The structured reader's 8 MiB input bound is unchanged; such a workbook is read through the text export."""

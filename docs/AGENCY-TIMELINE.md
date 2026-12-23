@@ -128,16 +128,12 @@ The text table renders the same report in four parts: `CONTACTS` with a
   `status_not_token`. An unparseable date becomes null and is counted in
   `gaps`.
 
-## Acceptance
+## Tests
 
-`scripts/n3_agency_timeline_acceptance.py --mode MODE --output-root DIR`
-takes one mode per invocation: `focused`, `compatibility`, `negative`,
-`portability` or `hygiene`. Each run writes a fresh unique directory below
-DIR containing `run.json`, `output.txt` and raw child streams. Exit codes:
-0 pass, 1 fail, 2 refused, 3 INPUT_UNAVAILABLE. Fixtures under
-`tests/fixtures/n3_agency_timeline` are synthetic and read-only. Every
-ledger is built at test time in a temporary owner-only directory. Full
-repository discovery is operator-run.
+    python3 -B -m unittest tests.records.test_agency_timeline
+
+Fixtures under `tests/fixtures/n3_agency_timeline` are synthetic and read-only. Every
+ledger is built at test time in a temporary owner-only directory.
 
 ## Limits
 

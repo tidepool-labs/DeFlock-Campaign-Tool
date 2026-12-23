@@ -59,8 +59,6 @@ WP5, intake or detect-secrets checks even when the narrow tests pass.
 | `campaign_tool/records/intake/repair_intake.py` | `docs/records-intake-import.json` |
 | `campaign_tool/records/intake/scope_quarantine.py` | `docs/records-intake-import.json` |
 | `tests/records/test_intake.py` | `docs/records-intake-import.json` |
-| `campaign_tool/records/gates/batch_report.py` | `docs/records-gates-import.json` |
-| `campaign_tool/records/gates/collect_reviews.py` | `docs/records-gates-import.json` |
 | `campaign_tool/records/gates/reconcile_coverage.py` | `docs/records-gates-import.json` |
 | `campaign_tool/records/gates/validate_findings.py` | `docs/records-gates-import.json` |
 | `campaign_tool/records/gates/tests/test_gate.py` | `docs/records-gates-import.json` |

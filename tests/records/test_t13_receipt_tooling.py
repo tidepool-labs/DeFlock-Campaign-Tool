@@ -1,11 +1,5 @@
 """T13 receipt tooling (G D3-A / D4-A, 2026-10-20). Synthetic fixtures only.
 
-* ``SandboxBaselineTests``: ``scripts/t11i_sandbox_baseline.py`` seeds a marked
-  sandbox copy from a pinned pre-apply backup and relocates the backup's
-  ``verified_mail_export`` identity paths from the TEST root to the sandbox root.
-  The relocated sandbox adopts its remaining receipts with no identity conflict.
-  A wrong pin, a missing marker, a backup with a non-empty WAL and a foreign-root
-  reference it cannot relocate are refused, and nothing is written to TEST.
 * ``FailureManifestTests``: ``scripts/extract_failure_manifest.py`` itemizes the
   failed documents of the newest extract run by hashes, ledger ids, uid numbers, a
   UTC date and a fixed sender-domain class, with no address, domain or text.
@@ -18,6 +12,7 @@
 No Docker, network, mailbox, TEST copy or live data is used.
 """
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -29,12 +24,13 @@ import unittest
 from campaign_tool.records import mail_adoption
 from campaign_tool.records.intake import eml_export
 from campaign_tool.records.run import Pipeline
-from tests.records.test_t12_harness_strictness import load_script, make_project, write_private, write_receipt
+from tests.records.test_t12_harness_strictness import make_project, write_private, write_receipt
 from tests.runner.helpers import tiny_pdf
 
-baseline = load_script("t11i_sandbox_baseline")
-manifest = load_script("extract_failure_manifest")
-injector = load_script("t12_fault_inject")
+SPEC = importlib.util.spec_from_file_location(
+    "extract_failure_manifest", Path(__file__).resolve().parents[2] / "scripts" / "extract_failure_manifest.py")
+manifest = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(manifest)
 
 
 def sha256_file(path):
@@ -53,271 +49,6 @@ def query(ledger, sql, *args):
         return con.execute(sql, args).fetchall()
     finally:
         con.close()
-
-
-def tree_digest(root):
-    digest = hashlib.sha256()
-    for path in sorted(Path(root).rglob("*")):
-        if path.is_file() and not path.is_symlink():
-            digest.update(str(path.relative_to(root)).encode() + b"\0" + path.read_bytes())
-    return digest.hexdigest()
-
-
-class SandboxBaselineTests(unittest.TestCase):
-    def setUp(self):
-        os.umask(0o077)
-        temp = tempfile.TemporaryDirectory(prefix="t13-baseline-")
-        self.addCleanup(temp.cleanup)
-        work = Path(temp.name).resolve()
-        # "TEST": one message adopted (the pre-apply state), backed up, then the rest adopted.
-        built = make_project(work / "build")
-        self.test = work / "records-project-TEST"
-        shutil.copytree(built, self.test, symlinks=True)
-        (self.test / injector.SANDBOX_MARKER).unlink()  # TEST itself is never a sandbox
-        receipts = sorted((self.test / "mail-history" / "receipts").glob("*.json"))
-        self.held = self.test / ".held-receipts"
-        self.held.mkdir(mode=0o700)
-        for path in receipts[1:]:
-            path.rename(self.held / path.name)
-        adopt(self.test)
-        self.backup = self.test / ".t4-ledger-backup-synthetic"
-        self.backup.mkdir(mode=0o700)
-        for name, rel in baseline.DATABASES:
-            con = sqlite3.connect(self.test / rel)
-            con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            con.close()
-            shutil.copy2(self.test / rel, self.backup / name)
-        self.backup_sha = sha256_file(self.backup / "ledger.sqlite")
-        for path in self.held.iterdir():
-            path.rename(self.test / "mail-history" / "receipts" / path.name)
-        adopt(self.test)
-        # The sandbox: a copy of the post-apply TEST, marked.
-        self.sandbox = work / ".t11i-sandbox-synthetic" / "records-project"
-        self.sandbox.parent.mkdir(mode=0o700)
-        self.sandbox.mkdir(mode=0o700)
-        for item in ("mail-history", "processing-v1", "portal-queue-v1", ".t4-adoption-config-v1.json"):
-            source = self.test / item
-            (shutil.copytree if source.is_dir() else shutil.copy2)(source, self.sandbox / item)
-        write_private(self.sandbox / injector.SANDBOX_MARKER, b'{"sandbox_marker_version":1}\n')
-        self.roots = [str(work / "records-project"), str(self.test)]
-        self.test_digest = tree_digest(self.test)
-
-    def seed(self, **kw):
-        args = dict(project=self.sandbox, backup=self.backup, ledger_sha256=self.backup_sha,
-                    from_roots=self.roots)
-        args.update(kw)
-        return baseline.seed(args["project"], args["backup"], args["ledger_sha256"], args["from_roots"])
-
-    def test_seeds_the_pinned_backup_and_relocates_every_identity_path(self):
-        ledger = self.sandbox / "processing-v1" / "ledger.sqlite"
-        test_count = query(self.test / "processing-v1" / "ledger.sqlite", "SELECT count(*) FROM mail_messages")
-        self.assertEqual(query(ledger, "SELECT count(*) FROM mail_messages"), test_count)  # post-apply copy
-        self.assertEqual(test_count, [(3,)])
-        result = self.seed()
-        self.assertEqual(result["baseline_ledger_sha256"], self.backup_sha)
-        self.assertEqual(result["mail_messages"], 1)
-        self.assertGreaterEqual(result["occurrences_relocated"], 1)
-        self.assertGreaterEqual(result["originals_relocated"], 1)
-        self.assertEqual((result["foreign_root_refs_after"], result["integrity"], result["foreign_key_violations"]),
-                         (0, "ok", 0))
-        self.assertIs(result["immutability_trigger_enforced"], True)
-        for (evidence,) in query(ledger, "SELECT evidence FROM occurrences WHERE "
-                                         "acquisition_method='verified_mail_export'"):
-            for key in baseline.EV_KEYS:
-                self.assertTrue(json.loads(evidence)[key].startswith(str(self.sandbox) + "/"), key)
-        for (path,) in query(ledger, "SELECT storage_path FROM originals WHERE storage_path IS NOT NULL"):
-            self.assertFalse(path.startswith(str(self.test) + "/"))
-        self.assertEqual(oct((self.sandbox / "processing-v1" / "ledger.sqlite").stat().st_mode & 0o777), "0o600")
-        # The relocated sandbox is the restored baseline: the rest adopts with no identity conflict.
-        report = adopt(self.sandbox)
-        self.assertEqual(sum(report["identity_conflicts"].values()), 0, report["identity_conflicts"])
-        self.assertEqual(query(ledger, "SELECT count(*) FROM mail_messages"),
-                         query(self.test / "processing-v1" / "ledger.sqlite", "SELECT count(*) FROM mail_messages"))
-        self.assertEqual(tree_digest(self.test), self.test_digest)  # TEST only read
-
-    def test_seeded_historical_preservation_replays_without_identity_conflict(self):
-        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-        from campaign_tool.records.runner.adapters import LegacyIntakeBackend
-        from campaign_tool.records.runner.contracts import Folder
-        intake = self.sandbox / 'processing-v1/intake/intake.sqlite'
-        unchanged = "SELECT oid,sha,path,parent,locator,receipt FROM occurrences ORDER BY oid"
-        before = query(self.backup / 'intake.sqlite', unchanged)
-        result = self.seed()
-        self.assertGreater(result['intake_occurrences_relocated'], 0)
-        self.assertEqual(query(intake, unchanged), before)
-        roots = query(intake, "SELECT DISTINCT root FROM occurrences WHERE json_extract(receipt,'$.source')='mail_delta'")
-        self.assertEqual(roots, [(str(self.sandbox / 'mail-history'),)])
-        root = self.sandbox / "processing-v1"
-        backend = CanonicalMailBackend(self.sandbox / "mail-history", root / "intake", root / "ledger.sqlite")
-        historical = query(root / "ledger.sqlite", "SELECT DISTINCT original_sha256 FROM occurrences "
-                           "WHERE acquisition_method='verified_mail_export'")
-        self.assertTrue(historical)
-        for (subject,) in historical:
-            context = backend._existing_preservation_context(subject)
-            self.assertNotEqual(context['preservation_evidence']['storage_ref'], str(root / 'intake/blobs' / subject))
-            self.assertTrue(backend._validator(context), subject)
-            # No caller can turn an invented old locator into accepted history.
-            forged = dict(context['preservation_evidence'], storage_ref='/synthetic/unaccepted/blobs/' + subject)
-            rejected = dict(context, preservation_evidence=forged, content=json.dumps(forged).encode())
-            self.assertFalse(backend._validator(rejected))
-            self.assertFalse(backend._validator(dict(context, preservation_evidence=forged)))
-        evidence, source = query(root / "ledger.sqlite", "SELECT evidence,source_ref FROM occurrences "
-                                 "WHERE kind='mail' AND acquisition_method='verified_mail_export'")[0]
-        evidence, source = json.loads(evidence), json.loads(source)
-        intake = root / "intake/intake.sqlite"
-        before = query(intake, "SELECT oid,sha,path,parent,locator,receipt FROM occurrences ORDER BY oid")
-        value = LegacyIntakeBackend.preserve(backend, evidence['verification_receipt_path'], source['account'],
-                                             Folder(source['folder'], source['uidvalidity']), source['uid'])
-        self.assertEqual(value.receipt_sha256, evidence['receipt_sha256'])
-        self.assertEqual(query(intake, "SELECT oid,sha,path,parent,locator,receipt FROM occurrences ORDER BY oid"), before)
-        history = query(root / 'ledger.sqlite', "SELECT * FROM stage_content WHERE stage='preserve' ORDER BY subject_sha256,revision")
-        shared, = query(root / 'ledger.sqlite', "SELECT original_sha256 FROM occurrences WHERE kind='attachment' LIMIT 1")[0]
-        write_receipt(self.sandbox / 'mail-history', 35, body='Synthetic second receipt for a preserved attachment.',
-                      attachments=[('shared.pdf', (root / 'intake/blobs' / shared).read_bytes())])
-        report = adopt(self.sandbox)
-        self.assertEqual(report['failures'], {})
-        self.assertEqual(report['adopted_messages'], 3)
-        self.assertEqual(report['after']['pending_messages'], 0)
-        after = query(root / 'ledger.sqlite', "SELECT * FROM stage_content WHERE stage='preserve' ORDER BY subject_sha256,revision")
-        self.assertTrue(all(row in after for row in history))  # immutable historical artifacts retained
-        self.assertEqual(tree_digest(self.test), self.test_digest)
-
-    def test_intake_relocation_refuses_mismatched_source_bytes(self):
-        intake = self.sandbox / 'processing-v1/intake/intake.sqlite'
-        # Work with the copied pre-relocation intake only; no source store write.
-        shutil.copy2(self.backup / 'intake.sqlite', intake)
-        path, = query(intake, "SELECT path FROM occurrences WHERE json_extract(receipt,'$.source')='mail_delta' LIMIT 1")[0]
-        target = self.sandbox / 'mail-history' / path
-        target.chmod(0o600)
-        target.write_bytes(b'synthetic corrupt source')
-        before = sha256_file(intake)
-        with self.assertRaisesRegex(baseline.Refused, '^intake_source_bytes_mismatch$'):
-            baseline.relocate_intake(intake, self.sandbox, self.roots)
-        self.assertEqual(sha256_file(intake), before)
-        self.assertEqual(tree_digest(self.test), self.test_digest)
-
-    def test_intake_relocation_refuses_symlinked_source(self):
-        intake = self.sandbox / 'processing-v1/intake/intake.sqlite'
-        shutil.copy2(self.backup / 'intake.sqlite', intake)
-        path, = query(intake, "SELECT path FROM occurrences WHERE json_extract(receipt,'$.source')='mail_delta' LIMIT 1")[0]
-        target = self.sandbox / 'mail-history' / path
-        target.rename(target.with_suffix('.saved'))
-        target.symlink_to(self.test / 'mail-history' / path)
-        before = sha256_file(intake)
-        with self.assertRaisesRegex(baseline.Refused, '^sandbox_path_not_contained$'):
-            baseline.relocate_intake(intake, self.sandbox, self.roots)
-        self.assertEqual(sha256_file(intake), before)
-        self.assertEqual(tree_digest(self.test), self.test_digest)
-
-    def test_the_main_entry_prints_one_json_line(self):
-        import contextlib
-        import io
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            code = baseline.main(["--project", str(self.sandbox), "--backup", str(self.backup),
-                                  "--ledger-sha256", "0" * 64, *sum((["--from-root", r] for r in self.roots), [])])
-        self.assertEqual((code, json.loads(out.getvalue())),
-                         (1, {"status": "refused", "code": "baseline_ledger_hash_mismatch"}))
-
-    def assertRefused(self, code, **kw):
-        before, test_before = tree_digest(self.sandbox), tree_digest(self.test)
-        with self.assertRaises(baseline.Refused) as caught:
-            self.seed(**kw)
-        self.assertEqual(str(caught.exception), code)
-        self.assertEqual(tree_digest(self.test), test_before)  # TEST (and its backup) only read
-        return before
-
-    def test_a_different_backup_ledger_is_refused_before_any_write(self):
-        before = self.assertRefused("baseline_ledger_hash_mismatch", ledger_sha256="f" * 64)
-        self.assertEqual(tree_digest(self.sandbox), before)
-
-    def test_a_project_without_the_sandbox_marker_is_refused(self):
-        (self.sandbox / injector.SANDBOX_MARKER).unlink()
-        self.assertRefused("sandbox_marker_missing")
-        self.assertRefused("sandbox_marker_missing", project=self.test)
-
-    def test_a_backup_with_a_non_empty_wal_is_refused(self):
-        (self.backup / "ledger.sqlite-wal").write_bytes(b"pending frames")
-        before = self.assertRefused("sidecar_not_empty")
-        self.assertEqual(tree_digest(self.sandbox), before)
-
-    def test_a_foreign_root_reference_that_cannot_be_relocated_is_refused(self):
-        ledger = self.backup / "ledger.sqlite"
-        con = sqlite3.connect(ledger)
-        with con:
-            row = con.execute("SELECT id, original_sha256 FROM occurrences LIMIT 1").fetchone()
-            con.execute("INSERT INTO occurrences(id, original_sha256, kind, source_ref, parent_occurrence_id, "
-                        "acquired_at, acquisition_method, evidence) VALUES(?,?,?,?,?,?,?,?)",
-                        ("synthetic-local-ref", row[1], "local", "{}", None, None, "captured_legacy_local",
-                         json.dumps({"path": str(self.test) + "/elsewhere/file.bin"})))
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        con.close()
-        self.assertRefused("foreign_root_reference_not_relocatable", ledger_sha256=sha256_file(ledger))
-
-    def test_from_roots_must_be_outside_the_sandbox(self):
-        self.assertRefused("from_root_invalid", from_roots=[str(self.sandbox)])
-        self.assertRefused("from_root_missing", from_roots=[])
-
-    # T13 review (Sol #1): no write may follow a symlink out of the marked sandbox.
-
-    def assertContained(self, code="sandbox_path_not_contained", **kw):
-        sandbox_before, backup_before = tree_digest(self.sandbox), tree_digest(self.backup)
-        test_ledger = sha256_file(self.test / "processing-v1" / "ledger.sqlite")
-        self.assertRefused(code, **kw)  # TEST (target of every link below) unchanged
-        self.assertEqual(sha256_file(self.test / "processing-v1" / "ledger.sqlite"), test_ledger)
-        self.assertEqual(tree_digest(self.backup), backup_before)
-        self.assertEqual(tree_digest(self.sandbox), sandbox_before)
-
-    def link_to_test(self, rel):
-        shutil.rmtree(self.sandbox / rel)
-        (self.sandbox / rel).symlink_to(self.test / rel, target_is_directory=True)
-
-    def test_a_symlinked_processing_dir_is_refused(self):
-        self.link_to_test("processing-v1")
-        self.assertContained()
-
-    def test_a_symlinked_intake_dir_is_refused(self):
-        self.link_to_test("processing-v1/intake")
-        self.assertContained()
-
-    def test_a_symlinked_database_is_refused(self):
-        for name, rel in baseline.DATABASES:
-            with self.subTest(name):
-                target = self.sandbox / rel
-                saved = target.with_name(target.name + ".saved")
-                target.rename(saved)
-                target.symlink_to(self.test / rel)
-                try:
-                    self.assertContained()
-                finally:
-                    target.unlink()
-                    saved.rename(target)
-
-    def test_a_symlinked_sidecar_is_refused(self):
-        wal = self.sandbox / "processing-v1" / "ledger.sqlite-wal"
-        if os.path.lexists(wal):
-            wal.unlink()
-        wal.symlink_to(self.test / "processing-v1" / "ledger.sqlite")
-        self.assertContained("sidecar_not_empty")
-
-    def test_a_symlinked_project_is_refused(self):
-        link = self.sandbox.parent.parent / "sandbox-link"
-        link.symlink_to(self.sandbox, target_is_directory=True)
-        self.assertContained(project=link)
-
-    def test_a_project_reached_through_a_symlinked_ancestor_is_refused(self):
-        link = self.sandbox.parent.parent / "sandbox-parent-link"
-        link.symlink_to(self.sandbox.parent, target_is_directory=True)
-        self.assertContained(project=link / self.sandbox.name)
-
-    def test_a_relocation_target_behind_a_symlink_is_refused(self):
-        # The blobs the relocated originals point at must resolve inside the sandbox, too.
-        self.link_to_test("processing-v1/intake/blobs")
-        before = tree_digest(self.test)
-        with self.assertRaises(baseline.Refused) as caught:
-            self.seed()
-        self.assertEqual(str(caught.exception), "original_target_unexpected")
-        self.assertEqual(tree_digest(self.test), before)
 
 
 def make_manifest_project(base, documents, mails, occurrences):
