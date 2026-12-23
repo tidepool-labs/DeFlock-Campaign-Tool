@@ -434,7 +434,7 @@ still open in a browser; a decision made in such a form is saved as always.
 ### Automation overview
 
 `GET /automation` (More: Automation) combines the configured `--run-report`'s
-eight orchestration stages, the systemd unit list, and saved open health alarm
+orchestration stages (eight, or six without delta and digest_gates), the systemd unit list, and saved open health alarm
 codes in one read-only page. It includes missing pilot companion units as gaps,
 not just the installed timers. `--timer-unit` adds campaign-specific timers.
 Only `systemctl --user show` is used; `--no-system` leaves unit state unknown.

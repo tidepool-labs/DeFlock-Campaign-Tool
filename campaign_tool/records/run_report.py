@@ -17,6 +17,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = REPO_ROOT / "schemas" / "records-run-report-v1.json"
 STAGE_ORDER = ("sync", "delta", "adoption", "portal", "extract",
                "digest_gates", "outputs", "notify")
+# A stored report has the stages the run writes, or the six without delta and digest_gates (AGE-8220). No other list.
+STAGE_ORDERS = (STAGE_ORDER, ("sync", "adoption", "portal", "extract", "outputs", "notify"))
 
 
 def load_schema(path=None):
@@ -206,12 +208,15 @@ def validate_run_report(report, schema=None):
     law.validate(report, schema)
 
     names = tuple(stage["name"] for stage in report["stages"])
-    if names != STAGE_ORDER:
+    if names not in STAGE_ORDERS:
+        if len(names) < len(STAGE_ORDER):
+            raise ValueError(f"$.stages: fewer than minItems {len(STAGE_ORDER)} entries")
         raise ValueError(f"$.stages: expected stage order {list(STAGE_ORDER)}, got {list(names)}")
+    stages = dict(zip(names, report["stages"]))
     if "ocr" in report:
         check_ocr(report["ocr"])
     if "refusals" in report:
-        check_refusals(report["refusals"], report["stages"][4])
+        check_refusals(report["refusals"], stages["extract"])
 
     check_arrival_metadata(report)
     if "arrival_summary" in report and report.get("trigger") != "arrival":
@@ -248,7 +253,7 @@ def validate_run_report(report, schema=None):
         raise ValueError(f"$.overall_status: expected {expected!r} from stage statuses, "
                          f"got {report['overall_status']!r}")
 
-    notify = report["stages"][-1]
+    notify = stages["notify"]
     if report["notify_failed"] and notify["status"] != "fail":
         raise ValueError("$.notify_failed: true requires the notify stage status to be fail")
     if notify["status"] == "fail" and not report["notify_failed"]:
