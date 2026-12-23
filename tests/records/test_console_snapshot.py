@@ -788,7 +788,8 @@ class StartRefusals(Panel):
         self.make_export()
         right = ["--export-root", str(self.root), "--run-id", "auto", "--actor", "operator", "--port", "1"]
         for option in ("--project", "--mail-drafts-config", "--phone-enrol-dir"):
-            for args in ([option, str(self.live)], right + [option, str(self.live)], [option + "=x"] + right, right + [option]):
+            for args in ([option, str(self.live)], right + [option, str(self.live)], [option + "=x"] + right, right + [option],
+                         ["--help", option, "x"], ["--run-id", option, "x"], ["--port", "none", "--unknown", option + "=x"]):
                 with self.subTest(args=args), redirect_stderr(io.StringIO()) as err, mock.patch("os.open") as opened, \
                         mock.patch("os.lstat") as looked, mock.patch.object(ap, "build_server") as built, \
                         self.assertRaises(SystemExit) as stopped:

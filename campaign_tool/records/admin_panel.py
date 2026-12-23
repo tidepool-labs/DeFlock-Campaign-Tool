@@ -686,20 +686,22 @@ def build_server(export_root, run_id, *, actor, port=0, run_report_path=None, as
 
 # ---- command line ------------------------------------------------------------------------------------
 
-class _Gone(argparse.Action):
-    """An option of the console that opened the project folder: the start stops here, before anything is opened."""
+class _PanelParser(argparse.ArgumentParser):
+    """An option of the console that opened the project folder stops the start first, whatever else is on the line."""
 
-    def __call__(self, parser, namespace, values, option_string=None):
-        parser.exit(2, "%s: %s is gone: the console only opens an exported copy (--export-root DIR --run-id auto) and "
-                       "saves decisions in --decisions-dir J\n" % (parser.prog, self.option_strings[0]))
+    def parse_known_args(self, args=None, namespace=None):
+        args = sys.argv[1:] if args is None else list(args)
+        for option in (word.partition("=")[0] for word in args):
+            if option in ("--project", "--mail-drafts-config", "--phone-enrol-dir"):
+                self.exit(2, "%s: %s is gone: the console only opens an exported copy (--export-root DIR --run-id auto) and "
+                             "saves decisions in --decisions-dir J\n" % (self.prog, option))
+        return super().parse_known_args(args, namespace)
 
 
 def panel_parser():
-    parser = argparse.ArgumentParser(
+    parser = _PanelParser(
         prog="records panel", description="Private local records dashboard; sends nothing.",
         epilog="Documentation: docs/RECORDS-ADMIN-PANEL.md")
-    for option in ("--project", "--mail-drafts-config", "--phone-enrol-dir"):
-        parser.add_argument(option, action=_Gone, nargs="?", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     parser.add_argument("--export-root", metavar="DIR",
                         help="serve the one real export DIR/current points at (use --run-id auto); read-only")
     parser.add_argument("--decisions-dir", metavar="J",
