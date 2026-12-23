@@ -19,6 +19,7 @@ The chain is tamper-evident, not anchored: a complete rewrite or removal of a su
 Exit 0 success or no-op, 1 refusal or deferral (one fixed code is printed), 2 usage.
 """
 import argparse
+import collections
 import datetime
 import fcntl
 import hashlib
@@ -342,6 +343,37 @@ def list_findings(root, *, agency=None):
                                facts=[_cited(ev, i) for i in found["fact_ids"].split(";") if i])
             rows.append(row_out)
     return sorted(rows, key=lambda r: (r["agency"], r["finding_id"]))
+
+
+def findings_citing(root, digest):
+    """(rows, whole): the findings of every review that cite one document, and whether every review that may was read.
+
+    A review is filed under its own name, not the mail ledger's office id, so its checked facts say whether it can cite
+    the document. All its findings count, not only the PUBLIC-OK ones `list_findings` returns."""
+    from . import analysis_bridge as bridge
+    root = _admit(root)
+    facts_tool, reviews = bridge._tool("flock_facts"), Reviews(root)
+    rows, whole = [], True
+    for path in sorted(root.glob("agencies/*/review-config.json")):
+        slug = path.parent.name
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+            facts, _, codes = facts_tool.read_reviewed(Path(config["facts_intake"]["fact_store"]), slug)
+            named = {f["fact_id"] for f in facts if f.get("source_sha256") == digest}
+            run = Path(config["compare"]["f3"]["store"]) / "agencies" / slug / "runs" / config["review"]["run_date"]
+            listed = bridge._table(run / "FINDINGS.csv") if named else []
+            short = any(None in r or None in r.values() or not r.get("finding_id") or not r.get("fact_ids") for r in listed)
+            if codes or (named and (not listed or short)):  # an unreadable store or table is a gap, never "nothing cites it"
+                whole = False
+            ids = collections.Counter(r.get("finding_id") for r in listed)
+            for found in listed:
+                if found.get("finding_id") and named.intersection((found.get("fact_ids") or "").split(";")):
+                    state = reviews.state(slug, found, ids[found["finding_id"]] > 1)
+                    rows.append({"agency": slug, "finding_id": found["finding_id"], "topic": found.get("topic"),
+                                 "review_state": state["state"]})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, facts_tool.Locked):  # a writer holds the store
+            whole = False
+    return rows, whole
 
 
 def _target(root, agency, finding_id, expected_hash):

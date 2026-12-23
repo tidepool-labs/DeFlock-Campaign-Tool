@@ -692,12 +692,12 @@ class ScreenC(unittest.TestCase):
         plain = self.panel(export_root=str(root), run_id="auto")  # the same export, without the analysis folder
         exported = self.panel(export_root=str(root), run_id="auto", analysis_root=str(analysis.resolve()))
 
-        def findings(_root, *, agency):
-            return [{"agency": agency, "topic": topic, "review_state": "unreviewed", "claim": "raw finding canary",
-                     "facts": [{"source_sha256": digest, "quote": "raw quote canary"}]}
-                    for topic, digest in [("Search oversight", H1), ("Wrong original", H1[:12] + "e" * 52)]]
+        def citing(_root, digest):  # what cites the document is finding_review's to say (its own test)
+            rows = [{"agency": "alpha-review", "topic": "Search oversight", "review_state": "unreviewed",
+                     "claim": "raw finding canary"}]
+            return (rows if digest == H1 else []), True
 
-        with mock.patch.object(finding_review, "list_findings", side_effect=findings) as listed, \
+        with mock.patch.object(finding_review, "findings_citing", side_effect=citing) as cited, \
                 mock.patch.object(console_ocr, "_page_text", side_effect=AssertionError("opened evidence text")):
             for digest, expected in (
                 (H1, ("alpha-pd", "R-1", "2026-08-31 17:00 PDT", "<dd>records</dd>", "<dd>2</dd>",
@@ -719,7 +719,7 @@ class ScreenC(unittest.TestCase):
                         for marker in expected:
                             self.assertIn(marker, body)
                         for private in ("raw document canary", "raw finding canary", "raw quote canary", "image-fixture.pdf",
-                                        "alpha-pd/private", "attic/private", "files.example.test", "foreign-ask", "Wrong original"):
+                                        "alpha-pd/private", "attic/private", "files.example.test", "foreign-ask"):
                             self.assertNotIn(private, body)
                         self.assertNotRegex(body, r"[0-9a-fA-F]{64}")
                         self.assertNotIn("<form", body)
@@ -728,7 +728,7 @@ class ScreenC(unittest.TestCase):
                         self.assertIn("Only part of the OCR review queue is in this export.", pinned_page)
                         self.assertIn("Search oversight", pinned_page)
                         self.assertNotIn("Search oversight", local)
-        self.assertEqual({call.kwargs["agency"] for call in listed.call_args_list}, {"alpha-pd", "beta-so"})
+        self.assertEqual({call.args[1] for call in cited.call_args_list}, {H1, H2, image, failed})
 
     def test_cited_page_viewer_export_and_live_parity(self):
         build(self.project)
