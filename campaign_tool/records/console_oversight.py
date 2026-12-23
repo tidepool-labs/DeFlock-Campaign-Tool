@@ -412,8 +412,8 @@ def _oversight_task(approvals, late, waiting, complete):
 
 def _checks(model):
     """The health checks, and the daily backup where the page read it: System health counts it as a check too."""
-    backup = model.get("backup")
-    return model["health"]["report"]["checks"] + ([backup] if backup else [])
+    health, backup = model["health"], model.get("backup")
+    return (health["report"]["checks"] if health["state"] == "ok" else []) + ([backup] if backup else [])
 
 
 def _oversight_tech(model, runs, health, latest):
@@ -429,8 +429,10 @@ def _oversight_tech(model, runs, health, latest):
                             x["items_in"], x["items_processed"]) for x in runs["runs"]]))
     if health["state"] == "ok":
         out.append("<p>%s</p>" % esc(health["line"]))
-        out.append("<ul>%s</ul>" % "".join("<li>%s: %s (%s)</li>" % (esc(c["check"]), esc(c["reason_code"]), esc(c["state"]))
-                                            for c in _checks(model) if c["state"] != "ok"))
+    bad = "".join("<li>%s: %s (%s)</li>" % (esc(c["check"]), esc(c["reason_code"]), esc(c["state"]))
+                  for c in _checks(model) if c["state"] != "ok")
+    if bad or health["state"] == "ok":
+        out.append("<ul>%s</ul>" % bad)
     out.append("<p>PRESERVE_PENDING documents in the latest run: %s.</p>" % esc(
         "unknown" if not latest or latest["preserve_pending"] is None else latest["preserve_pending"]))
     if model["timeline"]["state"] == "ok":
@@ -535,7 +537,8 @@ def render_oversight(model):
         if waiting is not None:
             system.append(esc("%s waiting to be read." % _n(waiting, "new arrival", "new arrivals")))
     else:
-        system.append(esc("System health: not known.") + ' <a href="/health">See System health</a>')
+        backup = " The daily backup needs a look." if any(c["state"] != "ok" for c in _checks(model)) else ""
+        system.append(esc("System health: not known." + backup) + ' <a href="/health">See System health</a>')
     held = None if not latest else latest["preserve_pending"]
     system.append(esc("Documents on hold: not known." if held is None else "%s on hold." % _n(held, "document is", "documents are"))
                   + ' <a href="/holds">See documents on hold</a>')

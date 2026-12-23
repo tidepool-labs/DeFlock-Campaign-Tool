@@ -556,6 +556,16 @@ class HealthPage(Panel):
                 self.assertIn(words, visible_text(html))
                 self.assertEqual("<li>backup: backup_failed (stop)</li>" in html, words.startswith("1"))
 
+    # Owner: the same line when the engine's assessment cannot be read (review of #2697). Fails if that hides the backup.
+    def test_oversight_shows_a_failed_backup_without_the_other_checks(self):
+        for code, shown in (("BACKUP_OK", False), ("BACKUP_FAILED:disk_low", True)):
+            with self.subTest(code), mock.patch.object(ph, "assess", side_effect=ph.HealthError("unreadable")):
+                self.start_health(backups=self.backup_log(self.row(code)))
+                html = self.get("/oversight")
+                self.assertIn("System health: not known.", visible_text(html))
+                self.assertEqual("The daily backup needs a look." in visible_text(html), shown)
+                self.assertEqual("<li>backup: backup_failed (stop)</li>" in html, shown)
+
     def backup_dir(self, name="backup-alerts"):
         path = self.tmp / name
         path.mkdir(mode=0o700)
