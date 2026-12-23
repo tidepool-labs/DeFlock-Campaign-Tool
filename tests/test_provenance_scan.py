@@ -1,5 +1,4 @@
 """Synthetic adversarial cases for narrow provenance-only scan approvals."""
-import copy
 import hashlib
 import json
 from pathlib import Path
