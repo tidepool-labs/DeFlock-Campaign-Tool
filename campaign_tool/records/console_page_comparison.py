@@ -417,9 +417,10 @@ def render(loaded, agency=None, status=None, names=None):
     # words; the report's own notice, input, tables and date stay for checking, folded.
     out.append(console_layout.run_details(
         "<p>%s</p><details class=\"tech\"><summary>Technical details</summary><p>%s</p><p>Input: %s</p>"
-        "<p>Missing inventory tables: %s. As of %s.</p></details>" % (
+        "<p>Missing inventory tables: %s. As of %s.</p>%s</details>" % (
             esc(ABOUT), esc(doc["disclaimer"]), esc(input_status_text(doc["input_status"])),
-            esc(", ".join(doc["inventory_gaps"]) or "none"), esc(doc["as_of"]))))
+            esc(", ".join(doc["inventory_gaps"]) or "none"), esc(doc["as_of"]),
+            "<p>Quoted lines: unavailable (%s).</p>" % esc(loaded["unread"]) if loaded.get("unread") else "")))
     return "".join(out) + console_layout.END + "\n"
 
 
@@ -436,8 +437,10 @@ def serve(handler):
         from .console_page_facts import agency_names
         run = handler.options["project"], handler.options["run_id"]
         if loaded["state"] == "ok":  # a finding quotes the same line of a page for every check that cites that page
+            model = cd.load(*run, pages=False)
+            loaded["unread"] = model["received"].get("code")
             quotes = {(str(i.get("original_sha256")), "page %s" % f.get("page")): f.get("quote")
-                      for i in cd._items(cd.load(*run, pages=False)) for f in i.get("findings") or [] if isinstance(f, dict)}
+                      for i in cd._items(model) for f in i.get("findings") or [] if isinstance(f, dict)}
             for e in (e for r in loaded["report"]["rows"] for e in r["evidence"]):
                 e["quote"] = quotes.get((e["source_id"].removeprefix("sha256:"), e["locator"]))
         handler._send(200, render(loaded, *filters, names=agency_names(*run)))

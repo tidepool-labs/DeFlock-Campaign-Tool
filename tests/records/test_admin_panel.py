@@ -16,7 +16,7 @@ from unittest import mock
 
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
-from campaign_tool.records import console_page_next_steps as steps
+from campaign_tool.records import console_page_next_steps as steps, console_snapshot
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.ledger import store
 from campaign_tool.records import console_layout as layout
@@ -336,6 +336,8 @@ class NextStepsPageTests(ServerCase):
         before = journal(self.project)
         self.get()
         self.assertEqual(journal(self.project), before)  # GET never creates or changes drafts
+        with mock.patch.object(console_snapshot.SnapshotSource, "review_context", side_effect=ValueError):
+            self.assertEqual(self.get()[2], html)  # a letter in the queue that cannot be read is not this page's matter
 
     def test_approve_and_deny_return_to_the_page_and_change_status(self):
         social, site, followup = (self.steps[kind]["id"] for kind, _ in self.KINDS)

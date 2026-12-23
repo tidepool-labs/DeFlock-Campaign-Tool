@@ -6,7 +6,7 @@ Review-copy approval is a draft-copy decision only, never permission to send or 
 not installed, enabled or started by this repository.
 
 ```sh
-records panel --project PROJECT --run-id RUN_ID [--run-report FILE] [--kit-root KIT] \
+records panel --project PROJECT --run-id RUN_ID [--run-report FILE] \
               [--port 8765] --actor LABEL [--timer-unit records-run.timer] [--no-system]
 ```
 

@@ -612,9 +612,9 @@ class ScreenC(unittest.TestCase):
             {"date_text": "January 15", "date": "2026-01-15", "year_inferred": True, "page": 1}]))
         page = self.panel(self.project, RUN)("/documents")[1]
         self.assertIn('<h3>Dates they give</h3><table><caption>Dates they give</caption><thead><tr><th scope="col">Date</th>'
-                      '<th scope="col">Item</th><th scope="col">Read from this line</th></tr></thead><tbody>'
-                      '<tr><td>Dec 20, 2026</td><td>i-b</td><td>You will have &lt;all&gt; records by December 20, 2026.</td></tr>'
-                      '<tr><td>Jan 15</td><td>i-b</td><td>not recorded</td></tr></tbody></table>', page)
+                      '<th scope="col">Item</th><th scope="col">Page</th><th scope="col">Read from this line</th></tr></thead><tbody>'
+                      '<tr><td>Dec 20, 2026</td><td>i-b</td><td></td><td>You will have &lt;all&gt; records by December 20, 2026.</td></tr>'
+                      '<tr><td>Jan 15</td><td>i-b</td><td><a href="/page?doc=222222222222&amp;p=1">1</a></td><td>not recorded</td></tr></tbody></table>', page)
         self.assertEqual(page.count("<h3>Dates they give</h3>"), 1)  # the other office gave no date: no empty table
         self.assertNotIn("You will have", visible_text(page))
         self.assertEqual(banned_words(page), [])

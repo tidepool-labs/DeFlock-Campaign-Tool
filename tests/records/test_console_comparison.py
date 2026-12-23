@@ -450,6 +450,9 @@ class Comparison(Panel):
                          ["page %d “We keep &lt;%d&gt;”%s" % (n, n, nothing) for n in (1, 2, 3)])
         self.assertEqual(shown([{"item_id": "i-a", "original_sha256": "b" * 64, "findings": quoted}]),
                          ["page %d%s" % (n, nothing) for n in (1, 2, 3)])
+        self.assertNotIn("Quoted lines", self.live_get("/comparison"))
+        received.write_text("{")  # a list we could not read is not a page nothing was quoted from
+        self.assertIn("<p>Quoted lines: unavailable (unreadable).</p></details>", self.live_get("/comparison"))
 
     # Owner: the pinned copy. Fails if the export reads the project's file after install instead of its own.
     def test_export_and_live_comparison_use_same_pinned_artifact(self):

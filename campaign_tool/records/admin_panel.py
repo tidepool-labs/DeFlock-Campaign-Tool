@@ -96,16 +96,6 @@ def _diag(code):
     return {"state": "unavailable", "code": code}
 
 
-def _load_kit(kit_root, day):
-    if kit_root is None:
-        return {"state": "not_configured"}
-    try:
-        from .. import kit_track
-        return {"state": "ok", "due": kit_track.due(kit_root, as_of=day.isoformat())}
-    except (ValueError, OSError, KeyError, TypeError):
-        return _diag("kit_unreadable")
-
-
 def _load_disk(path):
     """{total, free} in bytes, or None when it cannot be read. For the System health page."""
     try:
@@ -712,7 +702,7 @@ def _check_backup_alerts_dir(path, *write_locations):
     return real
 
 
-def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, kit_root=None, as_of=None,
+def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, as_of=None,
                  timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, public_origin=None,
                  access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None, export_root=None,
                  decisions_dir=None, access_keys=None, analysis_root=None, flock_store=None, backup_alerts_dir=None,
@@ -798,7 +788,7 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     server.mail_drafts_config = mail_drafts_config
     server.meetings_dir = meetings_dir
     server.options = {"project": os.path.abspath(project), "run_id": run_id, "run_report_path": run_report_path,
-                      "kit_root": kit_root, "as_of": as_of, "timers": tuple(timers), "system": system,
+                      "as_of": as_of, "timers": tuple(timers), "system": system,
                       "source": console_snapshot.LiveSource(os.path.abspath(project))}
     server.pinner = console_snapshot.Pinner(os.path.abspath(project)) if export_root is not None else None
     setattr(server, "stale_hours", stale_hours)
@@ -830,7 +820,6 @@ def panel_parser():
                              "record in DIR (absolute, 0700, apart from every other location); trusts nothing")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-report")
-    parser.add_argument("--kit-root")
     parser.add_argument("--meetings-dir", metavar="DIR", help="read-only campaign directory for calendar meetings")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--public-origin", metavar="URL", help="one exact HTTPS origin behind validated Access")
@@ -892,7 +881,7 @@ def main(argv=None):
         if not 1 <= args.port <= 65535:
             raise PanelError("port_invalid")
         server = build_server(args.project, args.run_id, actor=args.actor, port=args.port,
-                              run_report_path=args.run_report, kit_root=args.kit_root,
+                              run_report_path=args.run_report,
                               timers=timers, system=not args.no_system, mail_drafts_config=args.mail_drafts_config,
                               public_origin=args.public_origin,
                               access_config=access, manual_events_dir=args.manual_events, meetings_dir=args.meetings_dir,

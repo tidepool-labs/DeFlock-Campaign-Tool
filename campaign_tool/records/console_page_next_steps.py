@@ -1,7 +1,7 @@
 """GET /next-steps: "Drafts and next steps", the suggested posts, website updates and follow-up letters.
 
 Reads the approval queue; its forms post to the approval routes of admin_panel. See docs/RECORDS-NEXT-STEPS.md."""
-from . import approval_queue, ask_gate, ask_ledger, console_layout, console_snapshot
+from . import approval_queue, console_layout, console_snapshot
 from .outcomes.reading import esc
 
 PATHS = ("/next-steps",)
@@ -37,19 +37,15 @@ def _load_queue(project, source=None):
     except OSError:
         return _diag("queue_io")
     drafts = []
-    history = source.ask_history() if any(r["kind"] in ask_gate.MAIL for r in rows) else None
     for row in rows:
-        row = dict(row)
-        if history and row["kind"] in ask_gate.MAIL:
-            row["office_name"] = ask_ledger.display_office(history, row)[1]
-        row["payload"] = None
-        row["review_context"] = source.review_context(row["id"])
-        if row["status"] == "pending" and ask_gate.eligible(history, row):
-            try:
-                row["payload"] = source.queue_payload(row["id"]).decode("utf-8", "replace")
-            except (approval_queue.ApprovalQueueError, OSError):
-                row["payload"] = None
-        drafts.append(row)
+        if row["kind"] in STEP_TITLES:
+            row = dict(row, payload=None)
+            if row["status"] == "pending":
+                try:
+                    row["payload"] = source.queue_payload(row["id"]).decode("utf-8", "replace")
+                except (approval_queue.ApprovalQueueError, OSError):
+                    pass
+            drafts.append(row)
     return {"state": "ok", "drafts": drafts}
 
 
@@ -163,7 +159,7 @@ def _step_card(d, number, approved_word, token):
     the Text to sign box, the signature box with Approve, and Turn down with a reason. Codes are folded."""
     from . import admin_panel as ap
     ev = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
-    who = console_layout.words(d.get("office_name") or d["agency_id"]) or "Agency not known"
+    who = console_layout.words(d["agency_id"]) or "Agency not known"
     scope = "all their requests" if d["request_id"] == "agency-wide" else "one request"
     state = {"pending": "Waiting for you.", "approved": STEP_DONE.get(approved_word, "Approved") + ".",
              "rejected": "Turned down."}.get(d["status"], console_layout.words(d["status"]) + ".")

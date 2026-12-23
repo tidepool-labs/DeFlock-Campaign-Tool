@@ -411,6 +411,8 @@ class ReviewTests(ServerCase):
             self.assertNotIn('href="/send?', self.get()[2])
 
     def test_approved_placement_and_send_results_are_revision_specific(self):
+        self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed", "message_id": "<early@example.test>"}])
+        self.assertNotIn("mid:", self.get()[2])  # not approved: no link to a copy of it
         self.approve_in_queue()
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "failed", "code": "mailbox_unavailable"}])
         page = self.get()[2]
