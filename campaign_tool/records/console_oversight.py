@@ -410,6 +410,12 @@ def _oversight_task(approvals, late, waiting, complete):
         esc(head), esc(button[1]), esc(button[0]))
 
 
+def _checks(model):
+    """The health checks, and the daily backup where the page read it: System health counts it as a check too."""
+    backup = model.get("backup")
+    return model["health"]["report"]["checks"] + ([backup] if backup else [])
+
+
 def _oversight_tech(model, runs, health, latest):
     """The old tables, kept for debugging behind Technical details."""
     out = []
@@ -424,7 +430,7 @@ def _oversight_tech(model, runs, health, latest):
     if health["state"] == "ok":
         out.append("<p>%s</p>" % esc(health["line"]))
         out.append("<ul>%s</ul>" % "".join("<li>%s: %s (%s)</li>" % (esc(c["check"]), esc(c["reason_code"]), esc(c["state"]))
-                                            for c in health["report"]["checks"] if c["state"] != "ok"))
+                                            for c in _checks(model) if c["state"] != "ok"))
     out.append("<p>PRESERVE_PENDING documents in the latest run: %s.</p>" % esc(
         "unknown" if not latest or latest["preserve_pending"] is None else latest["preserve_pending"]))
     if model["timeline"]["state"] == "ok":
@@ -521,9 +527,10 @@ def render_oversight(model):
     else:
         system.append(esc("Updates: not known. The update history could not be read."))
     if health["state"] == "ok":
-        bad = sum(1 for c in health["report"]["checks"] if c["state"] != "ok")
+        bad = sum(1 for c in _checks(model) if c["state"] != "ok")
         waiting = health["report"].get("waiting")
-        system.append(esc("%s need a look." % _n(bad, "check", "checks") if bad else "All checks are fine.")
+        system.append(esc("%s %s a look." % (_n(bad, "check", "checks"), "needs" if bad == 1 else "need") if bad
+                          else "All checks are fine.")
                       + ' <a href="/health">See System health</a>')
         if waiting is not None:
             system.append(esc("%s waiting to be read." % _n(waiting, "new arrival", "new arrivals")))
@@ -831,6 +838,10 @@ def serve(handler):
     except ValueError:
         handler._fail(503)
         return True
+    if path.path == "/oversight":
+        from .admin_panel import parse_as_of  # both import this module
+        from .console_page_health import _backup
+        model["backup"] = _backup(handler.server.backup_alerts_dir, parse_as_of(handler.options.get("as_of"))[0])[0]
     handler._send(200, render_oversight(model) if path.path == "/oversight" else render_public(model, handler.csrf_token()))
     return True
 

@@ -544,6 +544,18 @@ class HealthPage(Panel):
                 self.assertIn(line, visible_text(html))
                 self.assertEqual(banned_words(html), [])
 
+    # Owner: Oversight's system line. Fails if it says all is fine while System health reports a failed backup.
+    def test_oversight_counts_the_backup_as_system_health_does(self):
+        fine = [dict(check="notify", state="ok", reason_code="notify_ok", since=None)]
+        cases = ((self.row(), "All checks are fine."), (self.row("BACKUP_FAILED:disk_low"), "1 check needs a look."))
+        for row, words in cases:
+            with self.subTest(words), mock.patch.object(ph, "assess", return_value=dict(state="ok", checks=fine)), \
+                    mock.patch.object(ph, "status_line", return_value="line"):
+                self.start_health(backups=self.backup_log(row))
+                html = self.get("/oversight")
+                self.assertIn(words, visible_text(html))
+                self.assertEqual("<li>backup: backup_failed (stop)</li>" in html, words.startswith("1"))
+
     def backup_dir(self, name="backup-alerts"):
         path = self.tmp / name
         path.mkdir(mode=0o700)
