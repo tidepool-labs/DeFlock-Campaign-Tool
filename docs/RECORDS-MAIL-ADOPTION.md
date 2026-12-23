@@ -95,7 +95,7 @@ Three codes are accepted and do not block (`ACCEPTED_GAP_CODES`). Every other co
 and blocks.
 
 - `original_scope_unresolved`: an earlier import only declared this original. Mail never settles such a declaration;
-  the message stays a reported gap.
+  the message stays a reported gap until `document-import` or `legacy_adoption` has settled that original.
 - `unsupported_rfc822_part`: a message inside the message.
 - `delivery_status_report`: a valid mail-server bounce (RFC 6522/3464) of our own letter. The returned letter must be
   identical to the one copy in our own Sent folder, no part may carry a file, and the message's sha256 must be in

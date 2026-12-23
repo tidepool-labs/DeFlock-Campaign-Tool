@@ -43,7 +43,8 @@ HELD = (
     ("extract", "EXTRACT_PRESERVE_PENDING", "PRESERVE_PENDING", "yes", PRESERVE_ROUTES),
     ("adoption", "ADOPTION_CODED_GAPS", None, "yes",
      "read-only view: python3 -m campaign_tool.records adopt-mail --root ROOT --mail-history MAIL (no --apply); "
-     "none on main: the gap stays reported (docs/RECORDS-MAIL-ADOPTION.md)"),
+     "the message itself has no clearing command; original_scope_unresolved goes once document-import or "
+     "legacy_adoption has settled that original (docs/RECORDS-MAIL-ADOPTION.md)"),
 )
 
 

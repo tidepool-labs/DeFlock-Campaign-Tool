@@ -15,6 +15,7 @@
     # Re-pin after AGE-1709: run_stages reports PORTAL_PRESERVE_PENDING from the portal preserve step.
     # Re-pin after AGE-744: digest_gates does not count G-signed packet proposals (prop_pkt_).
     # Re-pin after AGE-6674: run_stages outputs loses the usage-digest hook that nothing ever switched on.
+    # Re-pin after AGE-7715: run_stages refuses a mail-adoption file that still names a policy.
     '0000000000000000000000000000000000000000000000000000000000000007': 'f52ede7c0981762b4a16601d92a0ae83cdd9881cba521f7e44243f02f24d8630',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000008': '4dbba442fd931c7f589a1dafe8c3dd6c440a2cd58a39fadfbb2a0ac0ce3f71e6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000009': '593e07418bb7c85c3cd806d5d795872da1e6cc4cf07eaf169908ef6ed94299af',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash

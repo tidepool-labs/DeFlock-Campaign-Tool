@@ -39,7 +39,9 @@ workflow: it clears nothing, approves nothing and runs nothing.
 Precedence (first match; only the ledger and `MAIL/objects` are read, never a local source path):
 
 1. `R1` a regular file named by the original's sha256 in `MAIL/objects` with equal size and sha256 (no
-   symlink followed). No command clears it: `adopt-mail` reports it as `original_scope_unresolved` and never settles it.
+   symlink followed). If the dry run of `adopt-mail` counts the message as incomplete (a save that broke off),
+   `adopt-mail --apply` resumes it. If the original is only declared (`original_scope_unresolved`), mail never settles
+   it; `document-import` or `legacy_adoption` of the same bytes can.
 2. `R3` xlsx with a retained `storage_path` and the phrase `pending trusted validation` in its preservation
    status or preserve-stage reason: custodian validation, no clearing command.
 3. A retained `storage_path` otherwise: `unavailable`.

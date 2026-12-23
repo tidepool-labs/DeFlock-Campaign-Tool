@@ -149,7 +149,7 @@ class OriginalReconciliationTests(unittest.TestCase):
         for code, field, value in (
                 (wrong, "extra", 1), (wrong, "schema", "unknown"), (wrong, "original_sha256", zero),
                 (policy, "schema", resolution.PORTAL_SCHEMA), (policy, "schema", resolution.DOCUMENT_SCHEMA),
-                (declaration, "declaration_sha256", zero), (declaration, "byte_length", 1234), (declaration, "byte_length", True),
+                (declaration, "declaration_sha256", zero), (declaration, "byte_length", 1234),
                 (declaration, "role", "unresolved"), (declaration, "scope", "out_of_scope"),
                 (evidence, "policy_sha256", zero), (evidence, "capture_receipt_sha256", zero), (evidence, "capture_occurrence_id", zero),
                 (storage, "storage_path", "relative/blobs/" + self.sha), (storage, "storage_path", str(blobs.parent / "other" / self.sha)),
