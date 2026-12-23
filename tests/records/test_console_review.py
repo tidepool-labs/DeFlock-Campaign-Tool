@@ -16,9 +16,7 @@ from tests.records.test_console_copy import banned_words, visible_text
 
 
 class ReviewTests(ServerCase):
-    on_project = ("test_full", "test_approved", "test_current", "test_editor", "test_next", "test_real", "test_recipient",
-                  "test_redirect", "test_reject", "test_review_get", "test_save", "test_send", "test_sent", "test_the_reason",
-                  "test_unavailable", "test_untrusted")
+    on_project = ("test_full", "test_editor", "test_recipient", "test_the_reason")
 
     def draft(self, n=1, body="\nTo: inside\nSubject: body only\n[EDIT ME] <b>&\n</textarea><script>x</script>"):
         return aq.add_draft(self.project, item_id=f"{n:064x}", kind="reply-extension", agency_id="alpha-pd",
@@ -188,22 +186,25 @@ class ReviewTests(ServerCase):
             self.assertEqual(self.get(path)[0], expected)
         with mock.patch.object(console_journal.JournalSource, "queue_rows", side_effect=aq.ApprovalQueueError("queue_io")):
             self.assertEqual(self.get()[0], 503)
+            status, _, page = self.post("reject", reason="Typed words")
+            self.assertEqual((status, "Typed words" in page), (503, False))
         self.assertEqual(self.server.kept(), before)
 
     def test_save_history_hashes_diff_and_stale_signature(self):
-        old_signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
-        new_body = "Edited <b>&\ncomplete body"
-        revision = self.form_revision(path="/review?id=" + self.draft_row["id"])
+        ident, new_body = self.draft_row["id"], "Edited <b>&\ncomplete body"
+        old_signature = self.signer.sign(aq.approval_payload(self.project, ident))
+        revision = self.form_revision(path="/review?id=" + ident)
         status, headers, _ = self.post("edit", body=new_body, expected_revision=revision)
-        self.assertEqual((status, headers["location"]), (303, "/review?id=" + self.draft_row["id"]))
+        self.assertEqual((status, headers["location"]), (303, "/review?id=" + ident))
+        self.assertEqual(self.server.saved(), [("edit", ident, 0, "operator-1", new_body)])
+        self.assertEqual(self.server.apply(), ["APPLIED"])
         page = self.get()[2]
         digest = hashlib.sha256(new_body.encode()).hexdigest()
         for text in ("Waiting for you.", "Changed once. Last change by Operator 1 on ", "Change 1: ", "--- original", "+Edited &lt;b&gt;&amp;", digest):
             self.assertIn(text, page)
-        before = journal(self.project)
-        self.assertEqual(self.post("approve", signature=old_signature)[0], 403)
-        self.assertEqual(journal(self.project), before)
-        self.assertEqual(self.row()["status"], "pending")
+        self.assertEqual(self.post("approve", signature=old_signature)[0], 303)  # the engine checks it, not the console
+        self.assertEqual(self.server.saved()[1:], [("approve", ident, 1, "operator-1", old_signature)])
+        self.assertEqual(self.server.apply(), ["ALREADY", "SIGNATURE_REFUSED"])
 
     def test_newline_only_history_diff_is_visible_and_escaped(self):
         self.draft_row = self.draft(2, body="<script>&\nSecond\n")
@@ -344,48 +345,23 @@ class ReviewTests(ServerCase):
             self.assertNotIn(kept, visible_text(own))
         self.assertIn(other["id"], page)  # the next draft's link still names it exactly
 
-    def test_current_signed_approval_terminal_and_duplicate(self):
-        signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
-        self.assertEqual(self.post("approve", signature=signature)[0], 303)
-        page = self.get()[2]
-        self.assertIn("Approved, not sent. We have not seen a copy in your Drafts folder yet.", page)
-        self.assertIn('<textarea id="body" name="body" rows="12" required', page)
-        self.assertIn("Revise; clears approval", page)
-        self.assertIn('href="#draft-editor">Revise draft</a>', page)
-        self.assertNotIn('formaction="/approvals/approve"', page)
-        before = journal(self.project)
-        self.assertEqual(self.post("approve", signature=signature)[0], 303)
-        self.assertEqual(self.post("reject", reason="late")[0], 409)
-        self.assertEqual(journal(self.project), before)
-
     def test_reject_with_reason_and_cancelled_edit(self):
-        before = journal(self.project)
+        ident, before = self.draft_row["id"], self.server.kept()
         self.get()  # opening the page then Back/cancelling submits nothing
         self.get("/")
-        self.assertEqual(journal(self.project), before)
         self.assertEqual(self.post("reject", reason=" ")[0], 400)
+        self.assertEqual(self.server.kept(), before)
         status, headers, _ = self.post("reject", reason="Not needed <reason>&")
-        self.assertEqual((status, headers["location"]), (303, "/review?id=" + self.draft_row["id"]))
+        self.assertEqual((status, headers["location"]), (303, "/review?id=" + ident))
+        self.assertEqual(self.server.saved(), [("reject", ident, 0, "operator-1", "Not needed <reason>&")])
+        self.assertEqual(self.server.apply(), ["APPLIED"])
+        before = self.server.kept()
         page = self.get()[2]
         self.assertIn("Turned down: Not needed &lt;reason&gt;&amp;", page)
         self.assertNotIn("<form", page)
         self.assertIn(" readonly", page)
-        before = journal(self.project)
         self.assertEqual(self.post("reject", reason="late")[0], 409)
-        self.assertEqual(journal(self.project), before)
-
-    def test_redirect_csrf_origin_and_expired_token_refused(self):
-        before = journal(self.project)
-        self.assertEqual(self.post("edit", body="x", expected_revision="0", **{"return": "/elsewhere"})[0], 400)
-        self.assertEqual(self.post("edit", body="x", expected_revision="0", csrf_token="")[0], 403)
-        # AGE-3184 P0: a token from before a console restart shows the letter page again (400), nothing recorded
-        self.assertEqual(self.post("edit", body="x", expected_revision="0", csrf_token="old-start-token")[0], 400)
-        self.assertEqual(self.http.post("/approvals/edit", {"id": self.draft_row["id"], "body": "x",
-                                                          "expected_revision": "0", "return": "review"})[0], 400)
-        self.assertEqual(self.http.post("/approvals/edit", {"csrf_token": self.tok, "id": self.draft_row["id"],
-                            "body": "x", "expected_revision": "0", "return": "review"},
-                                        headers={"Origin": "http://foreign.invalid"})[0], 403)
-        self.assertEqual(journal(self.project), before)
+        self.assertEqual(self.server.kept(), before)
 
     def test_static_render_unchanged(self):
         model = self.load()
@@ -411,10 +387,6 @@ class ReviewTests(ServerCase):
         (self.project / "approvals" / filename).write_text("".join(
             json.dumps({**base, **row}) + "\n" for row in rows))
 
-    def approve_review(self):
-        signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
-        self.assertEqual(self.post("approve", signature=signature)[0], 303)
-
     # The fallback must not generate a compose link or show unapproved edits as signed text.
     def test_send_yourself_offers_exact_approved_text_only_when_nothing_else_can_deliver(self):
         def block(page):
@@ -422,7 +394,7 @@ class ReviewTests(ServerCase):
             return match[0] if match else None
 
         self.assertIsNone(block(self.get()[2]))  # pending: approve first
-        self.approve_review()
+        self.approve_in_queue()
         page = self.get()[2]
         html = block(page)
         assert html is not None
@@ -447,12 +419,12 @@ class ReviewTests(ServerCase):
             self.draft_row = aq.add_draft(self.project, item_id=f"{n:064x}", kind=kind, agency_id="alpha-pd",
                                           request_id="req-1", body="Synthetic next step", evidence={}, source_run_id=RUN)
             self.assertIn("Approve. Nothing is posted or sent.", self.get()[2])
-            self.approve_review()
+            self.approve_in_queue()
             self.assertIn("Approved. Nothing is posted or sent.", self.get()[2])
             self.assertNotIn('href="/send?', self.get()[2])
 
     def test_approved_placement_and_send_results_are_revision_specific(self):
-        self.approve_review()
+        self.approve_in_queue()
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "failed", "code": "mailbox_unavailable"}])
         page = self.get()[2]
         self.assertIn("Approved, not sent. It is not in your Drafts folder yet (mailbox unavailable).", page)
@@ -461,7 +433,10 @@ class ReviewTests(ServerCase):
         self.assertEqual(banned_words(re.search(r'<p role="status">.*?</p>', page).group(0)), [])
         self.assertNotIn("mailbox_unavailable", visible_text(page))
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed", "revision": self.row()["revision"] - 1}])
-        self.assertIn("We have not seen a copy in your Drafts folder yet.", self.get()[2])
+        page = self.get()[2]
+        self.assertIn("Approved, not sent. We have not seen a copy in your Drafts folder yet.", page)
+        self.assertIn('href="#draft-editor">Revise draft</a>', page)
+        self.assertIn('<textarea id="body" name="body" rows="12" required', page)
         for state in ("placed", "found_existing"):
             self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": state}])
             # AGE-3184 census 12-16: the copy's place is said, and the reason once, never "Sending is off: Sending ...".
@@ -496,20 +471,22 @@ class ReviewTests(ServerCase):
         sends = self.project / "approvals" / ms.RESULTS
         sends.write_text(json.dumps(refused) + "\n")
         self.assertEqual(ms.results(self.project, strict=True), [refused])
-        self.approve_review()
-        self.get()  # Open the fixture's read-only ledger before its tree snapshot.
-        before = tree_state(self.project)
+        self.approve_in_queue()
+        before = self.server.kept()
         status, _, page = self.get()
+        self.assertEqual(self.server.kept(), before)
         self.assertEqual(status, 200)
         self.assertIn("Revise; clears approval", page)
+        self.queue.touch()  # the next export is made, and checks the approval, while the trust file is away
         with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
+            before = self.server.kept()
             status, _, page = self.get()
+            self.assertEqual(self.server.kept(), before)
         self.assertEqual(status, 200)
         self.assertIn("We cannot check this approval right now", page)
         self.assertIn('action="/approvals/edit"', page)
         self.assertNotIn('formaction="/approvals/approve"', page)
         self.assertNotIn('action="/approvals/reject"', page)
-        self.assertEqual(tree_state(self.project), before)
         # A later pre-delivery refusal must not clear a known attempt.
         attempt = {**refused, "revision": self.row()["revision"], "state": "attempt", "code": None}
         sends.write_text("".join(json.dumps(r) + "\n" for r in (refused, attempt, refused)))
@@ -520,81 +497,52 @@ class ReviewTests(ServerCase):
         self.assertNotIn('href="/send?', page)
 
     def test_review_get_and_approval_never_send_or_place(self):
+        signature = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
         with mock.patch("smtplib.SMTP") as send, mock.patch.object(md, "place") as place:
             self.assertEqual(self.get()[0], 200)
-            self.approve_review()
+            self.assertEqual(self.post("approve", signature=signature)[0], 303)
+            self.assertEqual(self.server.saved(), [("approve", self.draft_row["id"], 0, "operator-1", signature)])
+            self.assertEqual(self.server.apply(), ["APPLIED"])
             self.assertEqual(self.get()[0], 200)
         send.assert_not_called()
         place.assert_not_called()
-
-    def test_approved_unsent_revise_clears_evidence_retains_original_and_other_rows(self):
-        other = self.draft(2, body="Unrelated original")
-        original = aq.history(self.project, self.draft_row["id"])["original"]
-        old = self.signer.sign(aq.approval_payload(self.project, self.draft_row["id"]))
-        self.assertEqual(self.post("approve", signature=old)[0], 303)
-        before = journal(self.project)
-        other_before = self.row(other["id"])
-        revision = self.form_revision(path="/review?id=" + self.draft_row["id"])
-        self.assertEqual(revision, "1")
-        body = "\nRevised Unicode café <unsafe>&\n" + "Full text. " * 1000 + "NEW-TAIL"
-        with mock.patch("smtplib.SMTP") as send, mock.patch.object(md, "place") as place:
-            self.assertEqual(self.post("edit", body=body, expected_revision=revision)[0], 303)
-        send.assert_not_called()
-        place.assert_not_called()
-        row = self.row()
-        self.assertEqual((row["status"], row["revision"], row["body"]), ("pending", 2, body))
-        for key in ("approval_evidence", "approved_by", "approval_unverified"):
-            self.assertNotIn(key, row)
-        self.assertTrue(journal(self.project).startswith(before))
-        self.assertEqual(aq.history(self.project, row["id"])["original"], original)
-        self.assertEqual(self.row(other["id"]), other_before)
-        before = journal(self.project)
-        self.assertEqual(self.post("approve", signature=old)[0], 403)
-        self.assertEqual(journal(self.project), before)
-        page = self.get()[2]
-        self.assertIn("NEW-TAIL", page)
-        self.assertEqual(unescape(re.search(r'<textarea id="body"[^>]*>\n(.*?)</textarea>', page, re.S)[1]), body)
-        self.approve_review()
-        self.assertEqual(self.row()["status"], "approved")
 
     def test_untrusted_recorded_approval_is_not_new_pending(self):
-        self.approve_review()
+        self.approve_in_queue()
         before = journal(self.project)
         new = Signer("replacement@example.invalid")
         self.addCleanup(new.close)
         with new.trust():
+            kept = self.server.kept()
             page = self.get()[2]
-            for text in ("An approval is on record, but it cannot be checked now", "may no longer be trusted", "If the same key is trusted again",
+            for text in ("An approval is on record, but it cannot be checked now", "the key that signed it may no longer be trusted here", "If the same key is trusted again",
                          "wait for the next records update", "current key", 'action="/approvals/edit"'):
                 self.assertIn(text, page)
             for control in ('id="approval-payload"', 'formaction="/approvals/approve"', 'action="/approvals/reject"'):
                 self.assertNotIn(control, page)
             for action, fields in (("approve", {"signature": new.sign(aq.approval_payload(self.project, self.draft_row["id"]))}),
                                    ("reject", {"reason": "second decision"})):
-                # Existing live HTTP maps approval_unverified to 503; the writer refuses explicitly.
-                self.assertEqual(self.post(action, **fields)[0], 503)
+                self.assertEqual(self.post(action, **fields)[0], 409)  # and the writer refuses it as well
                 with self.assertRaises(aq.ApprovalQueueError) as caught:
                     if action == "approve":
                         aq.approve(self.project, self.draft_row["id"], {"kind": "ssh", **fields})
                     else:
                         aq.reject(self.project, self.draft_row["id"], "operator", fields["reason"])
                 self.assertEqual(caught.exception.code, "approval_unverified")
-                self.assertEqual(journal(self.project), before)
-            self.assertEqual(self.post("edit", body="New words", expected_revision="1")[0], 303)
-            self.assertEqual(self.post("approve", signature=new.sign(aq.approval_payload(self.project, self.draft_row["id"])))[0], 303)
-            self.assertEqual(self.row()["status"], "approved")
+                self.assertEqual((self.server.kept(), journal(self.project)), (kept, before))
 
     def test_unavailable_approval_is_not_revoked_and_can_restore(self):
-        self.approve_review()
-        row, before = self.row(), journal(self.project)
+        self.approve_in_queue()
         with mock.patch.object(approval, "_require_root", side_effect=approval.TrustUnavailable("missing")):
+            before = self.server.kept()
             page = self.get()[2]
             self.assertIn("We cannot check this approval right now. It has not been turned down.", page)
-            self.assertNotIn("may no longer be trusted", page)
+            self.assertNotIn("the key that signed it may no longer be trusted", page)
             self.assertNotIn('id="approval-payload"', page)
             self.assertNotIn('action="/approvals/reject"', page)
-        self.assertEqual(self.row()["approval_evidence"], row["approval_evidence"])
-        self.assertEqual(journal(self.project), before)
+            self.assertEqual(self.server.kept(), before)
+        self.queue.touch()  # the trust file is back at the next export
+        self.assertIn("The signature was checked.", self.get()[2])
 
     def test_snapshot_age_is_point_in_time_not_current_trust(self):
         # AGE-3184: the age reads in words (Pacific time and how long ago); an unreadable or future time says the
@@ -618,7 +566,7 @@ class ReviewTests(ServerCase):
         self.assertIn("This page shows the records as of ", self.get()[2])
 
     def test_sent_or_unresolved_any_revision_withholds_revise_and_resend(self):
-        self.approve_review()
+        self.approve_in_queue()
         oldrev = self.row()["revision"] - 1
         for state, warning in (("sent", "Already sent. A change now cannot call it back"), ("attempt", "We cannot tell if it went out"),
                                ("unknown", "We cannot tell if it went out"), ("unexpected", "We cannot tell if it went out")):
@@ -638,7 +586,7 @@ class ReviewTests(ServerCase):
         self.assertIn("An older copy is still in your Drafts folder", page)
         self.assertIn("Revise; clears approval", page)
         for method in ("send_results", "mail_drafts"):
-            with mock.patch.object(review.console_snapshot.LiveSource, method, side_effect=OSError("unavailable")):
+            with mock.patch.object(review.console_snapshot.SnapshotSource, method, side_effect=OSError("unavailable")):
                 self.assertEqual(self.get()[0], 503)
         self.write_mail_rows(ms.RESULTS, ms.SCHEMA, [])
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": None}])
@@ -711,18 +659,16 @@ class RefusalReview(ServerCase):
 
 
 class SameBodyRevision(ServerCase):
-    on_project = "test"
-
     def test_same_body_intentional_revision_still_clears_approval(self):
         ident = self.draft_row["id"]
         signature = self.signer.sign(aq.approval_payload(self.project, ident))
         aq.approve(self.project, ident, {"kind": "ssh", "signature": signature})
         body = self.row()["body"]
-        before = journal(self.project)
         self.assertEqual(self.http.post("/approvals/edit", {"csrf_token": self.tok, "id": ident,
                          "body": body, "expected_revision": "1", "return": "review"})[0], 303)
+        self.assertEqual(self.server.saved(), [("edit", ident, 1, "operator-1", body)])
+        self.assertEqual(self.server.apply(), ["APPLIED"])
         self.assertEqual((self.row()["revision"], self.row()["status"]), (2, "pending"))
         self.assertNotIn("approval_evidence", self.row())
-        self.assertTrue(journal(self.project).startswith(before))
         with self.assertRaises(aq.ApprovalQueueError):
             aq.approve(self.project, ident, {"kind": "ssh", "signature": signature})

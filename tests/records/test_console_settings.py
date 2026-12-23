@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from unittest import mock
 
 from campaign_tool.records import console_settings as cs, console_snapshot, public_updates as pu, public_packets as pp
-from tests.records.test_admin_panel import Base, Http, RUN, ap
+from tests.records.export_console import serve_export
+from tests.records.test_admin_panel import Base, Http, RUN
 from tests.records.test_console_copy import banned_words
 from tests.records.test_console_model import RUN as MODEL_RUN
 from tests.records.test_console_snapshot import Panel, RUN2, RUN3, RUN4, tree_state
@@ -218,20 +219,21 @@ class SettingsTests(Base):
         self.assertEqual(html.count('not confirmed ON or OFF'), 2)
 
     def test_http_get_only_query_rejected_no_mutation(self):
-        server = ap.build_server(self.project, RUN, actor='operator-1', system=False)
+        self.outputs.mkdir(parents=True)
+        server = serve_export(self.project, RUN, actor='operator-1', system=False)
         thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True)
         thread.start()
         try:
-            before = self.snapshot()
+            before = server.kept()
             client = Http(server.server_address[1])
             status, _, html = client.send('GET', '/settings')
             self.assertEqual(status, 200)
             self.assertIn('aria-current="page">Settings', html)
-            self.assertNotIn('Pinned export readings:', html)
+            self.assertIn('Pinned export readings: run ' + RUN, html)
             self.assertNotIn('<form', html)
             self.assertEqual(client.send('GET', '/settings?x=1')[0], 404)
             self.assertEqual(client.send('POST', '/settings')[0], 404)
-            self.assertEqual(self.snapshot(), before)
+            self.assertEqual(server.kept(), before)
         finally:
             server.shutdown()
             thread.join(5)

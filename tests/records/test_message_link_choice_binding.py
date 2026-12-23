@@ -34,7 +34,6 @@ def legacy_text(root, row):
 
 
 class Binding(unittest.TestCase):
-    on_project = "test_direct"
     setUp0 = _ri.ReceivedItemsTests.setUp
     private, document, enroll, tree, stage = (_ri.ReceivedItemsTests.private, _ri.ReceivedItemsTests.document,
                                               _ri.ReceivedItemsTests.enroll, _ri.ReceivedItemsTests.tree,
@@ -92,17 +91,20 @@ class Binding(unittest.TestCase):
         shown = re.search(r'<pre id="approval-payload">(.*?)</pre>', page, re.S).group(1)
         self.assertEqual(html.unescape(shown).encode(), aq.approval_payload(self.project, ident, choice="req-a"))
         self.assertIn('<input type="hidden" name="choice" value="req-a">', page)
+        before = server.kept()
         for bad in ("req-x", "", "req-a&choice=req-b"):
             self.assertEqual(http.send("GET", "/review?id=%s&choice=%s" % (ident, bad),
                                        headers={"Content-Length": None, "Content-Type": None})[0], 400, bad)
+        self.assertEqual(server.kept(), before)
         sig = self.sign(ident, "req-a")
-        before = self.tree()
-        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 403)
-        self.assertEqual((self.tree(), self.links.exists(), self.row()["status"]), (before, False, "pending"))
-        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-a"), 303)
-        self.assertEqual(len(self.links.read_text().splitlines()), 1)
-        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 403)
-        self.assertEqual(len(self.links.read_text().splitlines()), 1)
+        for choice, ended in (("req-b", "SIGNATURE_REFUSED"), ("req-a", "APPLIED")):  # it names req-a
+            self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice=choice), 303)
+            self.assertEqual(server.saved()[-1], ("approve", ident, 0, "operator-1", sig, choice))
+            self.assertEqual(server.apply()[-1], ended)
+        before = server.kept()
+        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 409)
+        self.assertEqual(server.kept(), before)
+        self.assertEqual([json.loads(line)["request_id"] for line in self.links.read_text().splitlines()], ["req-a"])
 
     def test_interrupted_approve_cannot_retarget_missing_link(self):
         ident = self.tie()

@@ -2,9 +2,10 @@
 import io
 import os
 import tempfile
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from campaign_tool.records import admin_panel, console_export, console_snapshot
+from campaign_tool.records import admin_panel, console_apply, console_export, console_journal, console_snapshot
 from tests.records.test_console_export import tree_state
 
 # An export copies the ledger, and SQLite waits for the disk: in memory it takes about half to two thirds of the time.
@@ -19,6 +20,14 @@ def install_export(project, run_id, dest, root, mutate=lambda dest: None):
     console_export.write_tar(str(dest), buf)
     buf.seek(0)
     return console_export.install(str(root), buf)
+
+
+def decisions_apply(project, journal):
+    """The engine's next run over a console's decision journal. -> exit code, how each line ended, what it said"""
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = console_apply.main(["--project", str(project), "--from-journal", os.path.join(journal, console_journal.FILE)])
+    return code, [line.split(" ", 3)[3] for line in out.getvalue().splitlines()], err.getvalue()
 
 
 class _Fresh(console_snapshot.Pinner):
@@ -53,11 +62,23 @@ def serve_export(project, run_id, **options):
         raise
 
     def kept():
-        """What a page could have written to: the exports, made anew first if the project has changed, and the journal."""
+        """All a page could have written to: the exports, made anew first if the project has changed, with the journal;
+        then each folder the case itself gave the console, such as the one for notes."""
         server.pinner.pin()
-        return tree_state(base.name)
+        return [tree_state(base.name), *(tree_state(path) for name, path in options.items() if name.endswith("_dir") and path)]
 
-    server.kept, close = kept, server.server_close
+    def saved():
+        """The decision journal, line by line: action, item, revision seen, who, the text as typed (and the chosen request)."""
+        names = ("action", "target_id", "revision_seen", "actor", "value", "choice")
+        return [tuple(line[name] for name in names if name in line) for line in console_journal.read(server.decisions_dir)]
+
+    def apply():
+        """The engine's next run uses the saved lines. -> how each one ended"""
+        code, ended, said = decisions_apply(project, server.decisions_dir)
+        assert (code, said) == (0, ""), said
+        return ended
+
+    server.kept, server.saved, server.apply, close = kept, saved, apply, server.server_close
     server.server_close = lambda: (close(), base.cleanup())
     return server
 

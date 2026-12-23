@@ -1317,8 +1317,6 @@ class Waiting(unittest.TestCase):
 
 
 class Routes(panel.ServerCase):
-    on_project = "test"
-
     def test_home_dashboard_and_reject_return(self):
         get = lambda path: self.http.send("GET", path, headers={"Content-Length": None, "Content-Type": None})
         status, _, page = get("/")
@@ -1337,6 +1335,8 @@ class Routes(panel.ServerCase):
                 self.assertEqual(get("/dashboard")[2], "old dashboard bytes")
         status, headers, _ = self.http.post("/approvals/reject", {"csrf_token": self.tok, "id": self.draft_row["id"], "reason": "not needed"})
         self.assertEqual((status, headers["location"]), (303, "/"))
+        self.assertEqual(self.server.saved(), [("reject", self.draft_row["id"], 0, "operator-1", "not needed")])
+        self.assertEqual(self.server.apply(), ["APPLIED"])
         self.assertIn("Nothing needs your decision", get("/")[2])
         self.assertIn('Drafts not decided</a>: 0</li>', get("/")[2])
         self.assertNotIn("Follow-ups 0", get("/")[2])

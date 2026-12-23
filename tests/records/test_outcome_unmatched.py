@@ -20,7 +20,7 @@ SUBJECT, SENDER = "SECRET-SUBJECT-LINE", "clerk-local@caltrans.example"
 
 
 class UnmatchedTests(unittest.TestCase):
-    on_project = ("test_console", "test_reject", "test_choice", "test_approval")
+    on_project = "test_approval"
     database: Path
     processing: Path
     project: Path
@@ -133,18 +133,14 @@ class UnmatchedTests(unittest.TestCase):
         self.assertNotIn('id="approval-payload"', page)
         sig = self.signer.sign(aq.approval_payload(self.project, ident, choice="req-b"))
         self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 303)
+        self.assertEqual(server.saved(), [("approve", ident, 0, "operator-1", sig, "req-b")])
+        self.assertEqual(server.apply(), ["APPLIED"])
         links = unmatched.links_path(self.project)
         self.assertEqual(stat.S_IMODE(links.stat().st_mode), 0o600)
         (line,) = links.read_text().splitlines()
         link = json.loads(line)
         self.assertEqual((link["message_sha256"], link["request_id"], link["agency_id"], link["actor"]),
                          (self.sha, "req-b", "caltrans", self.signer.principal))
-        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 303)  # replay
-        self.assertEqual(len(links.read_text().splitlines()), 1)
-        before = self.tree()
-        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-a"), 403)  # the signature names req-b
-        self.assertEqual(self.tree(), before)
-        self.assertEqual(links.read_text().splitlines(), [line])
         self.assertEqual(self.row()["status"], "approved")
         self.assertEqual(unmatched.read_links(self.project), ({self.sha: ("caltrans", "req-b")}, 0))
         self.assertEqual(self.run_outputs("next-run")[0], 0)
@@ -171,19 +167,20 @@ class UnmatchedTests(unittest.TestCase):
     def test_choice_outside_the_candidates_is_400_and_changes_nothing(self):
         self.run_outputs()
         server, http = self.server()
-        ident = self.row()["id"]
+        ident, before = self.row()["id"], server.kept()
         sig = self.signer.sign(aq.approval_payload(self.project, ident, choice="req-a"))
         for fields in ({"choice": "req-x"}, {"choice": "nope"}, {}):
             self.assertEqual(self.post(http, server, "approve", ident, signature=sig, **fields), 400)
         self.assertEqual(self.post(http, server, "reject", ident, reason="no", choice="req-a"), 400)
-        self.assertFalse(unmatched.links_path(self.project).exists())
-        self.assertEqual(self.row()["status"], "pending")
+        self.assertEqual(server.kept(), before)
 
     def test_reject_records_not_a_response_and_links_nothing(self):
         self.run_outputs()
         server, http = self.server()
         ident = self.row()["id"]
         self.assertEqual(self.post(http, server, "reject", ident, reason="not a response"), 303)
+        self.assertEqual(server.saved(), [("reject", ident, 0, "operator-1", "not a response")])
+        self.assertEqual(server.apply(), ["APPLIED"])
         self.assertEqual(self.row()["status"], "rejected")
         self.assertFalse(unmatched.links_path(self.project).exists())
 

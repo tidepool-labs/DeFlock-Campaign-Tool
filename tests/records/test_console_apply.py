@@ -16,6 +16,7 @@ from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import console_apply, console_export, console_journal
 from campaign_tool.records import public_packets as pp
 from campaign_tool.records import public_updates as pu
+from tests.records.export_console import decisions_apply
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_journal import Journal
 from tests.records.test_console_model import RUN
@@ -38,11 +39,9 @@ class Apply(Journal):
         return (self.j / console_journal.FILE).read_bytes()
 
     def apply(self):
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            code = console_apply.main(["--project", str(self.live), "--from-journal", str(self.j / console_journal.FILE)])
-        self.assertEqual((code, err.getvalue()), (0, ""))
-        return [line.split(" ", 3)[3] for line in out.getvalue().splitlines()]
+        code, ended, said = decisions_apply(self.live, self.j)
+        self.assertEqual((code, said), (0, ""))
+        return ended
 
     def row(self, ident):
         return next(r for r in aq.load_queue(self.live) if r["id"] == ident)
@@ -91,6 +90,10 @@ class FullCycle(Apply):
         self.assertEqual(self.apply(), ["ALREADY"])
         self.assertEqual([(self.live / "approvals" / n).read_bytes() for n in ("queue.jsonl", console_apply.FILE)],
                          [queue, receipt])
+        self.server.actor = "operator-2"  # a second press of the same button: its own line, no second event
+        self.assertEqual(self.decide("/approvals/reject", id=self.pending_id, reason="not ours")[0], 303)
+        self.assertEqual(self.apply(), ["ALREADY", "APPLIED"])
+        self.assertEqual((self.live / "approvals" / "queue.jsonl").read_bytes(), queue)
 
 
 class Outcomes(Apply):
@@ -252,8 +255,10 @@ class Interrupted(Apply):
     def test_packet_reject_whose_receipt_failed_replays_to_applied(self):
         self.make_export()
         ident = self.entry("/packets/reject", "packet_reject", self.approved_packet,
-                           int(self.packet_revision(self.approved_packet)), "no")
+                           int(self.packet_revision(self.approved_packet)), "no", actor="Operator (one)")
         self.interrupted_run()
+        rejected = console_apply._events(pp, self.live)[-1]  # the packet journal refuses such a name: it is fitted to it
+        self.assertEqual((rejected["event"], rejected["actor"], rejected["reason"]), ("rejected", "Operator -one-", "no"))
         self.assertEqual(next(r for r in pp.status(self.live)["packets"] if r["id"] == self.approved_packet)["status"],
                          "rejected")
         self.assert_replays_to_applied(ident)
@@ -343,10 +348,7 @@ class StoreFaults(Apply):
     """An unreadable store says nothing about the decision: the entry is deferred (no receipt), never a final refusal."""
 
     def run_apply(self, project):
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            code = console_apply.main(["--project", str(project), "--from-journal", str(self.j / console_journal.FILE)])
-        return code, [line.split(" ", 3)[3] for line in out.getvalue().splitlines()], err.getvalue()
+        return decisions_apply(project, self.j)
 
     def entry(self, pid, route, action, target, revision, value, actor="operator"):
         pin = types.SimpleNamespace(source_project_id=pid, run_id=RUN, name="x")
@@ -514,7 +516,7 @@ class ApprovedRevisionCycle(Apply):
         self.assertTrue(queue.read_bytes().startswith(before))
         row = self.row(ident)
         self.assertEqual((row["status"], row["revision"], row["body"]), ("pending", 2, body))
-        self.assertNotIn("approval_evidence", row)
+        self.assertEqual({"approval_evidence", "approved_by", "approval_unverified"} & set(row), set())
         self.assertEqual(aq.history(self.live, ident)["original"], original)
         self.make_export(RUN + "-2")
         page = self.get("/review?id=" + ident)
@@ -546,7 +548,7 @@ class ApprovedRevisionCycle(Apply):
             self.make_export()
             self.up()
             page = self.get("/review?id=" + ident)
-            self.assertIn("may no longer be trusted", page)
+            self.assertIn("the key that signed it may no longer be trusted here", page)
             self.assertNotIn('id="approval-payload"', page)
             for route, fields in (("approve", {"signature": "sig"}), ("reject", {"reason": "no"})):
                 self.assertEqual(self.decide("/approvals/" + route, id=ident, **fields)[0], 409)

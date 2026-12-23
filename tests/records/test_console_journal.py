@@ -54,6 +54,10 @@ class Journal(Panel):
         path = self.j / console_journal.FILE
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
+    def kept(self):
+        """What the console could have written to: the exports and the journal."""
+        return tree_state(self.root), tree_state(self.j)
+
     def approve_fields(self, ident):
         row = next((r for r in console_snapshot.SnapshotSource(console_snapshot.Pinner(str(self.root)).pin()).queue_rows()
                     if r["id"] == ident), None)
@@ -155,7 +159,7 @@ class Decisions(Journal):
     def test_refusals_match_the_writer_and_journal_nothing(self):
         self.make_export()
         self.up()
-        edit = {"id": self.pending_id, "body": "new text", "expected_revision": "7"}
+        edit, before = {"id": self.pending_id, "body": "new text", "expected_revision": "7"}, self.kept()
         status, _, page = self.decide("/approvals/edit", **edit)
         self.assertEqual(status, 409)
         self.assertIn("Draft changed", page)
@@ -168,7 +172,7 @@ class Decisions(Journal):
                                    ("/approvals/edit", {**edit, "body": "x" * (aq.MAX_BODY + 1), "expected_revision": "0"}, 400),
                                    ("/approvals/reject", {"id": self.pending_id, "reason": "  "}, 400)):
             self.assertEqual(self.decide(path, **fields)[0], code, (path, fields))
-        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.kept(), before)
         self.assertEqual(self.decide("/approvals/edit", **{**edit, "expected_revision": "0"})[0], 303)
         self.assertEqual([(e["action"], e["revision_seen"], e["value"]) for e in self.lines()], [("edit", 0, "new text")])
         self.assertIn("pending apply: edit", self.get("/review?id=" + self.pending_id))
@@ -228,12 +232,16 @@ class Decisions(Journal):
                 ("/public-updates/retract", {"id": "xyz"}, 400),
                 ("/public-updates/retract", {"id": LINE}, 303),
                 ("/public-updates/off", {}, 303), ("/public-updates/kill", {}, 303)):
+            before = self.kept()
             self.assertEqual(self.decide(path, **fields)[0], code, (path, fields))
+            self.assertEqual(self.kept() != before, code == 303, (path, fields))  # only a press that is taken writes
+        before = self.kept()
         with mock.patch.object(console_journal, "_now", return_value=2 ** 33):  # past the packet's expiry
             self.assertEqual(self.decide("/packets/approve", id=self.proposed, revision=rev, signature="SIG")[0], 409)
-        self.assertEqual([(e["action"], e["target_id"]) for e in self.lines()],
-                         [("packet_approve", self.proposed), ("packet_reject", self.approved_packet),
-                          ("retract", LINE), ("off", "switch"), ("kill", "switch")])
+        self.assertEqual(self.kept(), before)
+        self.assertEqual([(e["action"], e["target_id"], e["value"]) for e in self.lines()],
+                         [("packet_approve", self.proposed, "SIG"), ("packet_reject", self.approved_packet, "no"),
+                          ("retract", LINE, ""), ("off", "switch", ""), ("kill", "switch", "")])
         packets, public = html.unescape(self.get("/packets")), html.unescape(self.get("/public-updates"))
         self.assertIn("pending apply: packet_approve", packets)
         self.assertIn("pending apply: packet_reject", packets)

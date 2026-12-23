@@ -350,14 +350,17 @@ class HoldsView(Panel):
         (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps(
             {"schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": listed}))
 
-    on_project = ("test_golden", "test_post")  # one compares the project with its export, one sends a form
+    on_project = "test_golden"  # it compares the project with its export
 
     def live_page(self):
+        self.start()
+        return self.get("/holds")
+
+    def start(self):
         self.server = console_for(self)(str(self.live), RUN, actor="operator", system=False)
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(lambda server=self.server: (server.shutdown(), server.server_close(), thread.join()))
-        return self.get("/holds")
 
     def tables(self, page):
         return re.findall(r"<table>.*?</table>", page, re.S)
@@ -569,8 +572,8 @@ class HoldsView(Panel):
 
     def test_post_to_holds_is_refused_on_a_write_capable_panel_and_changes_nothing(self):
         self.seed()
-        self.live_page()
-        before = tree_state(self.live)
+        self.start()
+        before = self.server.kept()
         fields = {"csrf_token": self.server.csrf_token}
         for path in ("/holds", "/holds?outcome=EXTRACT_ERROR"):
             with self.subTest(path=path):
@@ -586,7 +589,7 @@ class HoldsView(Panel):
             with self.subTest(query=query):
                 self.assertNotIn("dfg3-canary", self.get("/holds?" + query, status=400))
         self.assertIn("<h3>EXTRACT_ERROR</h3>", self.get("/holds?outcome=EXTRACT%5FERROR"))
-        self.assertEqual(tree_state(self.live), before)
+        self.assertEqual(self.server.kept(), before)
 
 
 class SendResults(Panel):
