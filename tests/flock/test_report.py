@@ -212,7 +212,9 @@ class FlockReportTextStateTest(unittest.TestCase):  # DOC-3: review.text_state_f
                   "text state: A scan with no text yet; waiting for OCR."),
                  ({"b": {"state": "could_not_be_read", "words": "Could not be read: the [file], looks damaged."}},
                   "text state: Could not be read: the file looks damaged."),
-                 ({"b": {"state": "unknown_state", "words": "[,]"}}, "text state: unknown state")]
+                 ({"b": {"state": "unknown_state", "words": "[,]"}}, "text state: unknown state"),
+                 ({"b": {"words": "Text came from the file itself and has not been visually checked yet.", "own_text": True}},
+                  "text state: Text came from the file itself and has not been visually checked yet.")]  # AGE-7913
         for edit, want in cases:
             with self.subTest(want=want):
                 _, text, sources, _ = self.labelled(self.ts(edit))

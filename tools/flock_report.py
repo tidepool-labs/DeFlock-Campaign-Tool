@@ -113,7 +113,8 @@ def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" whe
                                              and isinstance(r.get("words"), str)
                                              and r.get("state") in TEXT_STATES for r in recs) or len({r["sha256"] for r in recs}) != len(recs):
         raise Fail(why % "is not a records-text-state-v1 file (schema; records of unique lowercase 64-hex sha256 with state and words)")
-    return {r["sha256"]: "" if r["state"] == "text_reviewed" else "OCR text, not visually reviewed" if r["state"] in ("ocr_unreviewed", "ocr_flagged")
+    return {r["sha256"]: "" if r["state"] == "text_reviewed" else "OCR text, not visually reviewed"
+            if r["state"] in ("ocr_unreviewed", "ocr_flagged") and r.get("own_text") is not True  # own_text: OCR read no page of it
             else "text state: " + (clean(r["words"]) or r["state"].replace("_", " ")) for r in recs}
 def load(c):
     raw = (c["CO"] / "FINDINGS.csv").read_bytes()

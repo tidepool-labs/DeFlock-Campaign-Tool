@@ -70,7 +70,7 @@ An agency folder with no `CONTACT.csv` adds nothing to `contacts`; with none in 
 `tools/flock_report.py` reads an optional `review.text_state_file` (absolute path outside the repository to the extraction run's
 `run-outputs/<run>/text-state.json`, schema `records-text-state-v1`). Each cited record that is not `text_reviewed` there is
 labelled on its bullet, its Sources line (and so in `region`) and as `text_state` in `SOURCES.json`: `(OCR text, not
-visually reviewed)`, `(text state: <words>)`, or `(text state not recorded)` when the file does not list it. A missing,
+visually reviewed)`, `(text state: <words>)` (also for a record with `own_text: true`, of which OCR read no page), or `(text state not recorded)` when the file does not list it. A missing,
 linked, oversize or invalid file is a `config:` error and nothing is written. Invalid means: not UTF-8 JSON of the
 `records-text-state-v1` shape, any record whose `sha256` is not unique lowercase 64-hex (even if no citation uses it), a
 duplicate member name at any depth, a `NaN`/`Infinity`/`-Infinity` token, or nesting beyond the parser limit. Extra
