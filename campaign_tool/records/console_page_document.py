@@ -257,7 +257,8 @@ def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, find
     gap = ("Only some scanned pages are listed here, so there may be more to check." if note == TRUNCATED else
            "We could not read which scanned pages still need checking." if ocr is None and note == UNREADABLE else "")
     scanned = state in ("ocr_unreviewed", "ocr_flagged") or route == "OCR"
-    check = bool(waiting) or bool(gap) and scanned
+    own = state == cd.OWN_TEXT  # some of its pages wait, and the list above has scanned pages only
+    check = own or bool(waiting) or bool(gap) and scanned
     day = next((d for d in (cd._day(i.get("received_at")) for i in items if i.get("received_at")) if d), None)
     facts = ["Received " + day if day else "Date received not known"]
     # AGE-3184 census 12-17: "Received Oct 27, 2026 · number of pages not known." An unknown page count gives G
@@ -268,7 +269,7 @@ def _plain(items, metadata, pages, state, route, ocr, note, asks, expiries, find
            '<p class="purpose">%s <a href="/documents">Back to documents</a></p>' % esc(PURPOSE),
            '<section class="task"><h2>%s</h2><p>%s.</p>%s%s</section>' % (
                esc(head), esc(" · ".join(facts)), "<p>%s</p>" % esc(gap) if gap and (scanned or waiting) else "",
-               '<a class="task-primary" href="/ocr-review">Check scanned pages</a>' if check else "")]
+               '<a class="task-primary" href="/ocr-review">Check %spages</a>' % ("" if own else "scanned ") if check else "")]
     if len(metadata) > 1:
         out.append("<p>It came in %s.</p>" % esc(cd._count(len(metadata), "time")))
     if ocr:

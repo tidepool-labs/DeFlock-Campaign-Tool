@@ -92,6 +92,7 @@ class DocumentPlainWords(unittest.TestCase):
             db.execute("UPDATE page_state SET method='legacy-intake:pdf', status='ok', confidence=NULL")
         page = self.get("/document?id=" + H1[:12])[1]
         self.assertIn("Its text is not checked yet Received Aug 31, 2026 · 2 pages.", visible_text(page))
+        self.assertIn('href="/ocr-review">Check pages</a>', page)
         self.assertIn("<dt>Text route</dt><dd>Own text — awaiting visual review</dd>", page)
         self.assertNotIn("scanned", visible_text(page[page.index("<main"):]).lower())
         self.assertEqual(banned_words(page), [])
