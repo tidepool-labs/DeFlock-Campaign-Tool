@@ -16,7 +16,8 @@ from pathlib import Path
 from unittest import mock
 
 from campaign_tool import approval
-from campaign_tool.records import analysis_bridge as bridge, cli, finding_review as fr, public_packets as pp
+from campaign_tool.records import analysis_bridge as bridge, cli, console_page_document as page_document
+from campaign_tool.records import finding_review as fr, public_packets as pp
 from tests.approval_signing import KEYGEN, Signer
 from tests.records import test_analysis_packet_outbox as to, test_analysis_tick as tt
 
@@ -107,6 +108,34 @@ class FindingReviewTests(unittest.TestCase):
         self.assertFalse(payload.endswith("\n"))
 
     # ---- acceptance behaviours
+    def test_a_document_page_names_the_findings_that_cite_it(self):
+        # The page knows the mail ledger's office id, a review is filed under its own name: only the facts join them.
+        self.o.review("N1", approve=False)
+        rows, whole = fr.findings_citing(self.root, self.o.digest)
+        self.assertIn((self.slug, "N1"), [(r["agency"], r["finding_id"]) for r in rows])
+        self.assertTrue(whole)
+        topic = self.row("N1")["topic"]
+        self.assertIn((self.slug, topic, "Unreviewed"), page_document._findings(self.root, self.o.digest))
+        self.assertEqual(page_document._findings(self.root, "0" * 64), [])
+        ok = next(self.root.rglob("PUBLIC-OK.csv"))  # a finding not marked PUBLIC-OK still cites its documents
+        ok.write_text(ok.read_text().splitlines()[0] + "\n")
+        self.assertEqual(fr.list_findings(self.root), [])
+        self.assertIn((self.slug, topic, "Unreviewed"), page_document._findings(self.root, self.o.digest))
+        table = ok.with_name("FINDINGS.csv")
+        whole_table = table.read_text()
+        for broken in (whole_table.replace("fact_ids", "facts", 1), whole_table + "N9,cut short\n"):
+            table.write_text(broken)
+            self.assertFalse(fr.findings_citing(self.root, self.o.digest)[1])
+        table.write_text(whole_table)
+        tool = bridge._tool("flock_facts")
+        with mock.patch.object(tool, "read_reviewed", side_effect=tool.Locked()), \
+                mock.patch.object(bridge, "_tool", return_value=tool):
+            self.assertIsNone(page_document._findings(self.root, self.o.digest))  # a writer holds the store
+        facts = Path(self.config["facts_intake"]["fact_store"]) / "agencies" / self.slug / "FACTS.csv"
+        facts.write_text(facts.read_text().replace(",checked", ",verified-by-hand"))  # a raw status edit: unreadable
+        self.assertEqual(fr.findings_citing(self.root, self.o.digest), ([], False))
+        self.assertIsNone(page_document._findings(self.root, self.o.digest))  # never "no findings cite it"
+
     def test_public_ok_without_human_finding_approval_is_held(self):
         self.o.review("N1", approve=False)  # the facts are checked; no human reviewed the finding
         self.o.tick("PACKET_ALL_HELD n=0 held=4 EVIDENCE_FACT_UNREVIEWED=3 FINDING_UNREVIEWED=1")
