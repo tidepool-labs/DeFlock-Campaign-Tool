@@ -136,7 +136,7 @@ class AnalysisPacketImportTests(unittest.TestCase):
             prov["sha256"] = doc["sha256"]
             name, data = rekey(body)
             code, out = self.run_main((name, data))
-            self.assertEqual(code, 0, out)
+            self.assertEqual(code, 1, out)
             self.assertIn(expect, out)
             self.assertEqual(self.receipts()[-1]["result"], expect)
         body = json.loads(self.data)
@@ -167,20 +167,37 @@ class AnalysisPacketImportTests(unittest.TestCase):
                 evidence.write_text(json.dumps(report))
                 before, seen = project_tree(), len(self.receipts())
                 code, out = self.run_main(self.edited(title=f"Finding for {field}: {value}"))
-                self.assertEqual(code, 0, out)
+                self.assertEqual(code, 1, out)
                 self.assertIn("IMPORT_DOCUMENT_UNKNOWN=1", out)
                 self.assertEqual([r["result"] for r in self.receipts()[seen:]], ["IMPORT_DOCUMENT_UNKNOWN"])
                 self.assertFalse(self.journal.exists())
                 self.assertEqual(project_tree(), before)
         self.assertEqual(pp.pending(self.project), [])
 
-    def test_a_clean_refusal_is_a_recorded_outcome_with_exit_zero_and_no_event(self):
+    def test_a_clean_refusal_is_retryable_and_does_not_duplicate_its_receipt(self):
         name, data = self.edited(text="The sample department violated the access law.")
         code, out = self.run_main((name, data))
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)
         self.assertEqual(self.receipts()[0]["result"], "REFUSED legal_claim_wording")
         self.assertFalse(self.journal.exists())
-        self.assertEqual(self.run_main((name, data))[1].count("ALREADY=1"), 1)  # a refused packet is not retried
+        code, out = self.run_main((name, data))
+        self.assertEqual((code, "REFUSED legal_claim_wording=1" in out), (1, True), out)
+        self.assertEqual(len(self.receipts()), 1)
+
+    def test_historical_refusal_does_not_hide_a_packet_after_evidence_returns(self):
+        evidence = self.project / "run-outputs" / self.run_id / "outcomes" / "received-items.json"
+        saved = evidence.read_bytes()
+        evidence.unlink()
+        member = (self.name, self.data)
+        code, out = self.run_main(member)
+        self.assertEqual((code, "IMPORT_DOCUMENT_UNKNOWN=1" in out), (1, True), out)
+        self.assertEqual(self.receipts()[0]["result"], "IMPORT_DOCUMENT_UNKNOWN")
+        evidence.write_bytes(saved)
+        code, out = self.run_main(member)
+        self.assertEqual((code, "proposed=1" in out), (0, True), out)
+        self.assertEqual(len(pp.pending(self.project)), 1)
+        code, out = self.run_main(member)
+        self.assertEqual((code, "ALREADY=1" in out, len(self.receipts())), (0, True, 2), out)
 
     def test_tampered_key_or_content_or_non_regular_member_is_import_invalid_and_nothing_is_proposed(self):
         body = json.loads(self.data)
