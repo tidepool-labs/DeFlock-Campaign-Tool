@@ -85,7 +85,7 @@ WRITER_LEASE_KEYS = ("WRITER_LEASE", "CONTAINER_WRITER_LEASE")
 BACKUP_CHECK_TEMPLATES = (("records-backup-check.service.in", "records-backup-check.service", 0o600),
                           ("records-backup-check.timer.in", "records-backup-check.timer", 0o600))
 BACKUP_PATHS = ("ANALYSIS_ROOT", "BACKUP_DIR", "BACKUP_HOST_DIR", "CONTAINER_PROJECT_DIR", "DECISIONS_DIR", "ENGINE_DIR",
-                "RECORDS_ROOT")
+                "RECORDS_ROOT", "RUNTIME_DIR")
 MOUNT_PATH = re.compile(r"(?:/[A-Za-z0-9_.+=-]+)+")  # no comma and no colon: docker reads those as the end of a path
 # Rendered only when ANALYSIS_ROOT (render.py --analysis-root) is given; the container values it needs
 # (CONTAINER_USER, CONTAINER_ENGINE_DIR, CONTAINER_PYTHON, CONTAINER_PROJECT_DIR) must then be in VALUES.
@@ -541,7 +541,7 @@ def render(values, targets, out, *, analysis_findings_only=False):
     check_overlap(plans)
     if console:  # opt-in console group; the other units above are untouched
         check_only = console.pop("CHECK_ONLY")
-        console["CONSOLE_BACKUP_ARGS"] = f" --backup-alerts-dir {values['BACKUP_HOST_DIR']}-alerts" if backup else ""
+        console["CONSOLE_BACKUP_ARGS"] = f" --backup-alerts-dir {values['RUNTIME_DIR']}/backup" if backup else ""
         if not check_only:
             check_console_listener(console["CONSOLE_PORT"], files)
         for template, output, mode in CONSOLE_CHECK_TEMPLATES if check_only else CONSOLE_TEMPLATES:

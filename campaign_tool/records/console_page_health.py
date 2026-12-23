@@ -437,10 +437,10 @@ def _with(check, extra):
 
 
 def _backup(directory, now):
-    """(check, its age in words, details) from the last daily row in the log of `records backup-daily`. The age is counted
+    """(check, its age in words, details) from the last row that the unit of the daily backup wrote. The age is counted
     here, so a job that never ran is a problem too. Only a fresh BACKUP_OK is good, and only when the unit's last run ended well:
-    one that Docker did not start or that systemd ended has no row. Rows of the one-time import are passed over. A line that is no
-    row hides how a later run went, so an older row is never shown in its place."""
+    one that Docker did not start or that systemd ended has no row. A line that is no row hides how a later run went, so an older
+    row is never shown in its place."""
     def answer(state, reason, words=None, details=""):
         return dict(check="backup", state=state, reason_code=reason), words, details
 
@@ -451,12 +451,9 @@ def _backup(directory, now):
         # The unit runs as this user. Where this user could not write the word either, it may be that of an older run: None.
         run = os.access(word, os.W_OK) and word.read_text().strip() or None
         daily_backup.digest(os.path.join(directory, daily_backup.DIGESTS), log)
-        for line in reversed(log.getvalue().splitlines()):
-            row = json.loads(line)
-            if not row.get("imported") and row["code"] != "BACKUP_IMPORTED":
-                break
-        else:
+        if not (lines := log.getvalue().splitlines()):
             return answer("stop", "backup_none")
+        row = json.loads(lines[-1])
         code, at = row["code"], _time(row["at"])
         if not BACKUP_CODES.fullmatch(code) or at > now:
             raise ValueError
