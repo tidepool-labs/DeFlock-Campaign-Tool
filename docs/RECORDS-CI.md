@@ -18,7 +18,6 @@ python3 -B tools/ci_affected.py --self-test
 |---|---|
 | records.yml / offline | All modules not assigned below; full discovery is not repeated in intake, release or shell workflows |
 | records-wp5.yml | catalog_stage, catalog_stage_drift, ledger_catalog, pipeline_composition; existing 66+4 launcher and source-origin guards |
-| records-recovery.yml | recovery, publication_review_bridge; existing exact-61 zero-skip composition launcher |
 | records-queue.yml runner step | mail_delta, runner, export_proof, runner_wp1_overlay, runner_reliability |
 | records-extraction.yml | extraction_routes, extraction_ledger, extraction_validation, ocr_closed_cas, workbook_policy, extraction_inherited_budget, reconciliation_crash_composition |
 | records-queue.yml detectors step | detectors, detector_persistence |
@@ -36,8 +35,8 @@ module names, not an independently maintained duplicate list.
 The full-tier records integration owners retain their existing parser installs,
 zero-skip checks, exact composition counts, pinned dependency identities and
 source-origin validation. PR execution delegates their ordinary source modules
-to the affected shards, except WP5 and recovery, whose special launchers remain
-their only owners. Their integration environments are not replaced by a green
+to the affected shards, except WP5, whose special launcher remains
+its only owner. Its integration environment is not replaced by a green
 ordinary unittest run. Campaign-install owns its source modules on both tiers and
 is excluded from offline selection.
 
@@ -92,7 +91,7 @@ opened. A connection the running test opened itself, or one opened outside any
 test (import, a class or module fixture), is printed where Python prints it, so
 a test that captures stderr around its own leak still fails on 3.13.
 
-WP5/recovery source checks run for unknown paths too. The required
+WP5 source checks run for unknown paths too. The required
 package check names still report on PRs, but artifact steps do not run.
 There are no PR wheel builds, Docker image builds or rootless daemon rehearsals.
 The Python rootless driver regressions remain ordinary affected source tests.
