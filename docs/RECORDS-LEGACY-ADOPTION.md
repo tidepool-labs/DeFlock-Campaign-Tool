@@ -3,7 +3,6 @@
 This offline driver adopts **declared legacy originals**, not email deliveries,
 legal findings, or semantically accepted content. It never runs from a timer.
 Live rehearsal, installation pin changes, and live apply remain attended T8 work.
-The engine CLI is deliberately unchanged: its frozen T4B identity stays pinned.
 
 ## Entry point and trust
 

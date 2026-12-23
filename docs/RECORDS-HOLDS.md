@@ -39,7 +39,10 @@ workflow: it clears nothing, approves nothing and runs nothing.
 Precedence (first match; only the ledger and `MAIL/objects` are read, never a local source path):
 
 1. `R1` a regular file named by the original's sha256 in `MAIL/objects` with equal size and sha256 (no
-   symlink followed). A copy is a candidate, not proof the adoption receipt or policy accepts it.
+   symlink followed). If the dry run of `adopt-mail` counts the message as incomplete (a save that broke off),
+   `adopt-mail --apply` resumes it. If the original is only declared (`original_scope_unresolved`), mail never settles
+   it: `document-import` can for a pdf, xlsx or csv, `legacy_adoption` for the formats it lists, and neither takes a
+   message file (eml, msg).
 2. `R3` xlsx with a retained `storage_path` and the phrase `pending trusted validation` in its preservation
    status or preserve-stage reason: custodian validation, no clearing command.
 3. A retained `storage_path` otherwise: `unavailable`.
@@ -54,7 +57,7 @@ Precedence (first match; only the ledger and `MAIL/objects` are read, never a lo
 A missing, unsafe (symlink, non-directory) or unreadable `MAIL` or `MAIL/objects`, a candidate that cannot be
 verified (symlink, FIFO, directory, wrong size or hash, changed while read), malformed occurrence evidence
 or an unclassifiable row is `unavailable`, never `R5`; with no inspectable mail history every row is
-`unavailable`. Commands are fixed placeholders (ROOT, CFG, OUT, MANIFEST, POLICY, MAIL, INV, APPROVAL): with a
+`unavailable`. Commands are fixed placeholders (ROOT, CFG, OUT, MANIFEST, POLICY): with a
 pinned config the manifest and `--policy POLICY` must match it; with `policy_sha256` null the report-only run
 omits `--policy POLICY`. Qualification of sources stays with `--report-sources`. `tools/run_report_backlog.py`
 names the same routes (it cannot count them from a run report).

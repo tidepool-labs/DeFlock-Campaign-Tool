@@ -18,7 +18,7 @@ from .runner.canonical_reconciliation import CanonicalOriginalReconciler
 
 from .intake import local_capture as capture
 from .ledger import store
-from .ledger.mail_resolution_policy import read_regular
+from .mail_adoption import read_regular
 
 CLASSES = ("received", "received-user-files", "portal-intake", "productions", "supplement")
 FORMATS = {"pdf", "png", "jpg", "jpeg", "docx", "xlsx", "zip", "txt", "html", "htm", "md"}
@@ -28,7 +28,7 @@ require = capture.require
 def private_bytes(path, limit, *, exact_mode=False):
     path = Path(os.path.abspath(path))
     try:
-        raw = read_regular(path, limit, owner_only=True)
+        raw = read_regular(path, limit)
     except ValueError:
         raise ValueError("legacy_input_mode") from None
     require(not exact_mode or stat.S_IMODE(path.stat().st_mode) == 0o600, "legacy_input_mode")

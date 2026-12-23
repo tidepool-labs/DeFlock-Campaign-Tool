@@ -40,8 +40,6 @@ class Relink(unittest.TestCase):
     outcomes, run_outputs, server, row = (_u.UnmatchedTests.outcomes, _u.UnmatchedTests.run_outputs,
                                           _u.UnmatchedTests.server, _u.UnmatchedTests.row)
 
-    on_project = "test_direct"
-
     def setUp(self):
         _u.UnmatchedTests.setUp(self)
         with store.ledger(self.database) as con:
@@ -444,48 +442,6 @@ class Relink(unittest.TestCase):
         self.assertEqual((self.links.read_bytes(), self.tree()), (kept, tree))
         self.assertEqual(console_apply.outcome(self.project, self.relink_entry(row, "req-b", "t", sig)), "APPLIED")
 
-    def test_direct_console_wrong_tie_post_queues_and_stale_is_409(self):
-        self.tie_first("req-a")
-        server, http = self.server()
-        h1 = unmatched.current_link_rows(self.project)[0][self.message]["line_sha256"]
-        post = lambda **fields: http.post("/message-links/relink", {"csrf_token": server.csrf_token, "message_sha256": self.message,
-                                                                     "supersedes": h1, **fields})
-        before = self.links.read_bytes()
-        status, headers, _ = post()
-        ident = aq.draft_id(self.message, "message_link", supersedes=h1)
-        self.assertEqual((status, headers["location"]), (303, "/review?id=" + ident))
-        self.assertEqual(self.links.read_bytes(), before)
-        self.assertEqual(self.row_of(ident)["status"], "pending")
-        self.assertEqual(post()[0], 303)  # again: the same row, nothing reopened
-        self.assertEqual(len([r for r in aq.load_queue(self.project) if r["kind"] == "message_link"]), 2)
-        for fields, code in (({"csrf_token": "bad"}, 403), ({"supersedes": "ab" * 32}, 409), ({"supersedes": "short"}, 400),
-                             ({"message_sha256": "x"}, 400), ({"extra": "1"}, 400), ({"message_sha256": "cd" * 32}, 409)):
-            self.assertEqual(post(**fields)[0], code, fields)
-        page = http.send("GET", "/review?id=" + ident, headers={"Content-Length": None, "Content-Type": None})[2]
-        self.assertIn("Is this message under the right request?", page)
-        self.assertIn("It is under <strong>Caltrans, request with no sent date (choice 1)</strong> now", page)
-        self.assertIn("<dd>req-a (agency caltrans)</dd>", page)  # the codes stay in Technical details
-        sig = self.sign(ident, "req-c")
-        unmatched.append_link(self.project, self.message, "other", "req-x", "someone", supersedes=h1)  # the line moves on
-        moved = self.links.read_bytes()
-        self.assertEqual(self.post_approve(http, server, ident, sig, "req-c"), 409)
-        self.assertEqual((self.links.read_bytes(), self.row_of(ident)["status"]), (moved, "pending"))
-
-    def post_approve(self, http, server, ident, sig, choice):
-        return http.post("/approvals/approve", {"csrf_token": server.csrf_token, "id": ident, "signature": sig, "choice": choice})[0]
-
-    def test_direct_console_approves_the_replacement_with_the_signed_fingerprint(self):
-        self.tie_first("req-a")
-        server, http = self.server()
-        row, h1 = self.wrong()
-        sig = self.sign(row["id"], "req-b")
-        self.assertEqual(self.post_approve(http, server, row["id"], sig, "req-b"), 303)
-        old, new = self.lines()
-        self.assertEqual(json.loads(new)["supersedes"], line_hash(old))
-        self.assertEqual(self.post_approve(http, server, row["id"], sig, "req-b"), 303)  # replay
-        self.assertEqual(len(self.lines()), 2)
-        self.assertEqual(h1, line_hash(old))
-
 
 class JournalRelink(Apply):
     """The hosted journal: 'This tie is wrong' is a queue-only entry; applying it queues the decision and moves no link."""
@@ -522,6 +478,10 @@ class JournalRelink(Apply):
         row = self.row(aq.draft_id(self.message, "message_link", supersedes=self.h1))
         self.assertEqual((row["status"], row["evidence"]["replaces"]["request_id"]), ("pending", "req-a"))
         self.assertEqual(self.apply(), ["ALREADY"])
+        self.make_export(RUN2)
+        page = self.get("/review?id=" + row["id"])
+        self.assertIn("It is under <strong>Caltrans, request with no sent date</strong> now", page)
+        self.assertIn("<dd>req-a (agency caltrans)</dd>", page)  # the codes stay in Technical details
         again = {**entry_, "entry_id": "9" * 64}  # asked a second time: the same decision comes back, nothing is reopened
         self.assertEqual(console_apply.outcome(self.live, again), "APPLIED")
         self.assertEqual(len([r for r in aq.load_queue(self.live) if r["kind"] == "message_link"]), 1)
@@ -530,10 +490,11 @@ class JournalRelink(Apply):
         self.h1 = self.tie_live()
         self.make_export()
         self.up()
+        before = self.kept()
         for fields, code in (({"supersedes": "cd" * 32}, 409), ({"message_sha256": "cd" * 32}, 409), ({"supersedes": "short"}, 400),
-                             ({"csrf_token": "bad"}, 403), ({"extra": "1"}, 400)):
+                             ({"message_sha256": "x"}, 400), ({"csrf_token": "bad"}, 403), ({"extra": "1"}, 400)):
             self.assertEqual(self.wrong(**fields)[0], code, fields)
-        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.kept(), before)
 
     def test_export_without_tie_metadata_and_read_only_export_refuse(self):
         self.h1 = self.tie_live()

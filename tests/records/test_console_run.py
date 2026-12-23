@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from html import unescape
 from pathlib import Path
 
-from campaign_tool.records import console_codes, console_page_run as page, mail_adoption, mail_resolution_plan, run_stages
+from campaign_tool.records import console_codes, console_page_run as page, mail_adoption, run_stages
 from campaign_tool.records import console_page_runs as runs_page, run_report
 from campaign_tool.records.intake import mail_delta
 from campaign_tool.records.run_orchestrator import notify_reason_code
@@ -100,7 +100,7 @@ GAPS = {
     "nogaps": {"delta": [], "adoption": [("GAP_NONE", 4)]},
     "mixed": {"delta": [("GB_SOURCE_HASH_MISMATCH", 2), ("GA_UNSUPPORTED_RFC822_PART", 5), ("GB_ORIGINAL_BYTES_CONFLICT", 2),
                         ("GAP_NONE", 4)],
-              "adoption": [("GB_OTHER", 1), ("GA_OTHER", 1), ("GB_RESOLUTION_NOT_IN_POLICY", 1),
+              "adoption": [("GB_OTHER", 1), ("GA_OTHER", 1), ("GB_SOURCE_HASH_MISMATCH", 1),
                            ("GA_ORIGINAL_SCOPE_UNRESOLVED", 2), ("GAP_NONE", 2)]},
     "gapunmapped": {"delta": [], "adoption": [("GB_ZZZ_NEW_GAP_CODE", 2)]},
 }
@@ -343,7 +343,7 @@ class RunDetail(unittest.TestCase):
         adoption = (row("We have not decided yet whether this original belongs to the project. This does not stop the update.", "ORIGINAL_SCOPE_UNRESOLVED", 2, "accepted"),
                     row("Other emails that could not be added are counted here.", "OTHER", 1, "accepted"),
                     row("Other emails that could not be added are counted here.", "OTHER", 1, "blocking"),
-                    row("The filing rules for old mail do not cover this email.", "RESOLUTION_NOT_IN_POLICY", 1, "blocking"))
+                    row("The saved email file does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 1, "blocking"))
         self.assertEqual(got[2], self.stage(2, "ok", "No problem reported.", 13, "Needs attention:", *needs(9, 4), TABLE + " ; ".join(delta)))
         self.assertEqual(got[3], self.stage(3, "warn", CODED + " (ADOPTION_CODED_GAPS)", 7, "Needs attention:", *needs(5, 2),
                                             TABLE + " ; ".join(adoption)))  # delta stays ok: the status never sets a disposition
@@ -433,14 +433,11 @@ def unexplained(source):
 
 # mail_adoption.py gap-code literals with no sentence on purpose, code -> reason (none: every code it emits has one).
 GAP_ALLOWED = {}
-# Codes mail_adoption relays from mail_delta (source path, MIME) and mail_resolution_plan (planner); each needs a sentence.
+# Codes mail_adoption relays from mail_delta (source path, MIME); each needs a sentence.
 RELAYED_DELTA = """INVALID_SOURCE_PATH SOURCE_PATH_ESCAPE SOURCE_IS_OUTPUT INVALID_MIME_CONTENT_TYPE INVALID_RELATED_CONTAINER
 AMBIGUOUS_RELATED_CONTENT_ID INVALID_RELATED_CONTENT_ID INVALID_RELATED_START MISSING_RELATED_ROOT RELATED_ROOT_TYPE_MISMATCH INVALID_EML
 MIME_PART_LIMIT INVALID_MULTIPART_DISPOSITION UNSUPPORTED_ATTACHED_MULTIPART_PART INVALID_MIME_CONTAINER INVALID_LEAF_DISPOSITION
 MIME_PAYLOAD_SIZE_LIMIT AMBIGUOUS_INLINE_TEXT_PART AMBIGUOUS_INLINE_BODY_PART"""
-RELAYED_PLAN = """RESOLUTION_EXISTING_BINDING_MISMATCH RESOLUTION_IMPORT_BINDING_MISMATCH RESOLUTION_REQUIRES_UNACCEPTED_ORIGINAL
-RESOLUTION_POLICY_RECEIPT_SET_MISMATCH RESOLUTION_NOT_IN_POLICY RESOLUTION_HELD_ORIGINAL_RESOLVED RESOLUTION_DEPENDENCY_CYCLE
-RESOLUTION_BINDING_RECEIPT_BLOCKED RESOLUTION_POLICY_RECEIPT_MISMATCH RESOLUTION_DEPENDENCY_BLOCKED"""
 
 
 def options(node):
@@ -479,7 +476,7 @@ class CodeTable(unittest.TestCase):
             self.assertTrue(console_codes.CODE_RE.fullmatch(code) and text.endswith(".") and code not in text, code)
 
     # Owner: gap code coverage drift. Fails if mail_adoption.py gains a coded-gap literal (a returned code in binding_conflict or
-    # mime_precheck, a composed branch, or an ACCEPTED_GAP_CODES member) with no sentence, or a relayed MIME/source/planner code
+    # mime_precheck, a composed branch, or an ACCEPTED_GAP_CODES member) with no sentence, or a relayed MIME/source code
     # the adopter can pass through loses its sentence or its producer literal.
     def test_every_mail_adoption_gap_code_is_explained_or_allowed(self):
         source = Path(mail_adoption.__file__).read_text(encoding="utf-8")
@@ -490,11 +487,10 @@ class CodeTable(unittest.TestCase):
         for old, new, expected in (('"source_unreadable"', '"source_brand_new"', "SOURCE_BRAND_NEW"),  # a new returned literal
                                    ('"not_in_scope"', '"brand_new_scope"', "ORIGINAL_SCOPE_BRAND_NEW_SCOPE")):  # a new composed branch
             self.assertEqual(gap_literals(source.replace(old, new)) - found, {expected})
-        for module, codes in ((mail_delta, RELAYED_DELTA), (mail_resolution_plan, RELAYED_PLAN)):
-            text = Path(module.__file__).read_text(encoding="utf-8")
-            for code in codes.split():
-                self.assertIn(code, console_codes.CODES)
-                self.assertIn('"%s"' % code.lower(), text, code)
+        text = Path(mail_delta.__file__).read_text(encoding="utf-8")
+        for code in RELAYED_DELTA.split():
+            self.assertIn(code, console_codes.CODES)
+            self.assertIn('"%s"' % code.lower(), text, code)
 
 
 if __name__ == "__main__":

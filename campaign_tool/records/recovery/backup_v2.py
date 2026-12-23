@@ -339,12 +339,11 @@ def _resolution_refs(con, tables):
 
     Historical paths are identities only, never opened. This checks recovery
     closure, not approval authenticity or a runnable effective-original view.
-    Both payload variants retain the unchanged Option B table/trigger pin.
+    Every payload variant retains the unchanged Option B table/trigger pin.
     """
     if "original_resolutions" not in tables:
         return []
     from ..ledger import original_resolution as resolution
-    from ..ledger.mail_resolution_policy import decode
     rows = con.execute("SELECT original_sha256,binding_sha256,declaration_sha256,"
                        "policy_sha256,capture_receipt_sha256,capture_occurrence_id,payload_json "
                        "FROM original_resolutions").fetchmany(MAX_REFS // 3 + 1)
@@ -354,23 +353,22 @@ def _resolution_refs(con, tables):
     require(resolution.installed(con), "original_resolution_schema_required")
     refs = []
     for subject, binding, declaration, policy, receipt, occurrence, raw in rows:
-        payload = decode(raw)
+        payload = resolution.decode(raw)
         require(type(payload) is dict, "resolution_backup_payload_invalid")
-        mail = payload.get("schema") == resolution.MAIL_SCHEMA
         # A portal resolution (#2189) keeps its capture receipt inside the ledger occurrence and its policy is the
         # code-constant adapter hash, so the only file it depends on is the preserved blob.
         portal = payload.get("schema") == resolution.PORTAL_SCHEMA
         require(not portal or policy == resolution._portal_policy(), "resolution_backup_payload_invalid")
         document = payload.get("schema") == resolution.DOCUMENT_SCHEMA
         require(not document or policy == resolution._document_policy(), "resolution_backup_payload_invalid")
-        require(set(payload) == (resolution.MAIL_FIELDS if mail else resolution.FIELDS) and
-                payload["schema"] in (resolution.MAIL_SCHEMA, "original_resolution_v1", resolution.PORTAL_SCHEMA,
+        require(set(payload) == resolution.FIELDS and
+                payload["schema"] in ("original_resolution_v1", resolution.PORTAL_SCHEMA,
                                       resolution.DOCUMENT_SCHEMA) and
                 raw == resolution.store.canonical(payload) and resolution.digest(payload) == binding and
                 payload["original_sha256"] == subject and payload["declaration_sha256"] == declaration and
                 payload["policy_sha256"] == policy and
-                payload["verification_receipt_sha256" if mail else "capture_receipt_sha256"] == receipt and
-                payload["occurrence_id" if mail else "capture_occurrence_id"] == occurrence and
+                payload["capture_receipt_sha256"] == receipt and
+                payload["capture_occurrence_id"] == occurrence and
                 all(_digest(v) for v in (subject, binding, declaration, policy, receipt)),
                 "resolution_backup_payload_invalid")
         storage = _absolute(payload["storage_path"])
@@ -385,7 +383,7 @@ def _resolution_refs(con, tables):
             continue
         refs.extend((("original_blob", str(storage), subject),
                      ("resolution_policy", str(output / "resolution-policies" / policy), policy),
-                     ("receipt", str(output / ("verification-receipts" if mail else "local-capture-receipts") / receipt), receipt)))
+                     ("receipt", str(output / "local-capture-receipts" / receipt), receipt)))
     return refs
 
 

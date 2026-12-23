@@ -5,8 +5,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import admin_panel as ap, console_jobs as cj
+from campaign_tool.records import console_jobs as cj
 from tests.records import test_console_manual_events as http_fixture
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import Base
 from tests.records.test_console_copy import banned_words, visible_text
 
@@ -265,7 +266,8 @@ class JobsHttp(Base):
     close_server = http_fixture.ManualEvents.close_server
 
     def test_route_nav_and_no_network(self):
-        server = ap.build_server(self.project, "run_1", actor="Operator", system=False)
+        (self.project / "run-outputs" / "run_1").mkdir(parents=True)
+        server = serve_export(self.project, "run_1", actor="Operator", system=False)
         server.jobs_hooks = {"runner": fake({}), "environ": {}}
         self.thread = threading.Thread(target=server.serve_forever, daemon=True)
         self.thread.start()
@@ -281,4 +283,6 @@ class JobsHttp(Base):
         self.assertIn("GitHub Actions: not configured", page)
         self.assertEqual(banned_words(page), [])  # the real route, not only the renderer
         self.assertIn('href="/jobs"', home)
-        self.assertNotEqual(self.request("POST", "/jobs", {"csrf_token": server.csrf_token})[0], 200)
+        before = server.kept()
+        self.assertEqual(self.request("POST", "/jobs", {"csrf_token": server.csrf_token})[0], 404)
+        self.assertEqual(server.kept(), before)

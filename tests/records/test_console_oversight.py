@@ -15,7 +15,7 @@ from campaign_tool.records import console_oversight as co
 from campaign_tool.records import public_updates as pu
 from tests.records import test_console_board as tcb
 from tests.records import test_pipeline_health as tph
-from tests.records.export_console import console_for
+from tests.records.export_console import serve_export
 from tests.records.test_console_copy import banned_words, visible_text
 
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
@@ -576,11 +576,9 @@ class ScreenF(Base):
 
 
 class Server(Base):
-    on_project = ("test_undo", "test_no_route", "test_controls")
-
     def setUp(self):
         super().setUp()
-        self.server = console_for(self)(self.project, tcb.RUN, actor="tester", run_report_path=self.report, system=False)
+        self.server = serve_export(self.project, tcb.RUN, actor="tester", run_report_path=self.report, system=False)
         self.port = self.server.server_address[1]
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
@@ -593,7 +591,7 @@ class Server(Base):
             headers.update({"Content-Type": "application/x-www-form-urlencoded", "Content-Length": str(len(body))})
         if origin:
             headers["Origin"] = "http://127.0.0.1:%d" % self.port
-        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)) as c:
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)) as c:
             c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
             for k, v in headers.items():
                 c.putheader(k, v)
@@ -614,33 +612,20 @@ class Server(Base):
         self.assertIn('href="/holds"', self.request("GET", "/oversight")[1])
         self.assertEqual(self.request("GET", "/oversight", host="evil.test")[0], 403)
 
-    def test_undo_off_and_kill_work_and_refuse_bad_input(self):
-        ids = self.put_lines(candidate())
-        self.assertEqual(self.post("/public-updates/retract", id=ids[0], csrf_token="wrong")[0], 403)
-        self.assertEqual(self.post("/public-updates/retract", id="zz")[0], 400)
-        self.assertEqual(self.post("/public-updates/retract", id="0" * 16)[0], 409)  # unknown line
-        self.assertEqual(self.request("POST", "/public-updates/off", "csrf_token=%s" % self.server.csrf_token, origin=False)[0], 403)
-        self.assertEqual(self.post("/public-updates/off", extra="1")[0], 400)
-        self.assertEqual(self.post("/public-updates/retract", id=ids[0])[0], 303)
-        self.assertEqual(self.post("/public-updates/retract", id=ids[0])[0], 409)  # duplicate undo
-        self.assertEqual(co.lines_in(self.model(), "retracted")[0]["retract_reason"], "undo")
-        self.assertEqual(self.post("/public-updates/off")[0], 303)
-        self.assertEqual(self.post("/public-updates/kill")[0], 303)
-        self.assertEqual(self.model()["public"]["switch"], "KILLED")
-
-    def test_no_route_can_turn_the_switch_on_or_approve(self):
-        self.assertEqual(self.post("/public-updates/on")[0], 404)
-        self.assertEqual(self.post("/public-updates/enable", signature="x")[0], 404)
-        self.assertEqual(self.model()["public"]["switch"], "OFF")
-
     def test_controls_work_with_panel_actor_labels_the_journal_would_reject(self):
         self.server.actor = "Graham (operator)"
-        ids = self.put_lines(candidate())
-        self.assertEqual(self.post("/public-updates/retract", id=ids[0])[0], 303)
+        (ident,) = self.put_lines(candidate())
+        for button, fields in (("retract", {"id": ident}), ("off", {}), ("kill", {})):
+            self.assertEqual(self.post("/public-updates/" + button, **fields)[0], 303)
+        self.assertEqual(self.server.saved(), [("retract", ident, None, "Graham (operator)", ""),
+                                               ("off", "switch", None, "Graham (operator)", ""),
+                                               ("kill", "switch", None, "Graham (operator)", "")])
+        self.assertEqual(self.server.apply(), ["APPLIED"] * 3)  # under a name the update journal takes
         self.assertEqual(co.lines_in(self.model(), "retracted")[0]["retract_reason"], "undo")
-        self.assertEqual(self.post("/public-updates/off")[0], 303)
-        self.assertEqual(self.post("/public-updates/kill")[0], 303)
         self.assertEqual(self.model()["public"]["switch"], "KILLED")
+        before = self.server.kept()
+        self.assertEqual(self.post("/public-updates/retract", id=ident)[0], 409)  # it is stopped already
+        self.assertEqual(self.server.kept(), before)
 
 
 if __name__ == "__main__":

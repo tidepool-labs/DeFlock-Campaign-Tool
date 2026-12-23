@@ -6,15 +6,13 @@ from xml.etree import ElementTree
 
 from campaign_tool.records import console_page_golive, console_runs_model
 from campaign_tool.records import golive_catalog, golive_evidence, golive_ledger, golive_stages
-from tests.records.export_console import console_for
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import AS_OF, RUN, Base, Http
 from tests.records.test_console_copy import banned_words, visible_text
 from tests.records.test_golive_ledger import LATER, NOW, STAMP, record, report, set_stage
 
 
 class GoLivePageTests(Base):
-    on_project = "test_c3"
-
     def setUp(self):
         super().setUp()
         self.target = Path(self.tmp.name).resolve() / "synthetic-target"
@@ -29,8 +27,8 @@ class GoLivePageTests(Base):
         self.addCleanup(clock.stop)
 
     def start(self, report_path):
-        server = console_for(self)(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
-                                   run_report_path=report_path)
+        self.server = server = serve_export(self.project, RUN, actor="operator", as_of=AS_OF, system=False,
+                                            run_report_path=report_path)
         self.addCleanup(server.server_close)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
@@ -175,7 +173,7 @@ class GoLivePageTests(Base):
                     for p in (self.target, *self.target.rglob("*"))}
 
         (self.evidence / "untouched.txt").write_text("synthetic marker", encoding="utf-8")
-        before = snapshot()
+        before = snapshot(), self.server.kept()
         html = self.get()
         self.assertIn('name="viewport" content="width=device-width, initial-scale=1"', html)
         self.assertIn('<style id="page-style">' + console_page_golive._STYLE + '</style>', html)
@@ -195,7 +193,7 @@ class GoLivePageTests(Base):
         unrelated = mock.Mock(path="/golive/")
         self.assertIs(console_page_golive.serve(unrelated), False)
         self.assertEqual(unrelated.mock_calls, [])
-        self.assertEqual(snapshot(), before)
+        self.assertEqual((snapshot(), self.server.kept()), before)
 
     def test_c4_plain_words_first(self):
         """C4 (AGE-3184): G reads how many records steps run for real and what waits for him, in words, with one
