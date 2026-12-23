@@ -43,8 +43,8 @@ HELD = (
     ("extract", "EXTRACT_PRESERVE_PENDING", "PRESERVE_PENDING", "yes", PRESERVE_ROUTES),
     ("adoption", "ADOPTION_CODED_GAPS", None, "yes",
      "read-only view: python3 -m campaign_tool.records adopt-mail --root ROOT --mail-history MAIL (no --apply); "
-     "the message itself has no clearing command; original_scope_unresolved goes once document-import or "
-     "legacy_adoption has settled that original (docs/RECORDS-MAIL-ADOPTION.md)"),
+     "original_scope_unresolved goes once that original is settled: document-import can for a pdf, xlsx or csv, "
+     "legacy_adoption for the formats it lists, and neither takes a message file (docs/RECORDS-MAIL-ADOPTION.md)"),
 )
 
 

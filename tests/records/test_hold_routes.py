@@ -115,7 +115,7 @@ class RouteTests(unittest.TestCase):
             self.assertEqual((row["route"], row["clearing_command"]), (route, preserve_routes.COMMANDS[route]))
         self.assertEqual(doc["route_counts"], {"R1": 1, "R2": 1, "R2s": 1, "R3": 1, "R4": 1, "R5": 1, "unavailable": 0})
         self.assertEqual(sum(doc["route_counts"].values()), doc["counts"]["PRESERVE_PENDING"])
-        for way in ("adopt-mail --apply", "document-import", "legacy_adoption"):
+        for way in ("adopt-mail --apply", "document-import can for a pdf, xlsx or csv", "legacy_adoption", "neither takes a message file"):
             self.assertIn(way, by_prefix[ids["R1"][:12]]["clearing_command"])
         self.assertIn("--report-sources", by_prefix[ids["R2"][:12]]["clearing_command"])
         self.assertEqual(by_prefix[ids["R4"][:12]]["clearing_command"], "G scope decision")

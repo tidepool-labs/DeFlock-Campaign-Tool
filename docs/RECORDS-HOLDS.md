@@ -41,7 +41,8 @@ Precedence (first match; only the ledger and `MAIL/objects` are read, never a lo
 1. `R1` a regular file named by the original's sha256 in `MAIL/objects` with equal size and sha256 (no
    symlink followed). If the dry run of `adopt-mail` counts the message as incomplete (a save that broke off),
    `adopt-mail --apply` resumes it. If the original is only declared (`original_scope_unresolved`), mail never settles
-   it; `document-import` or `legacy_adoption` of the same bytes can.
+   it: `document-import` can for a pdf, xlsx or csv, `legacy_adoption` for the formats it lists, and neither takes a
+   message file (eml, msg).
 2. `R3` xlsx with a retained `storage_path` and the phrase `pending trusted validation` in its preservation
    status or preserve-stage reason: custodian validation, no clearing command.
 3. A retained `storage_path` otherwise: `unavailable`.

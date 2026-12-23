@@ -25,7 +25,8 @@ _MANIFEST = (
     "--policy POLICY --report-sources")
 COMMANDS = {
     "R1": "adopt-mail --apply resumes it if the dry run counts the message as incomplete; if it is only declared "
-          "(original_scope_unresolved) mail never settles it, but document-import or legacy_adoption of the same bytes can",
+          "(original_scope_unresolved) mail never settles it: document-import can for a pdf, xlsx or csv, "
+          "legacy_adoption for the formats it lists, and neither takes a message file (eml, msg)",
     "R2": _MANIFEST,
     "R2s": "prepare approved supplement source; " + _MANIFEST,
     "R3": "custodian trusted validation required; no clearing command",

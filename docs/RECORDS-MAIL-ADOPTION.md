@@ -29,7 +29,7 @@ The config is an owner-only regular file, at most 64 KiB, no symlink, no repeate
      "disable_marker_sha256": null | "<64 lowercase hex>"}
 
 Schema `mail-history-adoption-v2` loads as well. Its two extra fields, `legacy_resolution_policy_sha256` and
-`legacy_resolution_historical_policy_pins`, may only be absent or empty (`null`, `[]`): a config that names a policy is
+`legacy_resolution_historical_policy_pins`, may only be absent or empty (`null` for the first, `[]` for the second): a config that names a policy is
 refused with `adoption_config_names_policy`, before the lock, the backup and any write. Anything else that does not fit is
 `adoption_config_invalid`.
 
@@ -95,7 +95,8 @@ Three codes are accepted and do not block (`ACCEPTED_GAP_CODES`). Every other co
 and blocks.
 
 - `original_scope_unresolved`: an earlier import only declared this original. Mail never settles such a declaration;
-  the message stays a reported gap until `document-import` or `legacy_adoption` has settled that original.
+  the message stays a reported gap until that original is settled. `document-import` can do that for a pdf, xlsx or csv,
+  `legacy_adoption` for the formats it lists, and neither takes a message file (eml, msg).
 - `unsupported_rfc822_part`: a message inside the message.
 - `delivery_status_report`: a valid mail-server bounce (RFC 6522/3464) of our own letter. The returned letter must be
   identical to the one copy in our own Sent folder, no part may carry a file, and the message's sha256 must be in
