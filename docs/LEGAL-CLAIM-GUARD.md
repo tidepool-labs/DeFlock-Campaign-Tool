@@ -1,13 +1,13 @@
 # Legal-claim wording guard (DF-4, minimum version)
 
-The README promises the tool "does not determine legal violations". This is the lint that checks OUR generated wording
+The README promises that "nothing here decides that a law was broken". This is the lint that checks OUR generated wording
 against that promise. It never judges whether a violation happened.
 
 **Alert-only.** A flag is a `review-required: <place>: legal-claim wording (<rules>)` note. It is not an error: no build,
 export, draft, send or exit code changes, and the note names the place and rule, never the text. If the guard itself faults
 it reports `guard-error` (a flag), not a crash. A false positive costs a human glance at the publish gate.
 
-**Code.** Rules and boundary: `campaign_tool/legal_claims.py` (packaged, so the newsletter and site build can use it).
+**Code.** Rules and boundary: `campaign_tool/legal_claims.py` (packaged, so the console's drafts can use it).
 Exposed beside the email/phone/plate patterns as `tools/flock_privacy.py: legal_claims(text)`, `legal_notes(items)`.
 Corpus: `tests/fixtures/flock/legal_claim_corpus.json`. Tests: `tests/flock/test_legal_claim_guard.py`.
 
@@ -46,10 +46,6 @@ wording is not seen (so `not, as far as anyone can tell, ...` still flags, which
 | Flock region report draft | `tools/flock_report.py region` | stdout | same | yes (build; `--check` not) |
 | Flock page story | `tools/flock_page.py build`/`lint`/`check` | stdout, `<area> <index>` | same | yes |
 | Flock publish findings (PUBLISH.json) | `tools/flock_publish.py export`/`--check` | stdout; entry stays `pending` | the human approval of `pending` is the gate | yes |
-| Newsletter draft | `campaign_tool/newsletter/draft.py` | `review_flags` in the draft (key present only when flagged, so clean drafts stay byte-identical); stderr from the CLI | author's run; the draft is reviewed by hand before anyone sends it | yes |
-| Site build, CLI | `campaign_tool/cli.py build` | stdout after the file list | stdout of the author's run | yes (finding content) |
-| Campaign comment asks | `campaign_tool/meeting_stage.py` (`meetings-stage`, `site.json.comment_asks` and `--ask`), site build scan | `review_flags` in the `meetings-stage` JSON and the same notes on stderr, place `--ask[2]` or `site.json.comment_asks[2]`; site build notes list the site asks | author's run; advisory, the kit is still written | yes |
-| Social post drafts | `campaign_tool/social.py` | stderr from the `social` command | author's run only | yes at generation |
 
 Behaviour shared by every row: a flag is advisory. Exit codes and the build are unchanged; a note carries rule names and
 places, never the offending wording. Tests: `tests/flock/test_legal_claim_guard.py`.
@@ -106,8 +102,7 @@ before matching, on one line, with their sentence-ending `.`, `!` or `?` kept. Q
 never qualifies an unquoted claim. The legal guard keeps its own, narrower quote matcher, so this changes none of its results.
 
 **Where it shows.** Every surface that already reports `legal_notes` carries the warnings in the same place as its other notes: the
-report, page, publish and publish-stage lints (`review_notes`), the newsletter, site, social, press, kit, FAQ, elsewhere, statement
-and comment-ask notes (`review_flags` or stderr), and `content-check` (stderr, outside its error count). The surfaces that format their
+report, page, publish and publish-stage lints (`review_notes`). The surfaces that format their
 own guard lines add the warnings alongside their old lines and change nothing else:
 
 | Surface | Where the warnings show |
@@ -199,16 +194,12 @@ email/phone/plate patterns and analysis-only cites still fail closed. The Telegr
 the authority for this change; the operator ruling is.
 
 For `Agency X violated SB 34.` (`ExplicitExampleTest`, driving the real commands): report build, page lint and publish export
-each exit 0 with both the quote-gated note and this guard's `violation-verb` note, and the draft/export is written; the
-newsletter draft carries it in `review_flags`.
+each exit 0 with both the quote-gated note and this guard's `violation-verb` note, and the draft/export is written.
 
 ## Retained, separately owned: DF2037-02 site review blocker (not changed here)
 
-`campaign_tool/review.py` `LEGAL_TERMS` (`violat*`, `illegal*`, `unlawful*`, `broke the law`, `criminal*`), merged from card
-DF2037-02 after this work began, makes those words in a site finding's `title`, `summary` or `body_md` a review blocker, so
-`content.load_finding` refuses the finding and the site build and social drafts stop on it. Ruling 1 named `compare.GATED`
-only, so DF-4 does not change DF2037-02. On those surfaces, for those words, the behaviour is still fail-closed; the DF-4
-scan does not raise and gives the human one `review-required` note saying the content could not be scanned
-(`DF2037RetainedTest`). Other wording (`out of compliance with`, `non-compliant`, `failed to comply with`, ...) gets the
-normal advisory note there and the build continues. Whether DF2037-02 should also become alert-only is for its owner.
+`campaign_tool/content.py` `LEGAL_TERMS` (`violat*`, `illegal*`, `unlawful*`, `broke the law`, `criminal*`), merged from card
+DF2037-02 after this work began, makes `content.load_finding` refuse a finding with those words in its `title` or
+`summary`, and `tools/flock_publish_stage.py` stops on it. Ruling 1 named `compare.GATED`
+only, so DF-4 does not change DF2037-02. Whether DF2037-02 should also become alert-only is for its owner.
 

@@ -67,7 +67,7 @@ The projection uses the existing authority rather than copying its schema:
 | [`ledger_catalog.py`](../campaign_tool/records/ledger_catalog.py) | Existing read projection over canonical requests and typed joins. Correspondence adds a focused report without replacing catalog or stage authority. |
 | [`intake/folder.py`](../campaign_tool/records/intake/folder.py) | Legacy filesystem intake has `docs` and `(oid, sha)` occurrences. Unsupported as direct correspondence input; captured legacy declarations are not canonical acceptance. |
 
-The offline starter's document receipt ledger and operational pipeline stores
+The document receipt ledger of an old starter-kit folder and operational pipeline stores
 likewise are not interchangeable with the canonical schema. See
 [canonical ledger](RECORDS-LEDGER.md) for its candidate-import and deployment gates.
 A supported schema is not proof that all source mail or requests have been enrolled.

@@ -8,9 +8,6 @@ import importlib.util
 import json
 import re
 import shutil
-import subprocess
-import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -129,53 +126,6 @@ class PageNewsletterAndSiteSurfaceTest(unittest.TestCase):
         self.assertEqual(notes, both("stage F1 text"))
         self.assertEqual(stage.publish.privacy.review_notes([("stage F1 text", "The department answered on time.")], gated), [])
 
-    def test_newsletter_draft_carries_warnings_and_clean_drafts_stay_identical(self):
-        from campaign_tool.newsletter.draft import build_draft
-        manifest = json.loads(json.dumps(guard.NewsletterAndSiteSurfaceTest.MANIFEST))
-        manifest["findings"][0]["summary"] = "The agency declined to answer. " + COUNT_ONLY
-        draft = build_draft(manifest)
-        self.assertEqual(draft["counts"]["findings"], 1)
-        self.assertTrue(draft["review_flags"] and all(f.startswith("warning: ") and "(undated-count). " + FIX_COUNT in f
-                                                       for f in draft["review_flags"]))
-        manifest["findings"][0]["summary"] = "The agency declined to answer. SB 34 requires a published policy."
-        self.assertNotIn("review_flags", build_draft(manifest))
-
-    def test_site_scan_content_check_and_social_carry_the_warnings(self):
-        from campaign_tool import cli, social
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "campaign"
-            shutil.copytree(ROOT / "examples" / "fictional-campaign", root, ignore=shutil.ignore_patterns("public"))
-            self.assertEqual(cli._site_claim_notes(root), [])
-            path = next((root / "content" / "findings").glob("*.json"))
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            doc["summary"] = "The sheriff secretly shared data from 40 cameras."
-            path.write_text(json.dumps(doc), encoding="utf-8")
-            self.assertEqual(cli._site_claim_notes(root), both("findings/" + doc["slug"]))
-            self.assertEqual(social.build_social(root)["written"], [doc["slug"]])  # still drafted
-            doc["summary"] = "The department is out of compliance with SB 34. " + COUNT_ONLY
-            path.write_text(json.dumps(doc), encoding="utf-8")
-            notes = cli._site_claim_notes(root)
-            self.assertEqual(notes[0], "review-required: findings/%s: legal-claim wording (non-compliant)" % doc["slug"])
-            self.assertEqual(notes[1:], [both("findings/" + doc["slug"])[1]])
-
-    def test_content_check_prints_warnings_on_stderr_outside_its_count_and_exit_code(self):
-        def check(answer):
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp) / "campaign"
-                shutil.copytree(ROOT / "examples" / "fictional-campaign", root)
-                (root / "content" / "faq.json").write_text(json.dumps({"schema_version": 1, "entries": [
-                    {"question": "How many?", "answer_md": answer}]}), encoding="utf-8")
-                done = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "content-check", "--directory", str(root)],
-                                      cwd=ROOT, capture_output=True, text=True, timeout=120)
-                return done.returncode, done.stdout, done.stderr
-        code, out, err = check("There are 40 cameras. The sheriff hid the logs.")
-        clean = check("How long a record is kept.")
-        self.assertEqual((code, clean[0]), (0, 0), err)
-        self.assertEqual(out, clean[1])           # stdout, including the problem count, is unchanged
-        self.assertEqual(clean[2], "")
-        self.assertEqual(err.splitlines(), both("faq.json.entries[0].answer_md"))
-
-
 class DeadlinesSurfaceTest(unittest.TestCase):
     setUp, tearDown, folder, go = td.Base.setUp, td.Base.tearDown, td.Base.folder, td.Base.go
     receipt, generated = td.Base.receipt, td.Base.generated
@@ -281,8 +231,6 @@ class NotLawPublishTest(unittest.TestCase):
 
 class NotLawSiteTest(unittest.TestCase):
     def test_not_law_inherited_reporting_surface_matrix(self):
-        from campaign_tool import cli, social
-        from campaign_tool.newsletter.draft import build_draft
         stage, gated = tool("flock_publish_stage"), tool("flock_compare").GATED
         for claim, fix in NOT_LAW:
             with self.subTest(claim=claim):
@@ -290,30 +238,6 @@ class NotLawSiteTest(unittest.TestCase):
                 self.assertEqual(page.returncode, 0, page.stdout + page.stderr)
                 self.assertEqual(warnings_in(page.stdout), not_law("dek 0", fix))
                 self.assertEqual(stage.publish.privacy.review_notes([("stage F1 text", claim)], gated), not_law("stage F1 text", fix))
-                manifest = json.loads(json.dumps(guard.NewsletterAndSiteSurfaceTest.MANIFEST))
-                manifest["findings"][0]["summary"] = claim
-                draft = build_draft(manifest)
-                self.assertEqual(draft["counts"]["findings"], 1)
-                self.assertTrue(draft["review_flags"])
-                self.assertTrue(all(n.endswith("wording advisory (not-law). Fix: " + fix) for n in draft["review_flags"]))
-                with tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp) / "campaign"
-                    shutil.copytree(ROOT / "examples" / "fictional-campaign", root)
-                    path = next((root / "content" / "findings").glob("*.json"))
-                    doc = json.loads(path.read_text())
-                    doc["summary"] = claim
-                    path.write_text(json.dumps(doc))
-                    before = path.read_bytes()
-                    self.assertEqual(cli._site_claim_notes(root), not_law("findings/" + doc["slug"], fix))
-                    self.assertEqual(social.build_social(root)["written"], [doc["slug"]])
-                    # content-check's inherited wording boundary scans FAQ answers, not finding summaries.
-                    (root / "content" / "faq.json").write_text(json.dumps({"schema_version": 1, "entries": [
-                        {"question": "What does the source say?", "answer_md": claim}]}))
-                    done = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "content-check", "--directory", str(root)],
-                                          cwd=ROOT, capture_output=True, text=True, timeout=120)
-                    self.assertEqual((done.returncode, done.stdout), (0, "content/: 0 problem(s)\nlaw package us-ca: draft\n"))
-                    self.assertEqual(done.stderr.splitlines(), not_law("faq.json.entries[0].answer_md", fix))
-                    self.assertEqual(path.read_bytes(), before)
 
 
 class NotLawDeadlinesTest(unittest.TestCase):

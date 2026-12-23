@@ -8,17 +8,16 @@ stable text; every timestamp is ISO-8601 UTC; every hash is lowercase hex SHA-25
 
 | Path | Owner | Purpose |
 | --- | --- | --- |
-| `campaign_tool/` | Python engine | CLI, records pipeline, kit generation, site build, digest, outbox |
+| `campaign_tool/` | Python engine | CLI, records pipeline, digest, outbox |
 | `jurisdictions/<country>-<state>/package.json` | Law packages | Reviewed rules as data (`schemas/law-package.schema.json`) |
 | `data/agencies/<country>-<state>.json` | Agency seeds | Discovery seed per state (`schemas/agency-seed.schema.json`) |
 | `schemas/*.schema.json` | Everyone | JSON Schema for every cross-boundary document |
 
 ## Identities
 
-- `campaign_id`: `cmp_` + 32 hex, minted once by `init` in `private/campaign-id.json`; it binds review receipts.
 - `agency_id`: `<state>-<slug>` from the seed (`ca-san-luis-obispo-county-sheriff`).
-- `object_sha256`: the original bytes' hash; `receipt_id`: sha256 of `[source_id, object_sha256]` (matches `cli.ingest`).
-- `finding_id`: `fnd_` + 12 hex from `finding new`; any id of 1 to 64 letters, digits, `_` or `-` is accepted.
+- `object_sha256`: the original bytes' hash; `receipt_id`: sha256 of `[source_id, object_sha256]`.
+- `finding_id`: any id of 1 to 64 letters, digits, `_` or `-` is accepted.
 
 ## Law package (`schemas/law-package.schema.json`)
 
@@ -54,7 +53,7 @@ stable text; every timestamp is ISO-8601 UTC; every hash is lowercase hex SHA-25
 Python: `campaign_tool.law.load_package(jurisdiction) -> dict` (validates, raises `ValueError`),
 `campaign_tool.law.rules_in_force(package, event_date) -> list`,
 `campaign_tool.law.deadline(package, sent_date, extension=False) -> date`.
-A package with `status: draft` can preview but `doctor` reports `reviewed_law_package: false`.
+A package with `status: draft` can be previewed; it is not a reviewed one.
 
 ## Agency seed (`schemas/agency-seed.schema.json`)
 
@@ -75,9 +74,7 @@ A package with `status: draft` can preview but `doctor` reports `reviewed_law_pa
 }
 ```
 
-Python: `campaign_tool.discovery.locate(query) -> Location` (county_fips, county_name, state, place_fips, place_name; offline seed first, Census geocoder only with `--online`),
-`campaign_tool.discovery.agencies_for(location, seed) -> list[Agency]`.
-`campaign_tool kit --directory D [--online]` writes `kit/agencies.json`, `kit/requests/<agency_id>.md`, `kit/summary.json`, `kit/law.json` and never sends anything.
+Python: `campaign_tool.discovery.load_seed(...)` reads and checks the list.
 
 ## Privacy tiers
 

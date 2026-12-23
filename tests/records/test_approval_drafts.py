@@ -110,11 +110,13 @@ class RendererTests(Base):
         self.assertIn("[EDIT ME: date the request was sent]", out[sha(2)][1])  # nothing invented
         self.assertIn("request for reconsideration", out[sha(2)][1])
 
-    def test_denial_reuses_existing_template_constants(self):
+    def test_denial_keeps_its_wording(self):
         body = dt.render(item(2, "denial"))[1]
-        self.assertIn(dt.ASK_REST, body)
         self.assertIn("Send the parts of the requested records that are not exempt", body)
         self.assertIn("Draft only. Not legal advice.", body)
+        self.assertRegex(body, "\\n# Denial reply draft: [^\n]+\n\nDRAFT \u2014 NOT SENT. Review before sending it yourself.\n")
+        self.assertIn("\n3. Explain the denial in writing.\n", body)
+        self.assertIn("For each record or category withheld that the reasons above do not cover, tell us which exemption or other legal basis the agency relied on.", body)
 
     def test_malformed_sources_are_refused(self):
         bad = item(1, "denial")

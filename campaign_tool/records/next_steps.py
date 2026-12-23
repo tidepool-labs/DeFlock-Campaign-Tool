@@ -18,20 +18,14 @@ from pathlib import Path
 from .. import content, legal_claims, privacy_patterns
 from . import approval_queue, draft_templates
 
-# platform: (limit, character rule, link length or None = the link's own length)
-PLATFORMS = {"x": (280, "weighted", 23), "bluesky": (300, "codepoints", None), "mastodon": (500, "codepoints", 23)}
 _LINK = re.compile(r"https?://\S+")
 _LIGHT = ((0, 4351), (8192, 8205), (8208, 8223), (8242, 8247))  # X weighs these code points 1, all others 2
 
 
-def post_length(text, platform):
-    """Length of ``text`` by ``platform``'s own count (links fixed or full; X weighted)."""
-    _, rule, link_length = PLATFORMS[platform]
-    links = _LINK.findall(text)
+def post_length(text):
+    """Length of ``text`` as X counts it: any link 23, a wide letter 2."""
     rest = "".join(_LINK.split(text))
-    weight = len(rest) if rule == "codepoints" else sum(
-        1 if any(low <= ord(c) <= high for low, high in _LIGHT) else 2 for c in rest)
-    return weight + sum(link_length or len(link) for link in links)
+    return 23 * len(_LINK.findall(text)) + sum(1 if any(low <= ord(c) <= high for low, high in _LIGHT) else 2 for c in rest)
 
 
 SCHEMA = "records-gap-proposals-v1"
@@ -164,7 +158,7 @@ def _social(name, group, base_url, arrived=True):
     """-> (text|None, diagnostic|None). Longer variants are tried first; a variant that trips the privacy lint is skipped."""
     refused = None
     for text in _social_text(name, group, base_url, arrived):
-        if post_length(text, "x") > 280:
+        if post_length(text) > 280:
             continue
         found = privacy_patterns.categories(text)
         if found:

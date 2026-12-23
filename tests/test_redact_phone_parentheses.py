@@ -9,7 +9,6 @@ from campaign_tool.digest.build import build_digest, redact_units
 from campaign_tool.digest.model import ModelConfig
 from campaign_tool.digest.model_input import ModelSources
 from campaign_tool.digest.redact import PATTERNS, Redactor, redact
-from campaign_tool.finding_updates import UpdateError, validate_update_note
 
 COMPACT = ["(805)555-0100", "(805)555.0100", "(805)555 0100", "+1(805)555-0100", "1(805)555-0100",
            "+1 (805)555-0100"]
@@ -108,16 +107,6 @@ class CompactPhoneTests(unittest.TestCase):
         self.assertEqual(payload["record_text"][0], source["record_text"][0])
         self.assertEqual(digest["redaction_counts"], {"PHONE": 3})
         self.assertEqual(units, before)
-
-    def test_finding_update_note_inherits_phone_refusal_without_echo(self):
-        for note in ("reached the office at (805)555-0100 afterwards", "reached +1(805)555-0100 afterwards"):
-            with self.subTest(note=note):
-                with self.assertRaises(UpdateError) as caught:
-                    validate_update_note(note, "update")
-                self.assertEqual(str(caught.exception), "update: update note contains private information")
-                self.assertNotIn("555", str(caught.exception))
-        ordinary = "the agency replied that records are retained for 30 days"
-        self.assertEqual(validate_update_note(ordinary, "update"), ordinary)
 
 
 if __name__ == "__main__":

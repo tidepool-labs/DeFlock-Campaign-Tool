@@ -681,7 +681,6 @@ Omit `--decisions-dir`. Keep `--access-config` and `--access-keys` whenever `--p
 For loopback-only use, omit all three public options. Keep the journal and its receipts on disk.
 Previously applied decisions remain in effect.
 
-
 ### Visible edits and approval (CONDRAFT-04)
 
 Save edit and Approve share the draft textarea and its `expected_revision`.

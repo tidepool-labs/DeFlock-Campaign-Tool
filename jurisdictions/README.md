@@ -34,16 +34,13 @@ labels and the review process are in [docs/LAW-PACKAGES.md](../docs/LAW-PACKAGES
 ## Draft versus reviewed
 
 `status: draft` means the package was authored from primary sources but has not
-been independently reviewed. The engine will load it, `campaign_tool.law show`
-will summarize it, and request drafts will carry a "Law package status: draft"
-line, but `doctor` reports `reviewed_law_package: false` and
-`law_package_status: draft`. Nothing derived from a draft package is a legal
-conclusion.
+been independently reviewed. The engine will load it, and `campaign_tool.law show`
+prints its status. Nothing derived from a draft package is a legal conclusion.
 
 `status: reviewed` requires at least one entry in `reviewed_by` and a
 `reviewed_at` date, and is set only by the review process in
 docs/LAW-PACKAGES.md, never by the author of the package in the same pull
-request. `doctor` then reports `reviewed_law_package: true`.
+request.
 
 Only the shipped California package exists today, and it is a draft. The engine
 does not model public holidays for `business` day types, and the statutory
@@ -59,7 +56,7 @@ computed date is a planning aid, not a determination.
 3. Add one rule per distinct duty. Record the effective date from the statute's
    history note, not from a secondary summary; set `effective_to` when a rule is
    repealed or superseded rather than deleting it.
-4. Build request scopes that mirror `templates/records-request.md` and cite the
+4. Build request scopes like those of `us-ca/package.json` and cite the
    rules each scope relies on.
 5. Run `python3 -B -m unittest tests.test_law tests.test_schema_files -v` and
    `python3 -m campaign_tool.law show <jurisdiction>`. Add package-specific

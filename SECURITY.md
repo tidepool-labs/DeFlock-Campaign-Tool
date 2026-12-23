@@ -11,7 +11,7 @@ repository Security tab. Otherwise open a minimal issue asking for a private con
 without disclosing the vulnerability details.
 
 Authentication of review issuers, encrypted backups and isolated
-document execution are planned, not provided by the offline prototype.
+document execution are planned, not provided.
 
-Backups are integrity-checked by `verify`; tamper detection
-needs the `manifest_sha256` printed at export, kept apart from the archive.
+Backups of the Flock store are integrity-checked by `tools/flock_backup.py verify`; tamper detection
+needs the `manifest_sha256` printed by `create`, kept apart from the archive.

@@ -1,9 +1,11 @@
 import json
+import os
 import struct
 import subprocess
 import sys
 import tempfile
 import textwrap
+import tracemalloc
 import unittest
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timedelta, timezone
@@ -63,6 +65,62 @@ class InstagramDraftTests(unittest.TestCase):
         for part in ("Cedar City Council", "Item 4", "How to comment:", "Deadline:"):
             self.assertIn(part, preview)
         self.assertFalse((self.root / "public").exists())
+
+    def test_input_file_and_times_are_read_strictly(self):
+        good = self.root / "good.json"
+        data = json.dumps(self.manifest).encode()
+        good.write_bytes(data.ljust(social_instagram.MAX_JSON_BYTES))  # exactly the limit
+        link, twice, big, pipe = (self.root / f"{name}.json" for name in ("link", "twice", "big", "pipe"))
+        link.symlink_to(good)
+        twice.write_bytes(b'{"brand": "Hidden", ' + data[1:])
+        big.write_bytes(data.ljust(social_instagram.MAX_JSON_BYTES + 1))
+        os.mkfifo(pipe)
+        idle = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "social-instagram", "--directory", str(self.root),
+                               "--input", str(pipe), "--batch", "strict"], capture_output=True, text=True, timeout=20)
+        self.assertIn("bounded, unambiguous JSON file", idle.stderr)  # a pipe nobody writes to is refused, not waited for
+        writer = os.open(pipe, os.O_RDWR)
+        self.addCleanup(os.close, writer)
+        os.write(writer, data)  # and one that holds a good document is no regular file
+        for path in (link, twice, big, pipe, self.root):
+            with self.subTest(path=path.name), self.assertRaisesRegex(ValueError, "bounded, unambiguous JSON file"):
+                social_instagram.build_instagram(self.root, path, "strict")
+        for batch in ("strict", "second"):  # the folder kit/instagram of an earlier batch is used again
+            self.assertEqual(social_instagram.build_instagram(self.root, good, batch), 4)
+        for value in ("2027-01-05T18:00:00", "2027-01-05 18:00:00Z", "2027-01-05T18:00Z", "2027-01-05T18:00:00+15:00",
+                      "2027-01-05T18:00:00+14:30", "2027-01-05T18:00:00+05:60", "2027-01-05T18:00:00+0530",
+                      "2027-01-05T18:00:00Z.", "2027-02-30T18:00:00Z", "0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00", None):
+            with self.subTest(value=value):
+                self.assertIsNone(social_instagram.parse_moment(value))
+        for value in ("2027-01-05T18:00:00+14:00", "2027-01-05T18:00:00+05:30", "2027-01-05T18:00:00-08:00"):
+            self.assertEqual(social_instagram.parse_moment(value), datetime.fromisoformat(value))
+
+    def test_a_huge_input_is_refused_without_loading_it(self):
+        huge = self.root / "huge.json"
+        with huge.open("wb") as stream:
+            stream.truncate(16 * social_instagram.MAX_JSON_BYTES)  # takes no room on the disk
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        with self.assertRaisesRegex(ValueError, "bounded, unambiguous JSON file"):
+            social_instagram.build_instagram(self.root, huge, "strict")
+        self.assertLess(tracemalloc.get_traced_memory()[1], 4 * social_instagram.MAX_JSON_BYTES)
+
+    def test_moved_helpers_keep_their_refusals(self):
+        self.assertEqual(social_instagram._copy({"k": "Cedar"}, "k", "x", 5), "Cedar")
+        for bad in ("", " Ceda", "Ceda ", "C\ndar", "a<b", "a>b", "a\u200bb", "Cedar!", None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                social_instagram._copy({"k": bad}, "k", "x", 5)
+        outside = self.root / "outside"
+        outside.mkdir()
+        (self.root / "link").symlink_to(outside)
+        (self.root / "file").write_text("x", encoding="utf-8")
+        for name in ("link", "file"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                social_instagram._kit_folder(self.root / name)
+        target = self.root / "outside" / "card.txt"
+        target.write_text("old", encoding="utf-8")
+        with mock.patch.object(social_instagram.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+            social_instagram._write_text(target, "new")
+        self.assertEqual(([p.name for p in outside.iterdir()], target.read_text(encoding="utf-8")), (["card.txt"], "old"))
 
     def test_a_headline_number_keeps_its_time_unit(self):
         stat, now = self.manifest["drafts"][0], datetime.now(timezone.utc)

@@ -173,46 +173,6 @@ class LawFunctionTests(unittest.TestCase):
         self.assertIn(expired["rules"][0]["rule_id"],
                       {r["rule_id"] for r in law.rules_in_force(expired, "2020-01-01")})
 
-    def test_request_scope_lookup(self):
-        self.assertEqual(law.request_scope(self.package, "audit-logs")["scope_id"], "audit-logs")
-        with self.assertRaises(ValueError):
-            law.request_scope(self.package, "no-such-scope")
-
-    def test_render_request_contains_citation_items_and_no_angle_brackets(self):
-        scope = law.request_scope(self.package, "policies")
-        text = law.render_request(
-            self.package, "policies", "Synthetic County Sheriff's Office",
-            "Public Records Custodian", ("2025-01-01", date(2025, 6, 30)),
-            "USD 50", "Synthetic Requester\nsynthetic@example.invalid")
-        self.assertIn(self.package["records_law"]["citation"], text)
-        self.assertIn("California Public Records Act", text)
-        for item in scope["items"]:
-            self.assertIn("- " + item, text)
-        self.assertIn("2025-01-01 through 2025-06-30", text)
-        self.assertIn("USD 50", text)
-        self.assertIn("DRAFT ONLY", text)
-        self.assertIn("Law package status: draft", text)
-        self.assertNotIn("<", text)
-        self.assertNotIn(">", text)
-        # No unfilled template placeholders survive.
-        self.assertNotIn("[official records custodian]", text)
-        self.assertNotIn("[agency]", text)
-        self.assertNotIn("[explicit approved cap]", text)
-
-    def test_render_request_rejects_markup_and_bad_ranges(self):
-        args = ["Synthetic Agency", "Custodian", "2025", "USD 10", "Requester"]
-        for index in range(len(args)):
-            hostile = list(args)
-            hostile[index] = "<script>alert(1)</script>"
-            with self.subTest(field=index):
-                with self.assertRaises(ValueError):
-                    law.render_request(self.package, "agreements", *hostile)
-        with self.assertRaises(ValueError):
-            law.render_request(self.package, "agreements", "A", "B",
-                               ("2025-06-30", "2025-01-01"), "USD 10", "R")
-        with self.assertRaises(ValueError):
-            law.render_request(self.package, "agreements", "", "B", "2025", "USD 10", "R")
-
 
 class LoadPackageValidationTests(unittest.TestCase):
     def setUp(self):
@@ -333,23 +293,6 @@ class LawCliTests(unittest.TestCase):
         self.assertIn("holidays are not modeled", summary["note"])
         missing = self.run_python("-m", "campaign_tool.law", "show", "us-zz", returncode=1)
         self.assertIn("Stopped:", missing.stderr)
-
-    def test_doctor_reports_draft_for_california_and_missing_elsewhere(self):
-        with tempfile.TemporaryDirectory(prefix="synthetic-doctor-") as temporary:
-            for state, expected in (("CA", "draft"), ("WY", "missing")):
-                root = Path(temporary) / state
-                self.run_python("-m", "campaign_tool", "init", "--directory", str(root),
-                                "--name", "Synthetic", "--county", "Synthetic", "--state", state)
-                report = json.loads(self.run_python(
-                    "-m", "campaign_tool", "doctor", "--directory", str(root)).stdout)
-                self.assertIs(report["reviewed_law_package"], False)
-                self.assertEqual(report["law_package_status"], expected)
-                self.assertNotIn("law_package_error", report)
-                for key in ("config_readable", "jurisdiction_verified", "public_deployment_checked",
-                            "newsletter_checked", "safe_to_send_automatically",
-                            "production_ready", "next_actions"):
-                    self.assertIn(key, report)
-
 
 if __name__ == "__main__":
     unittest.main()

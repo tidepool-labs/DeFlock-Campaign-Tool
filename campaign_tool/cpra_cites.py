@@ -7,9 +7,6 @@ nothing about the existence, applicability or present counterpart of a section.
 import re
 from decimal import Decimal
 
-FORMER_CPRA_NOTE = ("The response cites a section number from before the Public Records Act was renumbered on "
-                    "2023-01-01; this reply asks the agency to name the current section.")
-CURRENT_CPRA_ASK = "Please identify the current section of the Public Records Act on which the agency relies."
 
 _CITES = re.compile(
     r"(?<![\w.$,])(?:(?P<government>(?:Government|Gov\.?)\s+Code\b)\s*"

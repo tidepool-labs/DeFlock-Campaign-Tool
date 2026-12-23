@@ -1,6 +1,9 @@
 """Render a private Instagram review batch from organizer-reviewed, public inputs."""
+import json
+import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -11,11 +14,72 @@ from textwrap import wrap
 from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
-from .content import SLUG, _https
-from .content_events import _line, _read_bounded_json, parse_moment
-from .kit import _kit_folder, _write_text
+from .content import MAX_JSON_BYTES, SLUG, _https
 from .legal_claims import legal_claims
 from .privacy_patterns import refusal
+
+
+def _kit_folder(path):
+    if os.path.islink(path):
+        raise ValueError(f"{path.name}/ must not be a symlink")
+    if path.exists() and not path.is_dir():
+        raise ValueError(f"{path.name}/ is not a folder")
+    path.mkdir(mode=0o700, exist_ok=True)
+
+
+def _write_text(path, text):
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        os.unlink(temp)
+        raise
+
+
+MAX_OFFSET_HOURS = 14
+TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(Z|[+-]\d{2}:\d{2})", re.ASCII)
+
+
+def parse_moment(value):
+    """The aware ``datetime`` of a strict ``YYYY-MM-DDTHH:MM:SS(Z|±HH:MM)`` string, or None when it is anything else."""
+    match = TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        return None
+    zone = match.group(2)
+    if zone != "Z":
+        hours, minutes = int(zone[1:3]), int(zone[4:6])
+        if minutes > 59 or hours > MAX_OFFSET_HOURS or (hours == MAX_OFFSET_HOURS and minutes):
+            return None
+    try:
+        moment = datetime.fromisoformat(match.group(1) + ("+00:00" if zone == "Z" else zone))
+        moment.astimezone(timezone.utc)  # refuse instants outside the UTC range: _moment converts to Pacific time
+    except (ValueError, OverflowError):
+        return None
+    return moment
+
+
+def _no_repeated_keys(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("repeated key")
+    return found
+
+
+def _read_bounded_json(path):
+    """The JSON of one regular file of at most ``MAX_JSON_BYTES``; build_instagram words every refusal the same way."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        with open(fd, "rb", closefd=False) as stream:
+            data = stream.read(MAX_JSON_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_JSON_BYTES:
+        raise ValueError("file too large")
+    return json.loads(data.decode("utf-8"), object_pairs_hook=_no_repeated_keys)
 
 
 SOURCE = ("source", "source_date", "url")
@@ -35,7 +99,8 @@ def _fields(row, names, label):
 
 def _copy(row, key, label, limit):
     value = row[key]
-    if not _line(value, limit) or not value.isprintable():
+    if (not isinstance(value, str) or not 1 <= len(value) <= limit or value != value.strip()
+            or "<" in value or ">" in value or not value.isprintable()):
         raise ValueError(f"{label}.{key}: expected a nonempty single line of text (max {limit})")
     if problem := refusal(f"{label}.{key}", value):
         raise ValueError(problem)
@@ -260,8 +325,8 @@ def build_instagram(root, input_path, batch, *, png=False, now=None):
         images = {f"{draft[0]}-{fmt}.png": _png(browser, _svg(brand, draft, height, FOOTERS[fmt]), height)
                   for draft in drafts for fmt, height in FORMATS.items()}
     parent = Path(root) / "kit" / "instagram"
-    _kit_folder(parent.parent, mode=0o700)
-    _kit_folder(parent, mode=0o700)
+    _kit_folder(parent.parent)
+    _kit_folder(parent)
     output = parent / batch
     try:
         output.mkdir(mode=0o700)

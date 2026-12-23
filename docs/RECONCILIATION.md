@@ -1,6 +1,6 @@
 # Stack A / Stack B reconciliation
 
-Historical milestone text: the plan of 2026-09-30. Stack A's hosted part (`workers/`, `runner/`) was removed on 2026-12-21; see [STATUS.md](STATUS.md#hosted-version-removed-g-2026-12-21).
+Historical milestone text: the plan of 2026-09-30. Stack A's hosted part (`workers/`, `runner/`) and its starter kit (`kit.py`, `site.py`, `newsletter/`, `backup.py`, `review.py`, `meetings.py` and most of `cli.py`) were removed in December 2026; see [STATUS.md](STATUS.md#hosted-version-removed-g-2026-12-21).
 
 Status 2026-09-30 (evening): Stack A's foundation (#30, #37, #31, #32) is merged to `main` @ f40227a.
 Before merging, WP0, WP1, WP2 and WP6 were merged in simulation on top of it: no conflicts, and 815 tests

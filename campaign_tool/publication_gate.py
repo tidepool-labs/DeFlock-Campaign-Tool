@@ -82,7 +82,7 @@ def assert_publishable(artefact_id, content_hash, approvals, flags=()):
 
 
 def content_digest(obj):
-    """Same sha256 as campaign_tool.review.content_hash, kept here so the gate stays dependency-free."""
+    """The sha256 a person records with an approval: sorted keys, no spaces, ASCII. A recorded approval depends on it staying so."""
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
                                      allow_nan=False).encode()).hexdigest()
 

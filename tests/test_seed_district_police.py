@@ -1,4 +1,4 @@
-"""DF1422-01: special-district police are seeded as kind district_police and reach a kit only via --include.
+"""DF1422-01: special-district police are seeded as kind district_police.
 
 Synthetic temporary campaigns only; no network; nothing is sent.
 """
@@ -6,7 +6,6 @@ import copy
 import json
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / "tools"))
 import build_agency_seed  # noqa: E402
-from campaign_tool import discovery, kit, law  # noqa: E402
+from campaign_tool import discovery, law  # noqa: E402
 
 BART = "San Francisco Bay Area Rapid Transit District Police Department"
 EBRPD = "East Bay Regional Park District Police Department"
@@ -25,19 +24,6 @@ SEED_FILES = (REPO_ROOT / "data" / "agencies" / "us-ca.json",
 NOT_LISTED = ("Sacramento Regional Transit District", "Santa Clara Valley Transportation Authority",
               "Los Angeles County Metropolitan Transportation Authority", "Oxnard Harbor District",
               "Port San Luis Harbor District", "Golden Gate Bridge, Highway and Transportation District")
-
-
-def init(root, county):
-    args = [sys.executable, "-B", "-m", "campaign_tool", "init", "--directory", str(root),
-            "--name", "Synthetic Campaign", "--county", county, "--state", "CA"]
-    result = subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    return root
-
-
-def kit_files(root):
-    base = root / "kit"
-    return {str(p.relative_to(base)): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()}
 
 
 def district(entries):
@@ -196,133 +182,9 @@ class SeedTests(unittest.TestCase):
         districts = {d for _f, d, _n, _k in build_agency_seed.DISTRICT_POLICE}
         self.assertIn(f"({len(build_agency_seed.DISTRICT_POLICE)} entries for {len(districts)} districts", flat)
         self.assertIn("from the `DISTRICT_POLICE` table", flat)
-        self.assertIn("`--include district_police`", doc)
         self.assertIn("one entry per county it serves", flat)
         self.assertIn("contracts with a sheriff or a city police department", flat)
         self.assertIn("Still unseeded:", doc)
-        self.assertIn("`ccd_police`, `school_police` and `district_police`", flat)
-
-
-class DiscoveryTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.seed = discovery.load_seed("us-ca")
-
-    def names(self, query, include):
-        location = discovery.locate(query, "CA", self.seed)
-        return [a["name"] for a in discovery.agencies_for(location, self.seed, include)]
-
-    def test_default_include_never_lists_district_police(self):
-        self.assertNotIn("district_police", discovery.DEFAULT_INCLUDE)
-        self.assertEqual(discovery.OPT_IN_KINDS, ("campus_police", "ccd_police", "school_police", "district_police", "fusion_center"))
-        self.assertIn("district_police", discovery.LAW_ENFORCEMENT_KINDS)
-        self.assertIn("district_police", discovery.COUNTY_KINDS)
-        for query in ("Alameda County", "San Diego County", "Los Angeles County", "Oakland"):
-            location = discovery.locate(query, "CA", self.seed)
-            self.assertEqual(district(discovery.agencies_for(location, self.seed)), [], query)
-
-    def test_opt_in_lists_after_school_and_all_four_together_in_order(self):
-        self.assertEqual(self.names("Alameda County", ("sheriff", "district_police")),
-                         ["Alameda County Sheriff's Office", BART, EBRPD])
-        kinds = [a["kind"] for a in discovery.agencies_for(
-            discovery.locate("San Diego County", "CA", self.seed), self.seed,
-            ("campus_police", "ccd_police", "school_police", "district_police"))]
-        self.assertEqual(kinds, sorted(kinds, key=("campus_police", "ccd_police", "school_police", "district_police").index))
-        self.assertEqual(kinds[-1], "district_police")
-        self.assertEqual(kinds.count("district_police"), 1)
-        reversed_kinds = [a["kind"] for a in discovery.agencies_for(
-            discovery.locate("San Diego County", "CA", self.seed), self.seed,
-            ("district_police", "school_police", "ccd_police", "campus_police"))]
-        self.assertEqual(reversed_kinds, sorted(reversed_kinds, key=("district_police", "school_police", "ccd_police",
-                                                                      "campus_police").index))
-        self.assertEqual(reversed_kinds[0], "district_police")
-        city = discovery.agencies_for(discovery.locate("Oakland", "CA", self.seed), self.seed,
-                                      ("police", "sheriff", "district_police"))
-        self.assertEqual([a["kind"] for a in city][-2:], ["district_police", "district_police"])
-        self.assertEqual(self.names("Alpine County", ("district_police",)), [])
-
-    def test_each_county_of_a_multi_county_district_sees_only_its_own_entry(self):
-        for county, suffix in (("Alameda County", "alameda"), ("Contra Costa County", "contra-costa"),
-                               ("San Mateo County", "san-mateo"), ("Santa Clara County", "santa-clara")):
-            location = discovery.locate(county, "CA", self.seed)
-            bart = [a for a in discovery.agencies_for(location, self.seed, ("district_police",))
-                    if a["name"] == BART]
-            self.assertEqual([a["agency_id"] for a in bart],
-                             [f"ca-san-francisco-bay-area-rapid-transit-district-police-{suffix}"], county)
-
-    def test_unknown_kind_typo_names_allowed_kinds(self):
-        location = discovery.locate("Alameda County", "CA", self.seed)
-        for typo in ("district", "District_Police", "district-police"):
-            with self.subTest(typo=typo), self.assertRaises(ValueError) as caught:
-                discovery.agencies_for(location, self.seed, ("sheriff", typo))
-            self.assertIn(f"Unknown agency kind(s) ['{typo}']", str(caught.exception))
-            self.assertIn("'district_police'", str(caught.exception))
-
-
-class KitTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-district-kit-")
-        self.addCleanup(temporary.cleanup)
-        self.tmp = Path(temporary.name)
-
-    def run_kit(self, root, *include):
-        args = [sys.executable, "-B", "-m", "campaign_tool", "kit", "--directory", str(root)]
-        for kind in include:
-            args += ["--include", kind]
-        return subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=60)
-
-    def test_default_kit_byte_identical_to_seed_without_district_rows(self):
-        with mock.patch.object(build_agency_seed, "DISTRICT_POLICE", []):
-            main_like = build_agency_seed.build(build_agency_seed.load_overlay())
-        branch = discovery.load_seed("us-ca")
-        stripped = json.loads(json.dumps(branch))
-        for county in stripped["counties"]:
-            county["agencies"] = [a for a in county["agencies"] if a["kind"] != "district_police"]
-        self.assertEqual(stripped, main_like)  # district rows are the only seed change
-        outputs = []
-        for name, seed in (("main", main_like), ("branch", None)):
-            root = init(self.tmp / name / "campaign", "Alameda")
-            summary = kit.build_kit(root, seed=seed)
-            outputs.append((summary, kit_files(root)))
-        (main_summary, main_files), (summary, files) = outputs
-        self.assertEqual(summary, main_summary)
-        self.assertEqual(sorted(files), sorted(main_files))
-        self.assertGreater(len(files), 5)
-        self.assertEqual([p for p in files if files[p] != main_files[p]], [])
-        joined = b"".join(files.values()).lower()
-        self.assertNotIn(b"rapid transit district", joined)
-        self.assertNotIn(b"east bay regional park district", joined)
-
-    def test_cli_include_district_police_lists_unverified_after_other_opt_ins(self):
-        root = init(self.tmp / "campaign", "San Diego")
-        result = self.run_kit(root, "campus_police", "ccd_police", "school_police", "district_police")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        agencies = json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-        kinds = [a["kind"] for a in agencies]
-        self.assertEqual(kinds, sorted(kinds, key=("campus_police", "ccd_police", "school_police", "district_police").index))
-        self.assertEqual(kinds.count("district_police"), 1)
-        for entry in agencies:
-            self.assertIs(entry["verified"], False)
-            self.assertIsNone(entry["records_email"])
-        requests = {p.name for p in (root / "kit" / "requests").glob("*.md")}
-        self.assertIn("ca-san-diego-unified-port-district-police.md", requests)
-
-    def test_cli_include_only_district_police_and_unknown_kind_refused(self):
-        root = init(self.tmp / "campaign", "Alameda")
-        result = self.run_kit(root, "district_police")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        agencies = json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-        self.assertEqual([a["name"] for a in agencies], [BART, EBRPD])
-        self.assertEqual([a["agency_id"] for a in agencies],
-                         ["ca-san-francisco-bay-area-rapid-transit-district-police-alameda",
-                          "ca-east-bay-regional-park-district-police-alameda"])
-        refused = self.run_kit(root, "district")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("district_police", refused.stdout + refused.stderr)
-        self.assertNotIn("Traceback", refused.stderr)
-        helped = subprocess.run([sys.executable, "-B", "-m", "campaign_tool", "kit", "--help"], cwd=REPO_ROOT,
-                                capture_output=True, text=True, timeout=30)
-        self.assertRegex(" ".join(helped.stdout.split()), r"district_police \(opt-in\)")
 
 
 if __name__ == "__main__":

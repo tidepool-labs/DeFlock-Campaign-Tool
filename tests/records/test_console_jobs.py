@@ -11,9 +11,7 @@ from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import Base
 from tests.records.test_console_copy import banned_words, visible_text
 
-UNITS = ["deflock-backup.timer", "deflock-deadlines.timer", "deflock-reconcile.timer",
-         "deflock-run-report-review.timer", "deflock-site-build.timer", "deflock-stale-check.timer",
-         "records-analysis.timer", "records-arrival.path", "records-backup-check.timer",
+UNITS = ["records-analysis.timer", "records-arrival.path", "records-backup-check.timer",
          "records-console-check.timer", "records-health.timer", "records-run.timer"]
 
 
@@ -55,8 +53,8 @@ class JobsUnit(unittest.TestCase):
         self.assertEqual(cj.discover("/nonexistent-deploy-root"), [])
 
     def test_healthy(self):
-        row = cj.inspect("deflock-backup.timer", fake({"deflock-backup.timer": timer(Unit="deflock-backup.service"),
-                                                      "deflock-backup.service": service()}))
+        row = cj.inspect("records-backup-check.timer", fake({"records-backup-check.timer": timer(Unit="records-backup-check.service"),
+                                                      "records-backup-check.service": service()}))
         self.assertEqual(row["state"], "ok")
         self.assertIn("03:00:12", row["last_trigger"])
         self.assertIn("Next", "Next " + row["next_run"])
@@ -212,19 +210,19 @@ class JobsUnit(unittest.TestCase):
         runner = fake({"records-run.timer": timer(), "records-run.service": service(),
                        "records-health.timer": timer(),
                        "records-health.service": service(Result="exit-code", ExecMainStatus="1"),
-                       "deflock-backup.timer": timer(UnitFileState="disabled"), "deflock-backup.service": service()})
+                       "records-backup-check.timer": timer(UnitFileState="disabled"), "records-backup-check.service": service()})
         github = {"state": "ok", "reason": "", "rows": [
             {"workflow": "check", "state": "ok", "text": "success", "when": "2026-11-07T01:00:00Z"},
             {"workflow": "camera-source-review", "state": "unknown", "text": "no run found", "when": ""},
             {"workflow": "production", "state": "failed", "text": "failure", "when": "2026-11-06T01:00:00Z"}]}
-        page = cj.render(["records-run.timer", "records-health.timer", "records-arrival.path", "deflock-backup.timer"],
+        page = cj.render(["records-run.timer", "records-health.timer", "records-arrival.path", "records-backup-check.timer"],
                          runner, github)
         self.assertEqual(banned_words(page), [])
         self.assertNotIn('class="task-primary"', page)  # nothing to do here but read
         self.assertEqual(visible_text(page[page.index("<main"):]).strip(), (
             "Jobs Each job that runs on its own, and how it went last time. Nothing here starts or stops a job. "
-            "5 things need a look Jobs that need a look are listed first. Daily backup · Turned off Last ran Nov 7, "
-            "3:00 AM · Next Nov 8, 3:00 AM New mail trigger · Not set up System health check · Failed last time Last "
+            "5 things need a look Jobs that need a look are listed first. New mail trigger · Not set up Records backup · "
+            "Turned off Last ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM System health check · Failed last time Last "
             "ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Scheduled update · Worked last time Last ran Nov 7, 3:00 AM · "
             "Next Nov 8, 3:00 AM Website and code checks Check · Passed Last checked Nov 6, 5:00 PM Camera source "
             "review · Not known No check found Production · Failed Last checked Nov 5, 5:00 PM"))
@@ -249,17 +247,17 @@ class JobsUnit(unittest.TestCase):
     def test_jobs_not_set_up_share_one_line(self):
         runner = fake({"records-run.timer": timer(), "records-run.service": service(), "records-health.timer": timer(),
                        "records-health.service": service(Result="exit-code", ExecMainStatus="1")})
-        units = ["deflock-site-build.timer", "records-run.timer", "deflock-backup.timer", "records-health.timer",
-                 "deflock-deadlines.timer"]
+        units = ["records-analysis.timer", "records-run.timer", "records-backup-check.timer", "records-health.timer",
+                 "records-console-check.timer"]
         page = cj.render(units, runner)
         shown = visible_text(page[page.index("<main"):page.index("Website and code checks")])
         self.assertIn("2 things need a look Jobs that need a look are listed first. System health check · Failed last "
-                      "time Last ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Not set up · Daily backup, Deadline check and "
-                      "Website build Scheduled update · Worked last time", shown)
+                      "time Last ran Nov 7, 3:00 AM · Next Nov 8, 3:00 AM Not set up · Console health check, "
+                      "Document analysis and Records backup Scheduled update · Worked last time", shown)
         self.assertEqual(page.count("NOT INSTALLED"), 3)  # Technical details: still one row per job
         self.assertEqual(banned_words(page), [])
-        one = visible_text(cj.render(["records-run.timer", "deflock-backup.timer"], runner))
-        self.assertIn("1 thing needs a look Jobs that need a look are listed first. Daily backup · Not set up", one)
+        one = visible_text(cj.render(["records-run.timer", "records-backup-check.timer"], runner))
+        self.assertIn("1 thing needs a look Jobs that need a look are listed first. Records backup · Not set up", one)
         self.assertNotIn("Not set up ·", one)  # one job keeps its own line
 
 

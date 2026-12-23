@@ -29,7 +29,7 @@ APPLICATION_PRELOADED = sorted(name for name in sys.modules if name.split(".")[0
 from campaign_tool.records.gates import safe_output  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
-FIXTURE = REPO / "tests" / "fixtures" / "review-cases.json"
+FIXTURE = REPO / "tests" / "fixtures" / "meeting-keyword-parity.json"
 ARTIFACT_ENV = "FC7_REPORT_CLOSE_ARTIFACT_ROOT"
 TEMPORARY_PREFIX = ".records-report-"
 SYNTHETIC_TOKEN = "synthetic"

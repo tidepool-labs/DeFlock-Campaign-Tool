@@ -34,7 +34,7 @@ PDFs included, are recorded by URL and never fetched. Monitor items are leads, n
 
 - Digest: `python3 tools/flock_monitor.py digest --store STORE --date YYYY-MM-DD` writes
   `STORE/digest/<date>.md` (40 lines at most before any Leads section). Agencies by slug; items whose title or URL path match the shared
-  `campaign_tool.meetings.KEYWORDS` come first, marked `[ALPR: terms]`, and are never cut while an unmarked one shows.
+  `data/meeting-keywords.json` come first, marked `[ALPR: terms]`, and are never cut while an unmarked one shows.
   Under the store lock, each relevant item not yet in private `STORE/LEADS.csv` is added as `new` and listed once in
   a trailing `Leads (N new)` section (omitted when N is 0); a link first flagged on an earlier date is never listed again.
   `--unreachable-after N` (2..30, default 3) adds a last `Unreachable` section for pages whose last N logged scans were refused: an unreachable page is a reason to check the agency's site by hand; the monitor never retries or changes the watch list.

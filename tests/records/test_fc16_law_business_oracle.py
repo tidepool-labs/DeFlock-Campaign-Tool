@@ -19,7 +19,6 @@ import tempfile
 import unittest
 from unittest import mock
 from typing import cast
-import urllib.request
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / 'tests/fixtures/fc16_law_business_oracle/cases.json'
@@ -193,12 +192,6 @@ class BusinessOracleTests(unittest.TestCase):
                            'Confirm actual receipt', 'lawful extension notice', 'lateness conclusion'):
                 self.assertIn(phrase, summary['note'])
             self.assertEqual(summary['status'], 'draft')
-        with self.subTest(surface='draft'):
-            draft = self.law.render_request(package, 'synthetic', 'Synthetic Agency', 'Synthetic Custodian',
-                                            'Fictional interval', 'Synthetic cap', 'Synthetic Requester')
-            self.assertIn('DRAFT ONLY', draft)
-            self.assertIn('Law package status: draft', draft)
-            self.assertIn('This draft does not determine a statutory deadline.', draft)
         with self.subTest(surface='reminder_caveat'):
             for phrase in ('Provisional determination reminder', 'does not model delivery delay',
                            'Neither extension=True nor a returned date establishes legal timeliness'):

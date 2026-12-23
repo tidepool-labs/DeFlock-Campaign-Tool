@@ -143,7 +143,7 @@ def _config(project, issues):
             fields[key] = "present"
         else:
             _issue(issues, "READINESS_CAMPAIGN_FIELD_MISSING", "campaign." + key, "human",
-                   "add %s to P/campaign.json if this campaign needs it (docs/MULTI-CAMPAIGN.md), then " % key + _JSON % "campaign.json")
+                   "add %s to P/campaign.json if this campaign needs it (docs/RECORDS-CAMPAIGN-CONFIG.md), then " % key + _JSON % "campaign.json")
     return fields, config
 
 
