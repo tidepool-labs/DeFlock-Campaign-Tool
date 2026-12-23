@@ -158,6 +158,16 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(result["hits"][0]["severity"], 1)
         self.assertEqual(result["hits"][0]["observed_values_private"]["determination_due"], "2020-01-13")
 
+    def test_cpra_determination_needs_no_reminder_and_a_possible_date(self):
+        for made, counts in (("2020-01-09", (1, 0)), ("2019-12-31", (0, 1)), ("2020-01-11", (0, 1))):
+            with self.subTest(made=made):
+                values = fixture("cpra-deadline")
+                values[3]["as_of"] = "2020-01-10"
+                values[0][0]["fields"].update(determination_state="made", determination_at=made)
+                result = evaluate("cpra-deadline", *values)
+                self.assertEqual(result["hits"], [])
+                self.assertEqual(tuple(result["manifest"]["counts"][key] for key in ("evaluated", "blocked")), counts)
+
     def test_untyped_join_is_blocked(self):
         values = fixture("retention-over-policy")
         values[1][0]["status"] = "hinted"
@@ -201,6 +211,13 @@ class DetectorRepairTests(unittest.TestCase):
         values[0][0]["fields"].update(period_start="2020-01-07", period_end="2020-01-15",
                                       audit_dates=["2020-01-07"])
         self.assertEqual(evaluate("audit-gap", *values)["hits"], [])
+
+    def test_audit_long_before_the_first_due_date_does_not_cover_it(self):
+        values = fixture("audit-gap")
+        values[2]["entries"][0]["parameters"]["first_due"] = "2020-01-14"
+        values[0][0]["fields"]["audit_dates"] = ["2020-01-02"]
+        hit = evaluate("audit-gap", *values)["hits"][0]
+        self.assertEqual(hit["observed_values_private"]["missing_documentation_due_dates"], ["2020-01-14"])
 
     def test_audit_start_on_due_cannot_cover_next_due(self):
         values = fixture("audit-gap")
@@ -301,7 +318,7 @@ class DetectorRepairTests(unittest.TestCase):
 
     def test_supported_locator_values_preserved_exactly(self):
         for locator in ({"page": 1}, {"sheet": "synthetic-sheet", "row": 2},
-                        {"mime_traversal_index": 0}, {"mime_path": [0, 2, "body"]}):
+                        {"mime_traversal_index": 0}, {"mime_path": [0, 2, "body"]}, {"sheet": "x" * 1024}):
             with self.subTest(locator=locator):
                 values = fixture("retention-over-policy")
                 values[0][0]["locator"] = locator

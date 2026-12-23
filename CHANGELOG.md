@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Take out 16 offline tools that nobody ran: the `records.understanding` commands (document,
+  correspondence, policy, reconcile), three detector helpers, `records collect-reviews`,
+  `records batch-report` and five scripts that tried the engine on a test copy. Both records
+  commands now end as unknown. The last version with all of them is the tag
+  `archive-offline-tools-1222`.
 - Remove the offline starter kit: 73 commands of `python3 -m campaign_tool` end, and with them
   `campaign_tool.law impact`, `campaign_tool.law check` and `campaign_tool.newsletter`; `init` and `social-instagram`
   stay. The last version with the removed commands is the tag `archive-starter-1221`.

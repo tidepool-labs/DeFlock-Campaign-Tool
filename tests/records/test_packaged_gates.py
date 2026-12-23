@@ -8,8 +8,8 @@ import sys
 import tempfile
 import unittest
 
-from campaign_tool.records.gates.collect_reviews import extract_receipts
 from campaign_tool.records.gates.reconcile_coverage import reconcile
+from campaign_tool.records.gates.tests import test_gate
 
 
 class PackagedGateTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class PackagedGateTests(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_all_commands_have_help(self):
-        for cmd in ("validate-findings", "reconcile-coverage", "collect-reviews", "batch-report"):
+        for cmd in ("validate-findings", "reconcile-coverage"):
             with self.subTest(command=cmd):
                 result = self.cli(cmd, "--help")
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -44,6 +44,36 @@ class PackagedGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         for finding in json.loads(result.stdout)["findings"]:
             self.assertIn("duplicate finding_id", finding["blockers"])
+
+    def test_a_reviews_file_with_collection_errors_never_passes(self):
+        fixture = test_gate.ReviewGateTest("runTest")
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        findings, reviews = self.root / "findings.json", self.root / "reviews.json"
+        findings.write_text(json.dumps([fixture.f]))
+
+        def ask(value):
+            reviews.write_text(json.dumps(value))
+            result = self.cli("validate-findings", findings, "--reviews", reviews, "--check-files", "--require-ready")
+            return result.returncode, json.loads(result.stdout) if result.stdout else result.stderr.strip().split("\n")[-1]
+
+        passing = fixture.reviews()
+        for value in (passing, {"reviews": passing}, {"reviews": passing, "collection_errors": []}):
+            code, report = ask(value)
+            self.assertEqual((code, report["ready"], report["collection_errors"]), (0, 1, []))
+        for errors in ([{"issue": "synthetic"}], None, {}, False):
+            with self.subTest(errors=errors):
+                code, report = ask({"reviews": passing, "collection_errors": errors})
+                self.assertEqual((code, report["ready"], report["findings"][0]["blockers"]),
+                                 (1, 0, ["review_collection_failed"]))
+                self.assertTrue(report["collection_errors"])
+        for value in (None, {"reviews": None}, {"approved": True}):
+            with self.subTest(value=value):
+                self.assertEqual(ask(value), (1, "ValueError: input must be an array or object with reviews"))
+        # Reviews inside the finding count too, and like its status they do not change what was reviewed; they hide no failed collection.
+        findings.write_text(json.dumps([{**fixture.f, "reviews": passing, "publication_status": "other", "gate_report": {}}]))
+        self.assertEqual(ask([])[1]["ready"], 1)
+        self.assertEqual(ask({"reviews": [], "collection_errors": ["synthetic"]})[1]["ready"], 0)
 
     def test_output_is_private_under_permissive_parent_umask(self):
         path = self.root / "findings.json"
@@ -97,45 +127,6 @@ class PackagedGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["intake_unique_hashes"], 1)
         self.assertTrue((self.root / "DOCUMENT-REVIEW-QUEUE.jsonl").exists())
-
-    def test_collection_does_not_invent_approvals(self):
-        receipts, errors = extract_receipts({"reviewer": "someone", "approved": True})
-        self.assertEqual(receipts, [])
-        self.assertTrue(errors)
-
-    def test_canonical_receipt_is_preserved_without_promotion(self):
-        receipt = dict(finding_id="example", finding_digest="a" * 64,
-                       reviewer_agent="independent", role="factual", verdict="blocked",
-                       rationale="Missing source", reviewed_at="2026-01-01T00:00:00Z")
-        receipts, errors = extract_receipts([receipt])
-        self.assertEqual(receipts, [receipt])
-        self.assertEqual(errors, [])
-
-    def test_collect_cli_records_missing_canonical_review(self):
-        agency = self.root / "agencies/synthetic"
-        agency.mkdir(parents=True)
-        (agency / "findings.json").write_text("[]")
-        (agency / "factual-review.json").write_text('{"approved": true}')
-        result = self.cli("collect-reviews", self.root)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        data = json.loads((agency / "independent-reviews.json").read_text())
-        self.assertEqual(data["reviews"], [])
-        self.assertEqual(len(data["collection_errors"]), 1)
-        self.assertEqual(len(data["receipt_sources"]), 1)
-
-    def test_batch_expected_agencies_are_configuration_not_pilot_constants(self):
-        output = self.root / "report.json"
-        result = self.cli("batch-report", self.root, "--output", output,
-                          "--require-agency", "synthetic-north", "--require-agency", "synthetic-south")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(output.read_text())["missing_agency_packages"],
-                         ["synthetic-north", "synthetic-south"])
-
-    def test_batch_has_no_implied_campaign(self):
-        output = self.root / "report.json"
-        result = self.cli("batch-report", self.root, "--output", output)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(output.read_text())["missing_agency_packages"], [])
 
 
 if __name__ == "__main__":

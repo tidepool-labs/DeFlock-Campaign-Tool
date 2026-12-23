@@ -109,7 +109,7 @@ MAX_NOTICE_BODY = 2 * 1024 * 1024
 BACKUP_KEEP = 9
 BACKUP_DIR_NAME = "backups"
 BACKUP_MANIFEST = "manifest.json"
-# AUD-DF1: TEST plans pass --require-sandbox; same marker as scripts/t12_fault_inject.py.
+# AUD-DF1: TEST plans pass --require-sandbox.
 SANDBOX_MARKER = ".t12-sandbox-v1"
 # (backup file name, source path relative to the processing root)
 BACKUP_SOURCES = (("ledger.sqlite", "ledger.sqlite"),
