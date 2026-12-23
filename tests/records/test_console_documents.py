@@ -291,6 +291,27 @@ class ScreenC(unittest.TestCase):
         self.assertIn("<li>Denial, received Sep 30, 2026 · 5 like this.</li>", plain)
         self.assertNotIn("Open:", plain)
 
+    def test_each_date_a_document_gives_stands_on_its_line_with_or_without_a_request(self):
+        """Contract: a received item's dates are on this page, in the list G reads. Bug caught: a date in a message
+        that is under no request, or one we could not read as a date, is on no page at all."""
+        from tests.records.test_console_copy import banned_words, visible_text
+        build(self.project)
+
+        def stated(text, day, inferred=False):
+            return {"date_text": text, "date": day, "year_inferred": inferred, "page": 1, "quote": "x"}
+        first = stated("December 20, 2026", "2026-12-20")
+        self.edit("outcomes/received-items.json", lambda doc: (
+            doc["items"][0].update(deadlines=[first, dict(first, quote="y"), stated("February 31 <b>", None)]),
+            doc["items"].append({"item_id": "i-c", "original_sha256": "3" * 64, "agency_id": None, "request_id": None,
+                                 "received_at": "2026-12-20T20:00:00Z", "kind": "other", "findings": [],
+                                 "deadlines": [stated("January 15", "2026-01-15", True)]})))
+        page = cd.render(self.model(), NOW, detail_links=True, request_numbers={"beta-so": {"R-2": 1, "R-3": 2}})
+        self.assertIn('<li><a href="/document?id=222222222222">Denial, received Sep 30, 2026</a> · for request 1 · gives the '
+                      'date Dec 20, 2026 · gives the date “February 31 &lt;b&gt;”</li>', page)
+        self.assertIn('<li><a href="/document?id=333333333333">Document, received Dec 20, 2026</a> · gives the date Jan 15</li>',
+                      page.split("<strong>Not linked to an office</strong>", 1)[1])  # no year: the document gives none
+        self.assertEqual((visible_text(page).count("gives the date"), banned_words(page)), (3, []))
+
     def test_task_box_never_claims_clear_from_a_missing_or_unknown_source(self):
         """Terra RETURN at 0c29f8ab: an unread list is not an empty or checked one.
 
@@ -468,6 +489,8 @@ class ScreenC(unittest.TestCase):
     def test_malformed_scalar_fields_isolate_one_source(self):
         cases = [
             ("received-items.json", lambda d: d["items"][0].__setitem__("findings", 1), "received"),
+            ("received-items.json", lambda d: d["items"][0].__setitem__("deadlines", 1), "received"),
+            ("received-items.json", lambda d: d["items"][0].__setitem__("deadlines", [{"date": None}]), "received"),
             ("received-items.json", lambda d: d["items"][0].__setitem__("original_sha256", []), "received"),
             ("received-items.json", lambda d: d["items"][0].__setitem__("item_id", []), "received"),
             ("gap-proposals.json", lambda d: d["agencies"][0]["requests"][0]["proposals"][0].__setitem__("confidence", []),
@@ -578,6 +601,24 @@ class ScreenC(unittest.TestCase):
         self.edit(received, lambda doc: doc.update(run_id="stale"))
         self.assertEqual(get(path)[0], 503)
 
+    def test_the_line_each_date_was_read_from_is_kept_for_checking(self):
+        """Contract: the words behind a date are on this page, under Technical details. Bug caught: the date alone, with
+        nothing to check it against; or a date whose line the run did not keep shown as if that line were empty."""
+        from tests.records.test_console_copy import banned_words, visible_text
+        build(self.project)
+        self.edit("outcomes/received-items.json", lambda doc: doc["items"][0].update(deadlines=[
+            {"date_text": "December 20, 2026", "date": "2026-12-20", "year_inferred": False, "page": None,
+             "quote": "You will have <all> records by December 20, 2026."},
+            {"date_text": "January 15", "date": "2026-01-15", "year_inferred": True, "page": 1}]))
+        page = self.panel(self.project, RUN)("/documents")[1]
+        self.assertIn('<h3>Dates they give</h3><table><caption>Dates they give</caption><thead><tr><th scope="col">Date</th>'
+                      '<th scope="col">Item</th><th scope="col">Page</th><th scope="col">Read from this line</th></tr></thead><tbody>'
+                      '<tr><td>Dec 20, 2026</td><td>i-b</td><td></td><td>You will have &lt;all&gt; records by December 20, 2026.</td></tr>'
+                      '<tr><td>Jan 15</td><td>i-b</td><td><a href="/page?doc=222222222222&amp;p=1">1</a></td><td>not recorded</td></tr></tbody></table>', page)
+        self.assertEqual(page.count("<h3>Dates they give</h3>"), 1)  # the other office gave no date: no empty table
+        self.assertNotIn("You will have", visible_text(page))
+        self.assertEqual(banned_words(page), [])
+
     def test_document_detail_pin_parity_and_privacy(self):
         build(self.project)
         image, failed = "3" * 64, "4" * 64
@@ -644,7 +685,7 @@ class ScreenC(unittest.TestCase):
                       "<td>1</td><td>Below 80", "<td>2</td><td>80 or above", "Awaiting review", 'href="/ocr-review"',
                       "<td>a2</td><td>produced", "<td>a3</td><td>withheld")),
                 (H2, ("beta-so", "<dd>1</dd>", "<dd>Native</dd>", "2025-11-01", "Expired", "<td>beta-ask</td>")),
-                (image, ("<dd>Awaiting OCR</dd>", "<dd>Unknown</dd>")), (failed, ("<dd>Read error</dd>",))):
+                (image, ("<dd>Awaiting OCR</dd>", "<dd>Unknown</dd>")), (failed, ("<dd>Read error</dd>", "<dd>Unknown</dd>", "<p>Steps unavailable.</p>"))):
                 with self.subTest(digest=digest[:12]):
                     path = "/document?id=" + digest[:12]
                     status, local = plain(path)

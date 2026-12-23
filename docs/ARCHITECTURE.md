@@ -1,16 +1,14 @@
 # Architecture and delivery boundaries
 
-## Initial implementation
+## Boundaries today
 
-Python standard-library CLI: init, doctor, ingest, status, build.
-Campaign directories are external to the source repository. JSON configuration,
-private SQLite ledger, private SHA-256 objects, and a generated public directory
-are separate. No live connectors or AI provider dependencies exist yet.
+Campaign directories are external to the source repository. JSON configuration, the private
+SQLite ledger and private SHA-256 objects are separate from anything public.
 
-The review module checks content-bound receipt structure only. It does not
-authenticate reviewers, verify document bytes, certify law, or authorize publishing.
-Do not use user-supplied receipts as authorization. The website builder intentionally
-does not consume findings until an authenticated publication service exists.
+The records gate (`campaign_tool/records/gates/validate_findings.py`) checks the structure
+of review receipts, and with `--check-files` the bytes of the originals. It does not
+authenticate reviewers, certify law, or authorize publishing. Do not use user-supplied
+receipts as authorization.
 
 ## Target architecture
 
@@ -23,9 +21,7 @@ resource-limited process. Website availability must not depend on it.
 Disable document macros, remote resources, arbitrary fetches, and instruction execution.
 Use explicit network allowlists and never bypass a denied access path.
 
-Hosted newsletter forms are the first integration. Subscriber consent and
-suppression remain provider-authoritative. Avoid requiring a home server or
-fixed-IP relay merely to launch a campaign.
+Subscriber consent and suppression remain with the campaign's mail provider.
 
 ## Portable records model
 

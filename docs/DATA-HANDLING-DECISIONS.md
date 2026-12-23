@@ -35,7 +35,7 @@ entry is group- or world-readable. It does not identify every effective reader,
 including access granted through host controls or backups.
 
 **Code today:** The CLI sets a restrictive umask; the store checker identifies
-loose modes and its explicit fix mode can narrow them without following links.
+loose modes and repairs nothing; `chmod -R go= CAMPAIGN/private` narrows them.
 Host accounts, access controls and disk encryption are separate matters.
 
 **Options and consequences:** Restrict access to one operator for simplicity;
@@ -54,8 +54,8 @@ Decision: OPEN — G
 **Measured facts:** An inventory can describe the measured store, not confirm
 whether a device or its backup is encrypted or who can recover it.
 
-**Code today:** See BACKUP.md and FDF-01 for archive encryption and FDF-03 for
-local scheduling. Encryption can limit exposure when keys remain protected; it
+**Code today:** BACKUP.md covers the Flock store and RECORDS-BACKUP-OPERATIONS.md the
+records project; neither archive is encrypted by the tool. Encryption can limit exposure when keys remain protected; it
 does not recover a missing device, guarantee an intact backup or replace keys.
 The actual backup and device states require an attended check.
 

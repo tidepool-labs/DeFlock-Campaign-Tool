@@ -2,8 +2,7 @@
 from unittest import mock
 
 from campaign_tool.records import admin_panel as ap, approval_queue as aq
-from tests.records.export_console import exported
-from tests.records.test_admin_panel import RUN, ServerCase, journal, sha
+from tests.records.test_admin_panel import ServerCase, journal, sha
 from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
 
 STALE_MARK = "STALE-TAB-SENTINEL"
@@ -191,7 +190,7 @@ class EditConflictTests(ServerCase):
 
     def test_both_form_surfaces_bind_same_rendered_revision(self):
         aq.edit(self.project, self.draft_row["id"], "op", "Edited once")
-        for path in (self.review(), "/dashboard"):
+        for path in (self.review(), "/approve"):
             with self.subTest(path=path):
                 self.assertEqual(self.form_revision(path=path), "1")
                 page = self.http.send("GET", path)[2]
@@ -201,7 +200,6 @@ class EditConflictTests(ServerCase):
                     if 'action="/approvals/edit"' not in form and 'action="/approvals/phone-approve"' not in form:
                         self.assertNotIn(FIELD, form)
         self.assertNotIn(FIELD, self.http.send("GET", "/next-steps")[2])
-        self.assertNotIn(FIELD, ap.render_dashboard(self.load(**exported(self, self.project, RUN))))  # static snapshot stays form-free
 
 
 class ApprovalConflictTests(ServerCase):

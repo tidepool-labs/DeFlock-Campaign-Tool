@@ -1,48 +1,5 @@
 # M0b: portable intake v3.2
 
-## Importing records you already have
-
-Run `python3 -m campaign_tool import-existing --directory ../my-campaign --from ../records --label first-batch`.
-Use an initialized campaign and a sibling folder outside it. The source and campaign
-directories must be disjoint in both directions: the source may not be the campaign or
-inside it, and the campaign may not be inside the source (for example, do not select
-`~/work` as the source when the campaign is `~/work/my-campaign`; use `~/work/records`).
-An ancestor source is refused even if the campaign subtree is hidden or holds no records
-yet, and nothing is written. The tool does not move or exclude anything for you.
-The label is 1–40 lowercase letters,
-digits or hyphens, starting with a letter or digit. Each top-level subfolder gets a
-separate source label; these labels are not verified agency identities.
-Original bytes are stored by hash, never parsed or OCR'd. Repeating a batch is safe:
-existing objects and source receipts are reused. Hidden entries, links, non-regular
-and oversized files are skipped. Ordinary file errors are recorded and processing
-continues; a stored-object integrity mismatch stops intake. Exit 3 means errors or a stop.
-The JSON summary names a private `private/imports/` receipt listing each attempted
-path, outcome and extension-only kind hint. Keep these receipts private; successful
-preservation is not substantive review, redaction, publication or authenticity verification.
-
-If the campaign's `private` entry already exists but is a symlink (including a dangling
-one), a file or any other non-directory, import-existing refuses before import, even for an
-empty source: nothing is read, changed or written. Inspect and fix the campaign layout
-manually before retrying; the tool never deletes or moves files for you. This is an early
-check of the existing entry, not a guarantee against concurrent changes.
-
-A receipt is written completely under a hidden name in `private/imports/` and then linked
-to its final `<stamp>-<label>[-N].json` name without replacing anything, so a completed
-receipt name always holds a full document and an earlier receipt is never overwritten.
-If a run is interrupted (or the receipt cannot be written) the preserved objects and ledger
-rows stay, and an opaque hidden `.receipt-*.tmp` file may remain; it is never read or
-removed by later runs and may be deleted by hand. Rerun the same command: it reuses the
-preserved bytes (reported as `present`) and writes a new complete receipt, but does not
-recreate the interrupted run's original report.
-
-A file whose own name cannot be stored as UTF-8 text (for example a name with an invalid byte) is
-reported as a per-file error before its bytes are read or preserved, so no object is left
-without a ledger row; other files continue. Rename the file yourself and rerun the batch.
-
-This is the second M0 code-port slice, independent of the gate PR. It brings the
-existing intake, preservation, extraction, quarantine and repair implementation
-into the public engine. It does not activate a live campaign or scan a corpus.
-
 ## Private configuration, never committed
 
 Create the configuration outside the engine checkout. Paths, agency expressions
@@ -258,16 +215,5 @@ result blocked with `invalid_or_bounded_parser_output` and no accepted units,
 pages or child references. A failed decoder keeps its issue and releases no
 early units or children. Prior receipts and review status stay unchanged.
 
-Current main's site shell, map controller and agency cards are preserved. Its
-shell CI installs optional records test dependencies only on disposable runners.
+Shell CI installs optional records test dependencies only on disposable runners.
 No canonical ledger, host packages, schedule or production site is changed.
-
-## Listing ingested receipts
-
-`status --directory D --list` prints each ledger receipt (hash prefix, bytes, source_id, original name,
-received_at) from an in-memory copy of the ledger (no `-wal`/`-shm` file is created; a ledger with a journal or
-WAL file beside it is refused); `--source-id S`, `--since YYYY-MM-DD` (or an ISO timestamp with
-offset) and `--not-in-sources` (ingested but not yet in `content/sources.json`) narrow it. Nothing is written.
-Prefixes are 12 chars; give `sources add` more characters if it reports an ambiguous prefix.
-
-The in-memory ledger copy used by listing, source batches and reviewer packets has a 64 MiB physical-file limit, including any trailing bytes. A larger `private/ledger.sqlite` is refused (`private/ledger.sqlite exceeds the 64 MiB snapshot limit`) without modifying the ledger. This bounds the file read, not total process memory or query time.

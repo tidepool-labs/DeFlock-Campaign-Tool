@@ -21,11 +21,10 @@ import stat
 from datetime import date, datetime, timezone
 
 from ...digest import detectors
-from ...kit_sharing_suggest import NOTICE
-from ...legal_claims import legal_claims
-from ..understanding.evidence import read_pinned, sha
 from . import received_items as ri
 from .comparison import citation
+
+NOTICE = "Receiving data is a reason to ask, not evidence of misuse"
 
 SCHEMA = "records-gap-proposals-v1"
 INPUT = "received-items.json"

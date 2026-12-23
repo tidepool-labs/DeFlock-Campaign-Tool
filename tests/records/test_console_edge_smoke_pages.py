@@ -41,7 +41,7 @@ class RegisteredPageSweepTests(unittest.TestCase):
     def test_c1_real_registry_reaches_both_rounds(self):
         """C1: Every registered path, including non-nav aliases, reaches both GET rounds."""
         self.run_sweep("access")
-        self.assert_get_rounds((*smoke.GET_PATHS, *sorted(console_pages._ROUTES)))
+        self.assert_get_rounds(dict.fromkeys((*smoke.GET_PATHS, *sorted(console_pages._ROUTES))))  # each once
 
     def test_c1_overlap_preserves_fixed_order(self):
         """C1: An overlapping route is probed once per round, without reordering fixed paths."""

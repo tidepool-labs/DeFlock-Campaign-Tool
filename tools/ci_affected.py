@@ -32,7 +32,7 @@ OWNERS = {
     'records-run': 'runtime publish publish_authority proposal_provenance context_revision context_runtime native_extract rehearse_ocr t12_harness_strictness t13_receipt_tooling runtime_disk_preflight',
     'records-portal': 'portal_intake portal_legacy_approval',
 }
-PERMANENT = {'records-wp5', 'campaign-install'}
+PERMANENT = {'records-wp5'}
 SOURCE_OWNERS = {
     'tests.records.test_' + suffix: owner
     for owner, suffixes in OWNERS.items() for suffix in suffixes.split()
@@ -40,10 +40,6 @@ SOURCE_OWNERS = {
 SOURCE_OWNERS.update({
     'tests.test_records_portal' + suffix: 'records-portal'
     for suffix in ('', '_https', '_repairs', '_wp1', '_fetch_plan', '_clock_contract')
-})
-SOURCE_OWNERS.update({
-    'tests.test_' + suffix: 'campaign-install'
-    for suffix in ('campaign_install_resources', 'campaign_wheel_harness', 'cli', 'discovery', 'kit', 'law')
 })
 
 
@@ -458,7 +454,7 @@ def self_test():
     assert select(['app/alpha.py', 'unknown'], graph, modules) == modules
     assert owner('tests.records.test_detectors', 'full') == 'records-detectors'
     assert owner('tests.records.test_detectors', 'pr') == 'offline'
-    assert owner('tests.test_cli', 'pr') == 'campaign-install'
+    assert owner('tests.records.test_catalog_stage', 'pr') == 'records-wp5'
     with tempfile.TemporaryDirectory() as directory:
         paths = {}
         for name, body in {'app.alpha': 'VALUE = 1', 'app.beta': 'from .alpha import VALUE',

@@ -59,9 +59,6 @@ finding sets. Coverage counts and author-declared full review are not independen
 approval. A structural gate pass is not authenticated reviewer authorization,
 a legal merits determination, owner approval, or permission to publish.
 
-The old starter `campaign_tool.review` API remains available. Its receipt schema
-is different from the full records gate; do not convert approvals implicitly.
-
 ## Remaining milestones, in order
 
 | Stage | Next acceptance condition |

@@ -39,6 +39,6 @@ single quotes. Missing, stale or invalid inputs end with exit 0 and a `skipped` 
 
 ## Downstream (not here)
 
-Posting goes through the existing social drafts and publication gate; a site edit is a human edit of `content/agencies.json`;
-sending goes through the existing outbox. The generator writes only queue rows, never `content/`, `public/` or `kit/`, and is
+A person posts an approved text by hand; a site edit is a human edit of `content/agencies.json`;
+sending goes through the existing outbox. The generator writes only queue rows, never `content/` or `public/`, and is
 not run by the panel (GET never generates). See also [the admin panel](RECORDS-ADMIN-PANEL.md).

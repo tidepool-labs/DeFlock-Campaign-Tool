@@ -100,7 +100,7 @@ def main(argv=None):
         parser.error("give a campaign directory, or --withdraw without one")
     try:
         now = datetime.now(timezone.utc)
-        agencies = None if args.withdraw else load_campaign_agencies(args.campaign, today=now.date())
+        agencies = None if args.withdraw else load_campaign_agencies(args.campaign)
         raw = args.check_tsv.read_bytes()
     except (OSError, ValueError, RecursionError):
         print("SITE_EVIDENCE_BAD_INPUT", file=sys.stderr)

@@ -25,8 +25,7 @@ python3 -B tools/ci_affected.py --self-test
 | records-native-msg.yml | mail_wire_intake, native_completion, rfc822_consumer; native dependency contract remains required |
 | records-queue.yml portal step | eight portal modules listed in SOURCE_OWNERS, including six top-level test_records_portal modules |
 | records-run.yml | the runtime, publish, context and extraction modules listed in OWNERS |
-| campaign-install.yml | test_campaign_install_resources, test_campaign_wheel_harness, test_cli, test_discovery, test_kit, test_law; public-resource parity and example build reproducibility |
-| offline.yml | Node tests/*.test.mjs only; no Python discovery or duplicate example build |
+| offline.yml | ruff on changed files and the credential scan; no Python discovery |
 
 Names without a package prefix in records-owner rows mean
 `tests.records.test_<name>`. The executable inventory is authoritative for exact
@@ -37,8 +36,7 @@ zero-skip checks, exact composition counts, pinned dependency identities and
 source-origin validation. PR execution delegates their ordinary source modules
 to the affected shards, except WP5, whose special launcher remains
 its only owner. Its integration environment is not replaced by a green
-ordinary unittest run. Campaign-install owns its source modules on both tiers and
-is excluded from offline selection.
+ordinary unittest run.
 
 ## Fast tier: PR and merge group
 
@@ -122,10 +120,9 @@ Python 3.12 runs on every merge; the nightly run, a dispatch
 and a re-run are never skipped, and an unreadable remote runs the tests. A break
 only 3.11 or 3.13 shows is therefore found on the last merge of a burst, not on
 the one that caused it: read the notices of the runs before a red one;
-native MSG, runner and campaign installation keep their existing 3.12-only
-specialized environments. Container builds, source-bound records wheel builds,
-installed-wheel composition and reproducible example output remain full-tier
-contracts. Installed-wheel composition deliberately reuses source-test modules
+native MSG and runner keep their existing 3.12-only
+specialized environments. Container builds, source-bound records wheel builds and
+installed-wheel composition remain full-tier contracts. Installed-wheel composition deliberately reuses source-test modules
 against an installed artifact outside the checkout: it verifies a distinct import
 and provenance boundary, not another copy of source discovery. Rootless OCR swap
 rehearsals remain synthetic disposable-container work, never a live host swap.

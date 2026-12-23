@@ -1,30 +1,25 @@
-"""Private local records dashboard with draft decisions. Nothing here publishes, sends or runs anything.
+"""Private local records console: its command line, its server and the approval forms. Nothing here publishes, sends or
+runs anything.
 
-Read model over the canonical ledger, an explicit run report, one run's received items, an optional kit
-root and the approval queue; see docs/RECORDS-ADMIN-PANEL.md. Stdlib only, loopback only.
+The pages are in the console_* modules; see docs/RECORDS-ADMIN-PANEL.md. Stdlib only, loopback only.
 """
 import argparse
 import hmac
 import http.server
-import json
 import os
 import re
 import secrets
 import shutil
 import socket
-import stat
-import subprocess
 import sys
 import time
 import urllib.parse
 from datetime import date, datetime, timezone
-from pathlib import Path
 
-from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, run_report, schedule, site_prs
-from . import ask_gate, ask_ledger, console_origin, console_automation
+from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, mail_drafts, site_prs
+from . import ask_gate, console_origin, console_automation
 from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
 from . import console_data_age, console_pages, console_phone, console_phone_enrol
-from .ledger import store
 from .outcomes import unmatched
 from .outcomes.reading import esc
 
@@ -34,20 +29,9 @@ REVISION = re.compile(r"0|[1-9][0-9]{0,19}")  # canonical ASCII decimal; parsed 
 MAX_JSON = 8 * 1024 * 1024
 MAX_BODY = 256 * 1024
 ROW_LIMIT = 500
-STAGE_LIMIT = 20000
 SOCKET_TIMEOUT = 10
 DEFAULT_TIMERS = ("records-run.timer",)
 RETURNS = ("/", "/dashboard", "/next-steps")  # the only places a decision may send the browser back to
-NEXT_SECTIONS = (("social", "Draft social media post", "next-social-post", "approved-to-publish"),
-                 ("site", "Proposed website update (diff)", "next-site-update", "approved-to-publish"),
-                 ("followup", "Follow-up to the agency (probe)", "next-followup-probe", "approved-to-send"))
-NEXT_CAVEAT = "Approving records your decision on this draft only. Nothing is posted, published, edited or sent."
-SECTIONS = (("mail", "Inbox: mail received"), ("documents", "Documents"), ("stages", "Stage status and run health"),
-            ("findings", "Findings"), ("deadlines", "Deadlines"), ("drafts", "Drafts"))
-# Upstream codes are content-free; only these are ever shown.
-QUEUE_CODES = frozenset({"queue_invalid", "queue_io", "queue_unwritable", "unknown_id", "invalid_transition", "approval_required",
-                         "invalid_draft", "invalid_actor", "source_invalid", "source_conflict", "console_model_missing",
-                         "console_model_invalid", "console_model_mismatch"})
 MISSING_CSRF = "The form expired; reload the page and try again."
 # AGE-3184 P0 (G 12-16 13:03/14:07): a console restart gives forms a new token, so a review page opened before it
 # came back as a bare 403 and lost G's typed letter. Origin and sign-in already passed; show the page again, text kept.
@@ -108,214 +92,13 @@ class PanelError(Exception):
         self.code = code
 
 
-# ---- bounded private readers ---------------------------------------------------------------------
-
-def _no_symlinks(path):
-    path = Path(os.path.abspath(path))
+def _load_disk(path):
+    """{total, free} in bytes, or None when it cannot be read. For the System health page."""
     try:
-        if any(p.is_symlink() for p in (path, *path.parents)):
-            raise PanelError("unsafe_path")
+        usage = shutil.disk_usage(path)
     except OSError:
-        raise PanelError("unreadable") from None
-    return path
-
-
-def _unique(pairs):
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate")
-        out[key] = value
-    return out
-
-
-def _nonfinite(_):
-    raise ValueError("nonfinite")
-
-
-def _read_json(path):
-    """Returns (document, sha-free diagnostic code). Never follows symlinks or opens FIFOs blocking."""
-    path = _no_symlinks(path)
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        raise PanelError("missing") from None
-    except OSError:
-        raise PanelError("unsafe_path") from None
-    with os.fdopen(fd, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise PanelError("unsafe_path")
-        if info.st_size > MAX_JSON:
-            raise PanelError("oversize")
-        raw = stream.read(MAX_JSON + 1)
-    if len(raw) > MAX_JSON:
-        raise PanelError("oversize")
-    try:
-        doc = json.loads(raw, object_pairs_hook=_unique, parse_constant=_nonfinite)
-        json.dumps(doc, ensure_ascii=False).encode("utf-8")  # lone surrogates are refused
-    except (ValueError, UnicodeError, RecursionError):
-        raise PanelError("invalid_json") from None
-    return doc
-
-
-def _text(value, limit=240):
-    if value is None:
-        return ""
-    value = str(value)
-    value = "".join(c if c in "\n\t" or ord(c) >= 32 and ord(c) != 127 else "?" for c in value)
-    return value if len(value) <= limit else value[:limit] + "…"
-
-
-def _diag(code):
-    return {"state": "unavailable", "code": code}
-
-
-# ---- sources ---------------------------------------------------------------------------------------
-
-def _load_ledger(path):
-    try:
-        path = _no_symlinks(path)
-        if not path.exists():
-            return _diag("ledger_missing")
-        with store.ledger(path, readonly=True) as con:
-            con.execute("BEGIN")
-            mail = [dict(r) for r in con.execute(
-                "SELECT m.id, m.received_at, m.eml_sha256, (SELECT COUNT(*) FROM occurrences a "
-                "JOIN occurrences p ON a.parent_occurrence_id=p.id WHERE a.kind='attachment' AND p.kind='mail' "
-                "AND p.original_sha256=m.eml_sha256) AS attachments FROM mail_messages m "
-                "ORDER BY m.received_at DESC, m.id LIMIT ?", (ROW_LIMIT,))]
-            mail_total = con.execute("SELECT COUNT(*) FROM mail_messages").fetchone()[0]
-            docs, doc_total = [], con.execute("SELECT COUNT(*) FROM originals").fetchone()[0]
-            for row in con.execute("SELECT sha256, bytes, mime_detected, first_seen_at FROM originals "
-                                   "ORDER BY first_seen_at DESC, sha256 LIMIT ?", (ROW_LIMIT,)).fetchall():
-                try:
-                    fields = store.effective_original_fields(con, row)
-                except ValueError:
-                    fields = {k: row[k] for k in row.keys()}
-                docs.append({k: fields[k] for k in ("sha256", "bytes", "mime_detected", "first_seen_at")})
-            stage_rows = [dict(r) for r in con.execute(
-                "SELECT original_sha256, stage, status, reason, updated_at, run_id FROM stage_state "
-                "ORDER BY original_sha256, stage LIMIT ?", (STAGE_LIMIT,))]
-            matrix = [dict(r) for r in con.execute(
-                "SELECT stage, status, COUNT(*) AS n FROM stage_state GROUP BY stage, status ORDER BY stage, status")]
-            causes = [dict(r) for r in con.execute(
-                "SELECT stage, COALESCE(reason,'(no reason recorded)') AS reason, COUNT(*) AS n FROM stage_state "
-                "WHERE status='blocked' GROUP BY stage, reason ORDER BY n DESC, stage, reason LIMIT 100")]
-            pages = [dict(r) for r in con.execute(
-                "SELECT status, needs_visual_review AS review, COUNT(*) AS n FROM page_state "
-                "GROUP BY status, needs_visual_review ORDER BY status, review")]
-            con.execute("COMMIT")
-        return {"state": "ok", "mail": mail, "mail_total": mail_total, "documents": docs, "documents_total": doc_total,
-                "stage_rows": stage_rows, "matrix": matrix, "causes": causes, "pages": pages}
-    except PanelError as error:
-        return _diag(error.code)
-    except (ValueError, OSError):
-        return _diag("ledger_unreadable")
-    except Exception as error:  # sqlite3 busy/locked/corrupt: a category, never the message
-        return _diag("ledger_busy" if "lock" in str(error).lower() else "ledger_unreadable")
-
-
-def _load_report(path, run_id):
-    if path is None:
-        return {"state": "not_configured"}
-    try:
-        doc = _read_json(path)
-        run_report.validate_run_report(doc)
-        if doc.get("run_id") != run_id:
-            return _diag("report_run_mismatch")
-        return {"state": "ok", "report": doc}
-    except PanelError as error:
-        return _diag("report_" + error.code)
-    except (ValueError, TypeError, KeyError, OSError):
-        return _diag("report_invalid")
-
-
-def _load_received(project, run_id):
-    path = project / "run-outputs" / run_id / "outcomes" / "received-items.json"
-    try:
-        doc = _read_json(path)
-        if type(doc) is not dict or doc.get("schema") != "records-received-item-v1" \
-                or not isinstance(doc.get("items"), list) or any(type(i) is not dict for i in doc["items"]):
-            return _diag("received_schema_invalid")
-        if doc.get("run_id") != run_id:
-            return _diag("received_run_mismatch")
-        return {"state": "ok", "items": doc["items"], "diagnostics": [_text(d, 80) for d in doc.get("diagnostics") or []
-                                                                      if isinstance(d, str)]}
-    except PanelError as error:
-        return _diag("received_" + error.code)
-
-
-def _load_kit(kit_root, day):
-    if kit_root is None:
-        return {"state": "not_configured"}
-    try:
-        from .. import kit_track
-        return {"state": "ok", "due": kit_track.due(kit_root, as_of=day.isoformat())}
-    except (ValueError, OSError, KeyError, TypeError):
-        return _diag("kit_unreadable")
-
-
-def _load_queue(project, source=None):
-    source = source or console_snapshot.LiveSource(project)
-    try:
-        rows = source.queue_rows()
-    except approval_queue.ApprovalQueueError as error:
-        return _diag(error.code if error.code in QUEUE_CODES else "queue_invalid")
-    except OSError:
-        return _diag("queue_io")
-    drafts = []
-    history = source.ask_history() if any(r["kind"] in ask_gate.MAIL for r in rows) else None
-    for row in rows:
-        row = dict(row)
-        if history and row["kind"] in ask_gate.MAIL:
-            row["office_name"] = ask_ledger.display_office(history, row)[1]
-        row["payload"] = None
-        row["review_context"] = source.review_context(row["id"])
-        if row["status"] == "pending" and ask_gate.eligible(history, row):
-            try:
-                row["payload"] = source.queue_payload(row["id"]).decode("utf-8", "replace")
-            except (approval_queue.ApprovalQueueError, OSError):
-                row["payload"] = None
-        drafts.append(row)
-    return {"state": "ok", "drafts": drafts}
-
-
-def _load_mail_drafts(project, source=None):
-    try:
-        return {"state": "ok", "rows": (source or console_snapshot.LiveSource(project)).mail_drafts()}
-    except mail_drafts.MailDraftError as error:
-        return _diag(error.code)
-    except OSError:
-        return _diag("journal_io")
-
-
-def _timer_state(unit):
-    try:
-        done = subprocess.run(["systemctl", "--user", "is-active", unit], capture_output=True, text=True, timeout=3)
-        out = done.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    return out if out in ("active", "inactive", "failed", "activating", "deactivating") else "unknown"
-
-
-def _load_system(project, timers):
-    out = {"disk": None, "timers": [(unit, _timer_state(unit)) for unit in timers]}
-    try:
-        usage = shutil.disk_usage(project)
-        out["disk"] = {"total": usage.total, "free": usage.free}
-    except OSError:
-        pass
-    return out
-
-
-def _load_health(processing, now):
-    try:
-        report = schedule.health(processing, now=now)
-        keys = ("status", "reason", "last_run", "next_slot", "missed_in_lookback", "open_alerts", "blocked_stages")
-        return {"state": "ok", **{k: report.get(k) for k in keys}}
-    except Exception:  # health parses the ledger itself; any failure is a category only
-        return _diag("health_unreadable")
+        return None
+    return {"total": usage.total, "free": usage.free}
 
 
 def parse_as_of(value):
@@ -341,208 +124,7 @@ def _check_stale_hours(value):
         raise PanelError("stale_hours_invalid")
 
 
-def load_dashboard(project, run_id, *, run_report_path=None, kit_root=None, as_of=None, timers=DEFAULT_TIMERS,
-                   system=True, source=None):
-    """Read-only. Every source fails independently; nothing is created or written."""
-    check_run_id(run_id)
-    now, day = parse_as_of(as_of)
-    project = Path(os.path.abspath(project))
-    processing = project / "processing-v1"
-    run_dir = project / "run-outputs" / run_id
-    try:
-        present = run_dir.is_dir()
-    except OSError:
-        present = False
-    model = {"run_id": run_id, "captured_at": now.isoformat(), "as_of": day.isoformat(),
-             "run_outputs_present": present,
-             "ledger": _load_ledger(processing / "ledger.sqlite"),
-             "report": _load_report(run_report_path, run_id), "received": _load_received(project, run_id),
-             "kit": _load_kit(kit_root, day), "queue": _load_queue(project, source),
-             "mail_drafts": _load_mail_drafts(project, source),
-             "sends": console_calendar.sends_model(source or console_snapshot.LiveSource(project)),
-             "health": _load_health(processing, now),
-             "system": _load_system(project, timers) if system else None}
-    return model
-
-
 # ---- rendering ---------------------------------------------------------------------------------------
-
-def _table(headers, rows, caption):
-    if not rows:
-        return "<p>None reported in this source.</p>"
-    out = ['<div class="scroll" tabindex="0" role="region" aria-label="%s"><table><caption>' % esc(caption) + esc(caption) + "</caption><thead><tr>"]
-    out += ['<th scope="col">' + esc(h) + "</th>" for h in headers]
-    out.append("</tr></thead><tbody>")
-    for row in rows:
-        out.append("<tr>" + "".join("<td>" + (c if isinstance(c, _Raw) else esc(_text(c))) + "</td>" for c in row)
-                   + "</tr>")
-    out.append("</tbody></table></div>")
-    return "".join(out)
-
-
-class _Raw(str):
-    """Markup already escaped by this module."""
-
-
-def _source_note(name, source):
-    state = source.get("state")
-    if state == "ok":
-        return ""
-    if state == "not_configured":
-        return '<p class="diag" role="status">' + esc(name) + ": not configured.</p>"
-    return '<p class="diag" role="status">' + esc(name) + ": unavailable (" + esc(source.get("code")) + ").</p>"
-
-
-def _short(sha):
-    return _Raw("<code>" + esc(str(sha or "")[:12]) + "</code>")
-
-
-def _mail_section(model):
-    led = model["ledger"]
-    out = [_source_note("Ledger", led)]
-    if led["state"] != "ok":
-        return "".join(out)
-    stages = {}
-    for r in led["stage_rows"]:
-        stages.setdefault(r["original_sha256"], []).append(r["stage"] + ":" + r["status"])
-    out.append("<p>Messages in ledger: %d (showing %d). Attachment counts come from ledger occurrences only; "
-               "a message count is not a received-item count.</p>" % (led["mail_total"], len(led["mail"])))
-    out.append(_table(("Message", "Received", "Original hash", "Attachments", "Canonical stages of the message file"),
-                      [(m["id"], m["received_at"], _short(m["eml_sha256"]), m["attachments"],
-                        ", ".join(stages.get(m["eml_sha256"], [])) or "no stage rows") for m in led["mail"]],
-                      "Mail messages"))
-    return "".join(out)
-
-
-def _documents_section(model):
-    led = model["ledger"]
-    out = [_source_note("Ledger", led)]
-    if led["state"] != "ok":
-        return "".join(out)
-    by_doc = {}
-    for r in led["stage_rows"]:
-        by_doc.setdefault(r["original_sha256"], []).append(r)
-    out.append("<p>Documents in ledger: %d (showing %d). Pages: %s.</p>" % (
-        led["documents_total"], len(led["documents"]),
-        esc(", ".join("%s%s=%d" % (p["status"], " needs-visual-review" if p["review"] else "", p["n"])
-                      for p in led["pages"]) or "no page state")))
-    out.append(_table(("Hash", "MIME", "Bytes", "First seen", "Stage state (reason)"),
-                      [(_short(d["sha256"]), d["mime_detected"], d["bytes"], d["first_seen_at"],
-                        "\n".join("%s: %s%s" % (r["stage"], r["status"], " (" + _text(r["reason"], 120) + ")"
-                                                if r["reason"] else "") for r in by_doc.get(d["sha256"], []))
-                        or "no stage rows") for d in led["documents"]], "Documents"))
-    out.append("<h3>Errors by cause (blocked stages, all documents)</h3>")
-    out.append(_table(("Stage", "Cause", "Documents"), [(c["stage"], c["reason"], c["n"]) for c in led["causes"]],
-                      "Blocked stages grouped by recorded reason"))
-    return "".join(out)
-
-
-def _stages_section(model):
-    out = []
-    rep = model["report"]
-    out.append("<h3>Orchestration run report (the eight run stages)</h3>" + _source_note("Run report", rep))
-    if rep["state"] == "ok":
-        r = rep["report"]
-        out.append("<p>Run %s: overall %s, %s to %s. Metadata only; review required, not semantic acceptance.</p>" % (
-            esc(r["run_id"]), esc(r["overall_status"]), esc(r["started_at"]), esc(r["finished_at"])))
-        out.append(_table(("Stage", "Status", "Error code", "Input", "Output", "Failed", "Skipped"),
-                          [(s["name"], s["status"], s["error_code"], *(s["counts"].get(k) for k in
-                                                                      ("input", "output", "failed", "skipped")))
-                           for s in r["stages"]], "Run report stages"))
-        out.append(_table(("Code", "Stage", "Count"), [(n.get("code"), n.get("stage"), n.get("count"))
-                                                       for n in r.get("needs_g", [])], "Needs G (unchanged)"))
-    led = model["ledger"]
-    out.append("<h3>Canonical per-document stages (the seven evidence stages)</h3>" + _source_note("Ledger", led))
-    if led["state"] == "ok":
-        out.append(_table(("Stage", "Status", "Documents"), [(m["stage"], m["status"], m["n"]) for m in led["matrix"]],
-                          "Stage slots observed; missing, held or unknown is never treated as passed"))
-        out.append("<p>End-to-end completion is not established by these counts.</p>")
-    h = model["health"]
-    out.append("<h3>Run health</h3>" + _source_note("Health", h))
-    if h["state"] == "ok":
-        last = h.get("last_run") or {}
-        out.append("<p>Status: %s%s. Last run: %s %s (%s, ended %s). Next slot: %s. Missed in lookback: %s.</p>" % (
-            esc(h["status"]), esc(" (" + h["reason"] + ")" if h.get("reason") else ""), esc(last.get("run_id", "none")),
-            esc(last.get("status", "")), esc(last.get("started_at", "")), esc(last.get("ended_at", "")),
-            esc(h.get("next_slot")), esc(h.get("missed_in_lookback"))))
-    sysm = model["system"]
-    if sysm is None:
-        out.append("<p>System checks skipped.</p>")
-    else:
-        out.append("<p>Timers: %s. Disk: %s.</p>" % (
-            esc(", ".join("%s is %s" % t for t in sysm["timers"]) or "none configured"),
-            esc("%.1f GiB free of %.1f GiB" % (sysm["disk"]["free"] / 2**30, sysm["disk"]["total"] / 2**30)
-                if sysm["disk"] else "unknown")))
-    return "".join(out)
-
-
-def _findings_section(model):
-    rec = model["received"]
-    out = [_source_note("Received items", rec)]
-    if rec["state"] != "ok":
-        return "".join(out)
-    rows = []
-    for item in rec["items"]:
-        for f in item.get("findings") or []:
-            f = f if isinstance(f, dict) else {}
-            rule = f.get("rule_ref")
-            rows.append((item.get("agency_id"), item.get("request_id"), item.get("item_id"), item.get("kind"),
-                         f.get("rating"), json.dumps(rule, sort_keys=True, ensure_ascii=False)
-                         if isinstance(rule, (dict, list)) else rule,
-                         json.dumps(f.get("policy_ref"), sort_keys=True, ensure_ascii=False)
-                         if f.get("policy_ref") else "", f.get("page"), f.get("quote")))
-    out.append("<p>%d received items in run %s; a blank list means none reported in this source and run, not "
-               "compliance. Ratings are documentary (meets/gap/unknown), review required, not legal findings.</p>"
-               % (len(rec["items"]), esc(model["run_id"])))
-    out.append(_table(("Agency", "Request", "Item", "Kind", "Rating", "Rule", "Policy", "Page", "Quote"), rows,
-                      "Findings from received items"))
-    return "".join(out)
-
-
-def _days(value, day):
-    try:
-        return (date.fromisoformat(value) - day).days
-    except (TypeError, ValueError):
-        return None
-
-
-def _deadlines_section(model):
-    day = date.fromisoformat(model["as_of"])
-    kit = model["kit"]
-    out = ["<p>As of %s. Provisional dates only; not a legal calculation and no gap proves a violation.</p>"
-           % esc(model["as_of"])]
-    if kit["state"] == "not_configured":
-        out.append('<p class="diag">Campaign deadlines not configured.</p>')
-    else:
-        out.append(_source_note("Campaign deadlines", kit))
-    if kit["state"] == "ok":
-        due = kit["due"]
-        # stated_passed rows carry the agency's stated date ("stated") and a positive count of days past it;
-        # show the date and a negative (overdue) day count so they sort and render as overdue, not as future days.
-        rows = [(r.get("days"), r.get("due"), r.get("state"), r.get("agency_id"), r.get("request"), r.get("note"))
-                for r in due["open"]]
-        rows += [(-abs(r["days"]) if isinstance(r.get("days"), int) else None, r.get("stated"), r.get("state"),
-                  r.get("agency_id"), r.get("request"), r.get("note")) for r in due["stated_passed"]]
-        rows.sort(key=lambda r: (r[0] is None, r[0] if r[0] is not None else 0))
-        out.append("<p>Law package: %s. %s</p>" % (esc(due["law_package_status"]), esc(due["note"])))
-        out.append(_table(("Days (negative is overdue)", "Due", "State", "Agency", "Request", "Note"),
-                          [(_Raw('<span class="overdue">%s</span>' % esc(r[0])) if isinstance(r[0], int) and r[0] < 0
-                            else r[0], *r[1:]) for r in rows], "Campaign deadlines, overdue first"))
-    rec = model["received"]
-    stated = []
-    if rec["state"] == "ok":
-        for item in rec["items"]:
-            for d in item.get("deadlines") or []:
-                if isinstance(d, dict):
-                    stated.append((_days(d.get("date"), day), d.get("date"), item.get("agency_id"),
-                                   item.get("request_id"), item.get("item_id"), d.get("page"), d.get("quote")))
-    stated.sort(key=lambda r: (r[0] is None, r[0] if r[0] is not None else 0))
-    out.append("<h3>Dates stated in received mail</h3>" + _source_note("Received items", rec))
-    if rec["state"] == "ok":
-        out.append(_table(("Days (negative is passed)", "Stated date", "Agency", "Request", "Item", "Page", "Quote"),
-                          [(_Raw('<span class="overdue">%s</span>' % esc(r[0])) if isinstance(r[0], int) and r[0] < 0
-                            else r[0], *r[1:]) for r in stated], "Stated dates, passed first (not legal deadlines)"))
-    return "".join(out)
 
 
 def _form(action, token, ident, label, field_html, button, back=None):
@@ -555,413 +137,6 @@ def _form(action, token, ident, label, field_html, button, back=None):
 def revision_field(row):
     """Edit forms carry the revision of the same row whose body they display; a stale save is refused (409)."""
     return '<input type="hidden" name="expected_revision" value="%d">' % row["revision"]
-
-
-def approval_fields(row):
-    return revision_field(row) + '<input type="hidden" name="body" value="%s">' % esc(row["body"])
-
-
-def _next_label(d, approved_word):
-    return {"pending": "proposed", "approved": approved_word, "rejected": "denied"}.get(d["status"], d["status"])
-
-
-def _next_row(d, approved_word, token, project_live):
-    i = esc(d["id"])
-    request = d["request_id"] if d["request_id"] != "agency-wide" else "agency-wide"
-    ev = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
-    out = ['<article class="draft" aria-label="Next step %s"><h3>%s, request: %s</h3>' % (i[:12], esc(d["agency_id"]), esc(request))]
-    out.append("<dl><dt>Status</dt><dd>%s</dd><dt>Why recommended</dt><dd>%s</dd><dt>Wording</dt><dd>%s</dd>" % (
-        esc(_next_label(d, approved_word)) + esc(" (%s)" % d["pending_apply"] if d.get("pending_apply") else ""),
-        esc(_text(ev.get("why"), 400)),
-        esc("Template draft" if ev.get("wording") == "template" else "Draft: model-assisted wording, review required")))
-    if d.get("reason"):
-        out.append("<dt>Denial reason</dt><dd>%s</dd>" % esc(d["reason"]))
-    if d.get("approved_by"):
-        out.append("<dt>Decided by</dt><dd>%s at %s</dd>" % (esc(d["approved_by"]), esc(d["updated_at"])))
-    elif d["status"] == "rejected":
-        out.append("<dt>Decided by</dt><dd>%s at %s</dd>" % (esc(d["actor"]), esc(d["updated_at"])))
-    out.append("<dt>Source finding(s)</dt><dd>")
-    for p in ev.get("proposals") or []:
-        if isinstance(p, dict):
-            out.append("<p>%s on page %s, record %s: <q>%s</q></p>" % (esc(_text(p.get("type"), 40)), esc(p.get("page")),
-                                                                        esc(_text(p.get("item_id"), 80)),
-                                                                        esc(_text(p.get("quote"), 600))))
-    out.append("</dd><dt>Text</dt><dd><pre>%s</pre></dd></dl>" % esc(d["body"]))
-    if project_live and d["status"] == "pending":
-        out.append("<p>%s</p>" % esc(NEXT_CAVEAT))
-        if d.get("payload") is not None and not d.get("edit_pending"):
-            out.append("<p>To approve, sign this exact payload with the approver key "
-                       "(<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature.</p><pre>%s</pre>"
-                       % esc(d["payload"]))
-            out.append(_form("/approvals/approve", token, d["id"], "", (
-                approval_fields(d) + '<label for="sig-%s">Detached SSH signature</label><textarea id="sig-%s" name="signature" rows="6" '
-                'required></textarea>' % (i[:12], i[:12])), "Approve (%s only)" % approved_word, "/next-steps"))
-        if d.get("edit_pending"):
-            out.append("<p>Waiting for edit to apply; refresh the export before signing.</p>")
-        out.append(_form("/approvals/reject", token, d["id"], "", (
-            '<label for="rej-%s">Denial reason (required)</label><input type="text" id="rej-%s" name="reason" '
-            'required maxlength="2000">' % (i[:12], i[:12])), "Deny", "/next-steps"))
-    out.append("</article>")
-    return "".join(out)
-
-
-def _next_sections(model, token):
-    """The three Next Steps sections (stable ids social, site, followup) from the queue's current rows."""
-    q = model["queue"]
-    out = ["<p>%s</p>" % esc(NEXT_CAVEAT), _source_note("Approval queue", q)]
-    if q["state"] != "ok":
-        return "".join(out)
-    for ident, title, kind, approved_word in NEXT_SECTIONS:
-        rows = [d for d in q["drafts"] if d["kind"] == kind][:ROW_LIMIT]
-        out.append('<section id="%s"><h2>%s</h2>' % (ident, esc(title)))
-        out.append("".join(_next_row(d, approved_word, token, token is not None) for d in rows)
-                   or "<p>No recommendations of this kind.</p>")
-        out.append("</section>")
-    return "".join(out)
-
-
-def render_next_steps(model, *, csrf_token=None):
-    """Next steps in plain words (AGE-3184): one task box with one button to the first suggestion waiting for G, then
-    the three kinds (stable ids social, site, followup), waiting ones open and decided ones folded. Kinds, ids,
-    request codes, record ids and saved-choice notes sit under Technical details; the exact text to sign in a
-    "Text to sign" box above the signature box. Every form posts the same fields to the same routes as before.
-    csrf_token=None renders the static, non-actionable copy (no forms, no token)."""
-    q = model["queue"]
-    ok = q["state"] == "ok"
-    groups, number, waiting, total = [], 0, [], 0
-    for ident, title, kind, approved_word in NEXT_SECTIONS:
-        every = [d for d in q["drafts"] if d["kind"] == kind] if ok else []
-        every.sort(key=lambda d: d["status"] != "pending")  # waiting first, each group in queue order, then the limit
-        pending = sum(d["status"] == "pending" for d in every)
-        total += pending
-        cards = []
-        for d in every[:ROW_LIMIT]:
-            number += 1
-            if d["status"] == "pending":
-                waiting.append(number)
-            cards.append(_step_card(d, number, approved_word, csrf_token))
-        more = len(every) - ROW_LIMIT
-        if more > 0:
-            cards.append("<p>%s</p>" % esc("%d more not shown here." % more))
-        groups.append((ident, kind, cards, pending))
-    # AGE-3184 census 12-17: with no suggestion at all the page still opened "Approve or turn down each one. Approving
-    # records your decision on this draft only. Nothing is posted, ..." above "Nothing needs you". The page says what
-    # it is; what approving does is said only when a suggestion is shown (waiting, or decided and read "Approved to
-    # post"), and the task box already says "Read each one, then approve it or turn it down".
-    purpose = STEPS_PURPOSE + (" " + NEXT_CAVEAT if number else "")
-    out = [console_layout.start("Next steps", page_style=STEPS_STYLE, task=True), "<h1>Next steps</h1>",
-           '<p class="purpose">%s</p>' % esc(purpose),
-           console_layout.sources_banner([] if ok else ["the list of suggested drafts"]),
-           _steps_task(q, waiting, total, csrf_token)]
-    # AGE-3184 live 12-15: under "Nothing needs you" the page went on "Social media posts: 0 waiting. No suggested
-    # posts." for each of the three kinds. A kind with no suggestions at all (or an unread list, which the box
-    # already names) gets no section; one with only decided suggestions keeps its section and folded cards.
-    for ident, kind, cards, pending in groups:
-        if not cards:
-            continue
-        out.append('<section class="task-list" id="%s"><h2>%s</h2>%s</section>' % (
-            ident, esc("%s: %d waiting" % (STEP_TITLES[kind], pending)), "".join(cards)))
-    if not ok:
-        out.append('<details class="tech"><summary>Technical details</summary>%s</details>' % _source_note(
-            "Approval queue", q))
-    out.append(console_layout.run_details("<p>%s</p>" % esc(
-        "Live: a decision is recorded only; nothing is sent or published." if csrf_token is not None
-        else "Static copy: decisions are not available here.")))
-    return "\n".join(out) + console_layout.END + "\n"
-
-
-STEPS_PURPOSE = "Posts, website updates and follow-up letters we suggest."
-STEPS_STYLE = """
-.step{border-top:1px solid var(--line);padding:.75rem 0 1rem}.step h3{font-size:1.05rem;margin:0 0 .25rem}
-.step pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);border-radius:.5rem;padding:.75rem}
-.decide{display:grid;gap:.6rem;margin-top:.6rem}.decide form{display:grid;gap:.4rem}.decide button{width:100%}
-.fold>summary{font-weight:600;padding:.6rem 0}.tech{font-size:.9rem;color:var(--muted)}
-"""
-STEP_TITLES = {"next-social-post": "Social media posts", "next-site-update": "Website updates",
-               "next-followup-probe": "Follow-up letters to agencies"}
-STEP_DONE = {"approved-to-publish": "Approved to post", "approved-to-send": "Approved to send"}
-
-
-def _steps_task(q, waiting, total, token):
-    """total counts every waiting suggestion, also ones past ROW_LIMIT; waiting holds the shown card numbers."""
-    if q["state"] != "ok":
-        box = ('<section class="task"><h2>The suggestions could not be read</h2><p>This does not mean there are none. '
-               'Try again after the next records update.</p></section>')
-    elif not total:
-        box = '<section class="task"><h2>Nothing needs you</h2><p>No suggestion waits for you.</p></section>'
-    else:
-        box = ('<section class="task"><h2>%s for you</h2><p>Read each one, then approve it or turn it down.</p>'
-               '<a class="task-primary" href="#step-%d">Read the first one</a></section>' % (
-                   esc("%d suggestion%s" % (total, " waits" if total == 1 else "s wait")), waiting[0]))
-    if token is None:
-        box = box.replace("</section>", "<p>This is a read-only copy. Nothing can be changed here.</p></section>", 1)
-    return box
-
-
-def _step_saved(note):
-    """A choice saved on this console but not used yet. A records update can defer it with no reason or refuse it,
-    so no result or reason is promised."""
-    if str(note).startswith("not applied"):
-        return console_layout.not_used(note)
-    return "Your choice is saved but not used yet. A later records update may use it or turn it down."
-
-
-def _step_card(d, number, approved_word, token):
-    """One suggestion: who it is for, where it stands, why, its text and what it is based on, then (live, waiting)
-    the Text to sign box, the signature box with Approve, and Turn down with a reason. Codes are folded."""
-    ev = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
-    who = console_layout.words(d.get("office_name") or d["agency_id"]) or "Agency not known"
-    scope = "all their requests" if d["request_id"] == "agency-wide" else "one request"
-    state = {"pending": "Waiting for you.", "approved": STEP_DONE.get(approved_word, "Approved") + ".",
-             "rejected": "Turned down."}.get(d["status"], console_layout.words(d["status"]) + ".")
-    wording = ("Written from a template." if ev.get("wording") == "template"
-               else "Written with a computer's help. Check every word.")
-    out = ['<article class="step" id="step-%d" aria-label="Suggestion %d"><h3>%s · %s</h3><p>%s %s</p>' % (
-        number, number, esc(who), esc(scope), esc(state), esc(wording))]
-    if ev.get("why"):
-        out.append("<p><strong>Why we suggest it:</strong> %s</p>" % esc(_text(ev.get("why"), 400)))
-    if d.get("reason"):
-        out.append("<p><strong>Why it was turned down:</strong> %s</p>" % esc(d["reason"]))
-    # AGE-3184: a console sign-in reads as the address, not "<email> via Access" (console_layout.person).
-    if d.get("approved_by"):
-        out.append("<p>Approved by %s.</p>" % esc(console_layout.person(d["approved_by"])))
-    elif d["status"] == "rejected" and d.get("actor"):
-        out.append("<p>Turned down by %s.</p>" % esc(console_layout.person(d["actor"])))
-    out.append("<p><strong>The text:</strong></p><pre>%s</pre>" % esc(d["body"]))
-    based = [p for p in ev.get("proposals") or [] if isinstance(p, dict)]
-    if based:
-        out.append("<p><strong>Based on:</strong></p><ul>%s</ul>" % "".join(
-            "<li>%s%s<q>%s</q></li>" % (esc(console_layout.words(_text(p.get("type"), 40)) or "A passage"),
-                                         esc(", page %s: " % p["page"] if p.get("page") is not None else ": "),
-                                         esc(_text(p.get("quote"), 600))) for p in based))
-    if d.get("pending_apply"):
-        out.append('<p role="status">%s</p>' % esc(_step_saved(d["pending_apply"])))
-    if token is not None and d["status"] == "pending":
-        forms = []
-        if d.get("edit_pending"):
-            forms.append("<p>An edit is still being saved. You can sign after the next records update.</p>")
-        elif d.get("payload") is not None:
-            forms.append('<details class="tech"><summary>Text to sign</summary><p>Sign these exact words with your '
-                         'approver key (<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature '
-                         'below.</p><pre>%s</pre></details>' % esc(d["payload"]))
-            forms.append(_form("/approvals/approve", token, d["id"], "", (
-                approval_fields(d) + '<label for="sig-%d">Your signature over the words in "Text to sign" above'
-                '</label><textarea id="sig-%d" name="signature" rows="5" required></textarea>' % (number, number)),
-                "Approve", "/next-steps"))
-        forms.append(_form("/approvals/reject", token, d["id"], "", (
-            '<label for="rej-%d">Why not? (required)</label><input type="text" id="rej-%d" name="reason" required '
-            'maxlength="2000">' % (number, number)), "Turn down", "/next-steps"))
-        out.append('<div class="decide">%s</div>' % "".join(forms))
-    tech = [("Kind", d["kind"]), ("Draft", d["id"]), ("Office", d["agency_id"]), ("Request", d["request_id"]),
-            ("State", _next_label(d, approved_word)), ("Saved choice", d.get("pending_apply")),
-            ("Last change", "%s at %s" % (d.get("actor"), d.get("updated_at")) if d.get("updated_at") else None),
-            ("Records quoted", ", ".join(str(p.get("item_id")) for p in based if p.get("item_id")))]
-    out.append('<details class="tech"><summary>Technical details</summary><dl>%s</dl></details></article>' % "".join(
-        "<dt>%s</dt><dd>%s</dd>" % (esc(k), esc(v)) for k, v in tech if v))
-    card = "".join(out)
-    if d["status"] == "pending":
-        return card
-    return '<details class="fold"><summary>%s</summary>%s</details>' % (
-        esc("%s: %s" % (who, state.rstrip(".").lower())), card)
-
-
-def _mailbox_cell(model, d, logged=False):
-    """Mailbox state of one draft from the placement journal. Nothing here sends or contacts a server."""
-    mb = model.get("mail_drafts")
-    if mb is None:
-        return ""
-    if mb.get("state") != "ok":
-        return "<dt>Mailbox</dt><dd>Placement state unavailable: %s</dd>" % esc(mb.get("code", "unknown"))
-    mine = {r["revision"]: r for r in mb["rows"] if r["queue_id"] == d["id"]}
-    now = mine.get(d["revision"])
-    sent = {rev: mail_drafts.sent_note(r) for rev, r in mine.items() if mail_drafts.sent_note(r)}
-    sent_lines = ["Revision %s: %s" % (esc(rev), esc(note)) for rev, note in sorted(sent.items())]
-    if d["status"] != "approved":
-        earlier = [r for r in mine.values() if r["state"] in ("placed", "found_existing") and r["revision"] not in sent]
-        if not earlier and not sent:
-            return ""
-        lines = ["Earlier revision %s is in Drafts; the edited text is not placed until it is approved."
-                 % esc(max(r["revision"] for r in earlier))] if earlier else []
-        lines += sent_lines or ([] if logged else ["Draft only. Nothing has been sent."])
-        return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
-    lines = []
-    if now is None:
-        lines.append("Not placed yet")
-    elif now["state"] == "failed":
-        lines.append("Placement failed: %s" % esc(now.get("code", "unknown")))
-    elif d["revision"] in sent:
-        mid = str(now.get("message_id") or "")
-        lines.append("Message-ID <code>%s</code>" % esc(mid))
-    else:
-        mid = str(now.get("message_id") or "")
-        lines.append("In Drafts (%s)" % ("threaded" if now.get("threaded")
-                                         else "not threaded: " + esc(now.get("thread_reason") or "thread_not_found")))
-        lines.append('<a href="mid:%s">open by Message-ID</a> <code>%s</code>' % (
-            esc(urllib.parse.quote(mid.strip("<>"), safe="@")), esc(mid)))
-        lines.append("Text fingerprint <code>%s</code>" % esc(now.get("fingerprint") or ""))
-    for r in sorted(mine.values(), key=lambda r: r["revision"]):
-        if r["state"] == "superseded":
-            lines.append("Revision %s superseded by revision %s" % (esc(r["revision"]), esc(r.get("superseded_by"))))
-    lines += sent_lines or ([] if logged else ["Draft only. Nothing has been sent."])
-    return "<dt>Mailbox</dt><dd>%s</dd>" % "<br>".join(lines)
-
-
-def _send_cell(model, d):
-    """What the record of sent letters says of this approved revision. Read only; the console sends nothing."""
-    sends = model["sends"]
-    if d["status"] != "approved":
-        return ""
-    if sends["state"] != "ok":
-        return "<dt>Send</dt><dd>Record of sent letters unavailable: %s</dd>" % esc(sends["code"])
-    last = next((r for r in sends["rows"] if (r["queue_id"], r.get("revision")) == (d["id"], d["revision"])), None)
-    if last is None:
-        return ""
-    if last.get("state") == "sent":
-        text = "Sent %s (message id <code>%s</code>)" % (esc(last.get("at")), esc(last.get("message_id") or ""))
-    else:
-        text = esc("Send refused: %s" % last.get("code") if last.get("state") in ("refused", "failed") else
-                   console_review.UNRESOLVED)
-    return "<dt>Send</dt><dd>%s</dd>" % text
-
-
-def _drafts_section(model, token):
-    q = model["queue"]
-    live = token is not None
-    out = [_source_note("Approval queue", q)]
-    out.append("<p>Approval marks a correspondence draft approved-to-send for a human. It does not send anything, "
-               "publish, verify facts, or clear OCR/review flags. Attribution of reject/edit is the local "
-               "operator label, not authenticated identity.</p>")
-    if q["state"] != "ok":
-        return "".join(out) + "<p>Decisions are disabled while the queue is unavailable.</p>"
-    if not q["drafts"]:
-        out.append("<p>No drafts in the queue.</p>")
-    for d in q["drafts"][:ROW_LIMIT]:
-        i = esc(d["id"])
-        out.append('<article class="draft" aria-label="Draft %s"><h3>%s draft for %s</h3>' % (
-            i[:12], esc(d["kind"]), esc(d.get("office_name") or d["agency_id"])))
-        out.append("<dl><dt>Status</dt><dd>%s (revision %s)</dd><dt>Audit</dt><dd>last action by %s at %s; created %s"
-                   "</dd><dt>Item / request / run</dt><dd>%s / %s / %s</dd>" % (
-                       esc(d["status"] + (" (%s)" % d["pending_apply"] if d.get("pending_apply") else "")),
-                       esc(d["revision"]), esc(d["actor"]), esc(d["updated_at"]),
-                       esc(d["created_at"]), esc(d["item_id"]), esc(d["request_id"]), esc(d["source_run_id"])))
-        if d.get("reason"):
-            out.append("<dt>Rejection reason</dt><dd>%s</dd>" % esc(d["reason"]))
-        if d.get("approved_by"):
-            out.append("<dt>Approved by</dt><dd>%s</dd>" % esc(d["approved_by"]))
-        from . import mail_preview
-        out.append("</dl>" + mail_preview.context_html(d.get("review_context")) + "<dl>")
-        sends = model["sends"]  # a log that names any version of the letter, or that we cannot read: never say nothing was sent
-        out.append(_mailbox_cell(model, d, sends["state"] != "ok" or any(r["queue_id"] == d["id"] for r in sends["rows"])))
-        out.append(_send_cell(model, d))
-        out.append("<dt>Text</dt><dd><pre>%s</pre></dd></dl>" % esc(d["body"]))
-        if live and d["status"] == "pending":
-            out.append('<p><a href="/review?id=%s">Review</a></p>' % i)
-            if d.get("payload") is not None and not d.get("edit_pending"):
-                out.append("<p>To approve, sign this exact payload with the approver key "
-                           "(<code>ssh-keygen -Y sign -n deflock-approval</code>) and paste the signature.</p>"
-                           "<pre>%s</pre>" % esc(d["payload"]))
-            out.append(_form("/approvals/reject", token, d["id"], "", (
-                '<label for="rej-%s">Rejection reason (required)</label><input type="text" id="rej-%s" '
-                'name="reason" required maxlength="2000">' % (i[:12], i[:12])), "Reject"))
-            editor = revision_field(d) + (
-                '<label for="ed-%s">Draft text</label><textarea id="ed-%s" name="body" rows="10" required>\n%s'
-                '</textarea>' % (i[:12], i[:12], esc(d["body"])))
-            editor += '<button type="submit">Save edit</button>'
-            if d.get("edit_pending"):
-                editor += '<p>Waiting for edit to apply; refresh the export before signing.</p>'
-            elif d.get("payload") is not None:
-                editor += ('<label>Detached SSH signature<textarea name="signature"></textarea></label>'
-                           '<button type="submit" formaction="/approvals/approve">Approve (marks approved-to-send only)</button>')
-            out.append(_form("/approvals/edit", token, d["id"], "", editor, "Save edit").replace(
-                '<button type="submit">Save edit</button></form>', "</form>"))
-        out.append("</article>")
-    return "".join(out)
-
-
-OLD_PAGE_PURPOSE = "This page used to show everything at once. Each part now has its own, simpler page."
-
-
-def render_dashboard(model, *, csrf_token=None, served=False):
-    """Same model, same bytes. csrf_token=None renders the static, non-actionable snapshot.
-
-    served=True is the console's /dashboard (AGE-3184 audit: retired, Home has what G needs): one plain box with one
-    button to Home, the old all-in-one view folded whole under Technical details for debugging. Its sections, forms
-    and headings stay byte-for-byte inside that box. The static file (records panel --render) keeps served=False."""
-    if served:
-        return "\n".join([
-            console_layout.start("Old overview page", task=True), "<h1>Old overview page</h1>",
-            '<p class="purpose">%s</p>' % esc(OLD_PAGE_PURPOSE),
-            '<section class="task"><h2>Nothing to do here</h2><p>Home shows what needs you.</p>'
-            '<a class="task-primary" href="/">Go to Home</a></section>',
-            '<details class="tech"><summary>Technical details</summary>%s</details>' % _dashboard_body(model, csrf_token),
-            console_layout.run_details("<p>The old view is kept only to help find problems.</p>"),
-        ]) + console_layout.END + "\n"
-    return console_layout.shell("Private records dashboard", _dashboard_body(model, csrf_token))
-
-
-def _dashboard_body(model, csrf_token):
-    live = csrf_token is not None
-    mode = ("Live: approvals mark approved-to-send only; nothing is sent." if live
-            else "Static snapshot — decisions unavailable")
-    sections = {"mail": _mail_section(model), "documents": _documents_section(model),
-                "stages": _stages_section(model), "findings": _findings_section(model),
-                "deadlines": _deadlines_section(model), "drafts": _drafts_section(model, csrf_token)}
-    out = ['<header>',
-           '<h1>Records pipeline dashboard</h1>',
-           '<p class="notice">' + esc(mode) + "</p>",
-           "<p>Run %s, captured %s, deadlines as of %s. Current ledger state and the selected run's outcomes are "
-           "separate sources.</p>" % (esc(model["run_id"]), esc(model["captured_at"]), esc(model["as_of"])),
-           '<nav aria-label="Dashboard sections">']
-    out += ['<a href="#%s">%s</a>' % (i, esc(t)) for i, t in SECTIONS]
-    out.append('<a href="/next-steps">Next steps</a>' if live else '<a href="#social">Next steps</a>')
-    out.append('</nav></header>')
-    if not model["run_outputs_present"]:
-        out.append('<p class="diag" role="status">Selected run outputs unavailable (run_outputs_missing).</p>')
-    for ident, title in SECTIONS:
-        out.append('<section id="%s"><h2>%s</h2>%s</section>' % (ident, esc(title), sections[ident]))
-    if not live:
-        out.append(_next_sections(model, None))
-    return "\n".join(out)
-
-
-# ---- static writer -----------------------------------------------------------------------------------
-
-def write_snapshot(out_path, text, protected=()):
-    out = Path(os.path.abspath(out_path))
-    parent = out.parent
-    if any(p.is_symlink() for p in (parent, *parent.parents)) or not parent.is_dir():
-        raise PanelError("output_unsafe_path")
-    if out in {Path(os.path.abspath(p)) for p in protected}:
-        raise PanelError("output_collides_with_source")
-    try:
-        info = os.lstat(out)
-    except FileNotFoundError:
-        info = None
-    if info is not None and not stat.S_ISREG(info.st_mode):
-        raise PanelError("output_unsafe_path")
-    tmp = parent / (".%s.%s.tmp" % (out.name, secrets.token_hex(6)))
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            os.fchmod(stream.fileno(), 0o600)
-            stream.write(text)
-            stream.flush()
-            os.fsync(stream.fileno())
-        info = None
-        try:
-            info = os.lstat(out)
-        except FileNotFoundError:
-            pass
-        if info is not None and not stat.S_ISREG(info.st_mode):
-            raise PanelError("output_unsafe_path")
-        os.replace(tmp, out)
-    except OSError:
-        raise PanelError("output_write_failed") from None
-    finally:
-        try:
-            os.unlink(tmp)
-        except FileNotFoundError:
-            pass
 
 
 # ---- server ------------------------------------------------------------------------------------------
@@ -1194,21 +369,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if console_oversight.serve(self):  # Screens E and F
             return
-        route = self.path.partition("?")[0]
-        if route not in RETURNS:
-            if console_pages.serve(self):
-                return
-            return self._fail(404)
-        try:
-            if route == "/next-steps":
-                model = {"queue": _load_queue(self.options["project"], self.options["source"])}
-            else:
-                model = load_dashboard(**self.options)
-        except PanelError:
-            return self._fail(503)
-        if route == "/next-steps":
-            return self._send(200, render_next_steps(model, csrf_token=self.csrf_token()))
-        self._send(200, render_dashboard(model, csrf_token=self.csrf_token(), served=route == "/dashboard"))
+        if console_pages.serve(self):
+            return
+        if self.path.partition("?")[0] == "/dashboard":  # the old overview page: a saved link or an open form of it
+            return self._send(303, "", location="/")
+        self._fail(404)
 
     def _refuse_method(self):
         self._fail(405)
@@ -1533,7 +698,7 @@ def _check_backup_alerts_dir(path, *write_locations):
     return real
 
 
-def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, kit_root=None, as_of=None,
+def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=None, as_of=None,
                  timers=DEFAULT_TIMERS, system=True, mail_drafts_config=None, public_origin=None,
                  access_config=None, access_clock=None, manual_events_dir=None, meetings_dir=None, export_root=None,
                  decisions_dir=None, access_keys=None, analysis_root=None, flock_store=None, backup_alerts_dir=None,
@@ -1619,13 +784,13 @@ def build_server(project=None, run_id=None, *, actor, port=0, run_report_path=No
     server.mail_drafts_config = mail_drafts_config
     server.meetings_dir = meetings_dir
     server.options = {"project": os.path.abspath(project), "run_id": run_id, "run_report_path": run_report_path,
-                      "kit_root": kit_root, "as_of": as_of, "timers": tuple(timers), "system": system,
+                      "as_of": as_of, "timers": tuple(timers), "system": system,
                       "source": console_snapshot.LiveSource(os.path.abspath(project))}
     server.pinner = console_snapshot.Pinner(os.path.abspath(project)) if export_root is not None else None
     setattr(server, "stale_hours", stale_hours)
     server.decisions_dir = decisions_dir
     server.analysis_root = analysis_root
-    server.flock_store = flock_store  # its own attribute: never passed to the dashboard loaders
+    server.flock_store = flock_store  # its own attribute: not among the options every page gets
     server.backup_alerts_dir = backup_alerts_dir  # likewise: read only by /health, never written
     server.phone_enrol_dir = phone_enrol_dir  # public enrolment records only; never the export or the journal
     server.phone_enrol_key = secrets.token_bytes(32)  # binds each enrol challenge to this console process
@@ -1651,16 +816,11 @@ def panel_parser():
                              "record in DIR (absolute, 0700, apart from every other location); trusts nothing")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-report")
-    parser.add_argument("--stale-hours", type=int, default=console_data_age.DEFAULT_STALE_HOURS,
-                        help="warn when an export exceeds this age in hours (1..168; default: %(default)s)")
-    parser.add_argument("--kit-root")
     parser.add_argument("--meetings-dir", metavar="DIR", help="read-only campaign directory for calendar meetings")
-    parser.add_argument("--as-of", help="YYYY-MM-DD; fixes the deadline day and health clock (UTC midnight)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--public-origin", metavar="URL", help="one exact HTTPS origin behind validated Access")
     parser.add_argument("--manual-events", metavar="DIR", help="private external manual-event journal directory")
     parser.add_argument("--actor", help="operator label for Reject and Edit (not authenticated identity)")
-    parser.add_argument("--render", metavar="OUT.html", help="write a static, non-actionable snapshot and exit")
     parser.add_argument("--timer-unit", action="append", help="systemd user timer to report (repeatable)")
     parser.add_argument("--no-system", action="store_true", help="skip timer and disk checks")
     parser.add_argument("--mail-drafts-config", metavar="FILE",
@@ -1692,37 +852,15 @@ def main(argv=None):
     try:
         args.export_root = export_root_from_cwd(args.export_root, os.getcwd())
         check_run_id(args.run_id)
-        parse_as_of(args.as_of)
-        _check_stale_hours(args.stale_hours)
         if args.decisions_dir is not None and args.export_root is None:
             raise PanelError("journal_needs_export")
         if (args.project is None) == (args.export_root is None) or (args.export_root is not None and (
-                args.run_id != "auto" or args.render or args.mail_drafts_config)):
+                args.run_id != "auto" or args.mail_drafts_config)):
             raise PanelError("export_mode_invalid")
         try:
             console_manual_events.check_manual_events_dir(args.manual_events, args.project or args.export_root)
         except ValueError:
             raise PanelError("manual_events_dir_invalid") from None
-        if args.render:
-            model = load_dashboard(args.project, args.run_id, run_report_path=args.run_report, kit_root=args.kit_root,
-                                   as_of=args.as_of, timers=timers, system=not args.no_system)
-            project = Path(os.path.abspath(args.project))
-            protected = [project / "processing-v1" / "ledger.sqlite", project / "approvals" / "queue.jsonl",
-                         project / "run-outputs" / args.run_id / "outcomes" / "received-items.json"]
-            protected += [Path(p) for p in (args.run_report,) if p]
-            text = render_dashboard(model)
-            if args.analysis_root is not None:  # the same renderer with no token: the list and exact text, no forms
-                try:
-                    root = console_findings.check_root(args.analysis_root, None, None)
-                except ValueError:
-                    raise PanelError("analysis_root_invalid") from None
-                out = os.path.abspath(args.render)
-                if out == root or out.startswith(root + os.sep):
-                    raise PanelError("output_collides_with_source")
-                text = text.replace("</main>", "<section id=\"finding-review\">%s</section></main>" % console_findings.render_body(console_findings.load(root), None), 1)
-            text = console_data_age.insert(text, live=True, static=True, now=datetime.fromisoformat(model["captured_at"]))
-            write_snapshot(args.render, text, protected)
-            return 0
         if not args.actor:
             raise PanelError("actor_required")
         if args.public_origin is not None:
@@ -1739,13 +877,13 @@ def main(argv=None):
         if not 1 <= args.port <= 65535:
             raise PanelError("port_invalid")
         server = build_server(args.project, args.run_id, actor=args.actor, port=args.port,
-                              run_report_path=args.run_report, kit_root=args.kit_root, as_of=args.as_of,
+                              run_report_path=args.run_report,
                               timers=timers, system=not args.no_system, mail_drafts_config=args.mail_drafts_config,
                               public_origin=args.public_origin,
                               access_config=access, manual_events_dir=args.manual_events, meetings_dir=args.meetings_dir,
                               export_root=args.export_root, decisions_dir=args.decisions_dir, access_keys=args.access_keys,
                               analysis_root=args.analysis_root, flock_store=args.flock_store,
-                              backup_alerts_dir=args.backup_alerts_dir, stale_hours=args.stale_hours,
+                              backup_alerts_dir=args.backup_alerts_dir,
                               phone_enrol_dir=args.phone_enrol_dir)
     except PanelError as error:
         print(error.code, file=sys.stderr)

@@ -70,8 +70,7 @@ request's reason. A draft already queued is never withdrawn or edited; the hold 
 `answer_arrived` existed are unaffected.
 
 What clears it: a person records the determination date in the project's `MASTER-REQUEST-TRACKER.csv` (or the ledger) and the register is
-rebuilt; the state becomes `none` and the clock is read again. An extension or a production date alone does not clear it,
-and `kit-response` does not feed this register.
+rebuilt; the state becomes `none` and the clock is read again. An extension or a production date alone does not clear it.
 
 ### Hold while a reply may be waiting to be tied
 

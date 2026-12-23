@@ -8,12 +8,12 @@ passed, and never without the owner approvals required by AGENTS.md.
 2. Review current plan/usage costs before authorizing any purchase.
 3. Preserve registrar and mail DNS: MX, SPF, DKIM, DMARC and verification records.
 4. Deploy only the generated public directory with Workers Static Assets.
-5. Keep private evidence, the ledger and the kit off the site account: they are never asset folders.
+5. Keep private evidence and the ledger off the site account: they are never asset folders.
 6. Protect any private route with validated owner identity; test anonymous denial and
    authorized access; never trust visitor-supplied identity headers.
 7. Configure the canonical hostname and HTTP/HTTPS apex/www redirect matrix.
 8. Add a provider-hosted signup form with the exact origin, a matching CSP, and CAPTCHA
-   hostnames. Replace the starter's form-action/frame policy intentionally when integrating.
+   hostnames. Set the form-action/frame policy intentionally when integrating.
 9. Use one approved test address to verify consent, welcome, list status and unsubscribe.
    Do not reactivate suppressed users during an import.
 10. Keep analytics off rendering/signup critical paths; confirm actual stored events.

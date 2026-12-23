@@ -2,7 +2,7 @@
 projection of the SAME run's existing comparison ratings.
 
 Deterministic rules only: no model, network, original-document parsing, OCR,
-ledger write, kit write or send. Everything is documentary screening that needs
+ledger write or send. Everything is documentary screening that needs
 human and attorney review (the us-ca law package is draft); nothing here is a
 legal conclusion and nothing is published. Text is read only from the current
 extraction membership with the same hash bindings as factsheets.collect.
@@ -33,7 +33,7 @@ MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 MAX_LINE = 2000
 KINDS = ("response", "extension", "denial", "fee", "records", "other")
 SPECIFIC = ("extension", "denial", "fee", "records")
-# Read-only meaning map onto kit_track.KINDS; kit tracking is never written here.
+# The ended starter kit's words for the same answers; `kit_equivalent` is part of the saved item format.
 KIT_CROSSWALK = {"extension": "extension", "denial": "denied", "fee": "fee_estimate",
                  "records": "produced", "response": "acknowledged_or_determination", "other": None}
 DISCLAIMER = ("Private documentary screening; REVIEW REQUIRED, not a legal conclusion. The us-ca law "

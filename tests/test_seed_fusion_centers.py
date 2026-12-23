@@ -1,12 +1,10 @@
-"""DF0237-06: officially sourced California fusion centers are seeded as kind fusion_center, opt-in only.
+"""DF0237-06: officially sourced California fusion centers are seeded as kind fusion_center.
 
-Synthetic temporary campaigns only; no network; nothing is sent.
+Synthetic rows only; no network; nothing is sent.
 """
 import datetime
 import json
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,19 +25,6 @@ def synthetic(**changes):
            "host_source_url": "https://example.gov/about", "checked_on": "2026-11-04"}
     row.update(changes)
     return row
-
-
-def init(root, county):
-    args = [sys.executable, "-B", "-m", "campaign_tool", "init", "--directory", str(root),
-            "--name", "Synthetic Campaign", "--county", county, "--state", "CA"]
-    result = subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
-    return root
-
-
-def cli(*args):
-    return subprocess.run([sys.executable, "-B", "-m", "campaign_tool", *map(str, args)], cwd=REPO_ROOT,
-                          capture_output=True, text=True, timeout=60)
 
 
 def seed_entries(seed, kind="fusion_center"):
@@ -119,107 +104,11 @@ class SeedRowTests(unittest.TestCase):
             county["agencies"] = [a for a in county["agencies"] if a["kind"] != "fusion_center"]
         self.assertEqual(built, plain)
 
-
-class ResolutionTests(unittest.TestCase):
-    def test_multicounty_and_city_resolution(self):
-        centers = [synthetic()]
-        names = {}
-        for fips in (ALAMEDA, SAN_DIEGO, ORANGE):
-            names[fips] = [a["agency_id"] for a in seedtool.fusion_agencies(fips, centers)]
-        self.assertEqual(names[ALAMEDA], ["ca-synthetic-regional-center-fusion-center-alameda"])
-        self.assertEqual(names[SAN_DIEGO], ["ca-synthetic-regional-center-fusion-center-san-diego"])
-        self.assertEqual(names[ORANGE], [])  # headquarters is never inferred; an unserved county gets none
-        self.assertEqual(seedtool.fusion_agencies(ALAMEDA, []), [])
-        with mock.patch.object(seedtool, "FUSION_CENTERS", centers):
-            seed = seedtool.build(seedtool.load_overlay())
-        oakland = discovery.agencies_for(discovery.locate("Oakland", "CA", seed), seed, ("police", "fusion_center"))
-        self.assertEqual([a["kind"] for a in oakland][-1], "fusion_center")
-        default = discovery.agencies_for(discovery.locate("Oakland", "CA", seed), seed)
-        self.assertNotIn("fusion_center", [a["kind"] for a in default])
-        self.assertEqual(discovery.agencies_for(discovery.locate("Orange County", "CA", seed), seed, ("fusion_center",)), [])
-        order = [a["kind"] for a in discovery.agencies_for(
-            discovery.locate("Alameda County", "CA", seed), seed, ("fusion_center", "sheriff"))]
-        self.assertEqual(order, ["fusion_center", "sheriff"])
-
-    def test_kind_wiring(self):
-        self.assertNotIn("fusion_center", discovery.DEFAULT_INCLUDE)
-        self.assertNotIn("fusion_center", discovery.CITY_KINDS)
-        self.assertEqual(discovery.OPT_IN_KINDS[-1], "fusion_center")
-        self.assertIn("fusion_center", discovery.LAW_ENFORCEMENT_KINDS)
-        self.assertIn("fusion_center", discovery.COUNTY_KINDS)
-        schema = json.loads((REPO_ROOT / "schemas" / "agency-seed.schema.json").read_text(encoding="utf-8"))
-        text = json.dumps(schema)
-        self.assertIn('"fusion_center"', text)
-        self.assertIn("checked_on", text)
-
-
-class KitTests(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix="synthetic-fusion-")
-        self.addCleanup(temporary.cleanup)
-        self.tmp = Path(temporary.name)
-
-    def kit(self, root, *include, scope=None):
-        args = ["kit", "--directory", root]
-        for kind in include:
-            args += ["--include", kind]
-        if scope:
-            args += ["--scope", scope]
-        return cli(*args)
-
-    def agencies(self, root):
-        return json.loads((root / "kit" / "agencies.json").read_text(encoding="utf-8"))
-
-    def test_default_kit_unchanged_and_fusion_only_include(self):
-        default = init(self.tmp / "default", "Orange")
-        self.assertEqual(self.kit(default).returncode, 0)
-        self.assertNotIn("fusion_center", [a["kind"] for a in self.agencies(default)])
-        only = init(self.tmp / "only", "Orange")
-        result = self.kit(only, "fusion_center")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        listed = self.agencies(only)
-        self.assertEqual([a["agency_id"] for a in listed],
-                         ["ca-orange-county-intelligence-assessment-center-fusion-center-orange"])
-        self.assertIs(listed[0]["verified"], False)
-        self.assertIsNone(listed[0]["records_email"])
-        drafts = {p.name for p in (only / "kit" / "requests").glob("*.md")}
-        self.assertEqual(drafts, {"ca-orange-county-intelligence-assessment-center-fusion-center-orange.md"})
-        # an existing agencies.json is kept byte for byte when kit is rerun with another include
-        before = (only / "kit" / "agencies.json").read_bytes()
-        self.assertEqual(self.kit(only, "sheriff", "fusion_center").returncode, 0)
-        self.assertEqual((only / "kit" / "agencies.json").read_bytes(), before)
-        # a county without a listed center gets nothing invented
-        elsewhere = init(self.tmp / "elsewhere", "Alpine")
-        self.assertEqual(self.kit(elsewhere, "fusion_center").returncode, 0)
-        self.assertEqual(self.agencies(elsewhere), [])
-        helped = cli("kit", "--help")
-        self.assertIn("fusion_center (opt-in)", " ".join(helped.stdout.split()))
-
-    def test_select_deselect_and_sharing_scope(self):
-        root = init(self.tmp / "campaign", "Orange")
-        self.assertEqual(self.kit(root, "fusion_center", scope="sharing").returncode, 0)
-        agency_id = "ca-orange-county-intelligence-assessment-center-fusion-center-orange"
-        draft = root / "kit" / "requests" / f"{agency_id}.md"
-        self.assertTrue(draft.exists())
-        text = draft.read_text(encoding="utf-8")
-        self.assertEqual(self.kit(root, "fusion_center", scope="sharing").returncode, 0)
-        self.assertEqual(draft.read_text(encoding="utf-8"), text)
-        self.assertEqual(cli("kit-agency", "deselect", "--directory", root, "--id", agency_id).returncode, 0)
-        self.assertEqual(self.kit(root, "fusion_center", scope="sharing").returncode, 0)
-        self.assertFalse(draft.exists(), "an unedited draft for a deselected center is removed")
-        self.assertEqual(cli("kit-agency", "select", "--directory", root, "--id", agency_id).returncode, 0)
-        self.assertEqual(self.kit(root, "fusion_center", scope="sharing").returncode, 0)
-        self.assertEqual(draft.read_text(encoding="utf-8"), text)
-        package = json.loads((REPO_ROOT / "jurisdictions" / "us-ca" / "package.json").read_text(encoding="utf-8"))
-        self.assertIn("sharing", json.dumps(package))
-        unknown = cli("kit-agency", "select", "--directory", root, "--id", "ca-no-such-fusion-center-orange")
-        self.assertNotEqual(unknown.returncode, 0)
-        added = cli("kit-agency", "add", "--directory", root, "--id", "ca-synthetic-fusion-center-orange",
-                    "--name", "Synthetic Fusion Center", "--kind", "fusion_center")
-        self.assertEqual(added.returncode, 0, added.stderr)
-        again = cli("kit-agency", "add", "--directory", root, "--id", "ca-synthetic-fusion-center-orange",
-                    "--name", "Synthetic Fusion Center", "--kind", "fusion_center")
-        self.assertNotEqual(again.returncode, 0)
+    def test_a_center_gets_one_entry_in_each_county_it_serves_and_in_no_other(self):
+        ids = {fips: [a["agency_id"] for a in seedtool.fusion_agencies(fips, [synthetic()])] for fips in (ALAMEDA, SAN_DIEGO, ORANGE)}
+        self.assertEqual(ids, {ALAMEDA: ["ca-synthetic-regional-center-fusion-center-alameda"],
+                               SAN_DIEGO: ["ca-synthetic-regional-center-fusion-center-san-diego"], ORANGE: []})
+        self.assertEqual(seedtool.fusion_agencies(ORANGE, []), [])  # an empty table is not the real one
 
 
 class ResourceTests(unittest.TestCase):

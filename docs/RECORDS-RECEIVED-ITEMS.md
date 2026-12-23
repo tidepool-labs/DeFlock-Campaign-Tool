@@ -4,7 +4,7 @@ The records `outputs` stage writes, right after `comparison.json`, one private f
 `<project>/run-outputs/<run_id>/outcomes/received-items.json` (directory 0700, file 0600,
 schema `records-received-item-v1`, described by `schemas/records-received-item-v1.json`).
 It is a cumulative snapshot as of that run, not a "new since last time" cursor. Nothing is
-sent, approved, published or written to the ledger or kit tracking.
+sent, approved, published or written to the ledger.
 
 **Review required, never a conclusion.** Every item and finding carries
 `review_required: true`, `legal_conclusion: false` and (findings) `needs_attorney_review: true`;
@@ -32,8 +32,8 @@ the us-ca law package is draft and each finding says so.
   page contract above (a non-mail unit with a MIME-looking locator still stays `other` with `page_locator_unavailable`).
   Readers that need a page (comparison evidence, gap proposals, tracker updates, cited pages) treat a part
   citation as no page, as before; reply drafts quote it as "message part P". Only originals whose admission resolves (`effective_original`) are read;
-  an unresolved binding omits the original unread. `kit_equivalent` is a read-only crosswalk to
-  `kit_track` kinds (extension, denied, fee_estimate, produced; response maps to acknowledged or determination).
+  an unresolved binding omits the original unread. `kit_equivalent` holds the ended starter kit's
+  word for the same answer (extension, denied, fee_estimate, produced; response maps to acknowledged or determination).
 - `release_acquired` (AGE-743): `true` when the original has at least one portal-download occurrence (`kind`
   `portal`) or verified document-drop occurrence (`acquisition_method` `verified_local_document_drop`) and no
   `mail` or `attachment` occurrence; otherwise `false`. Provenance only: it never changes `kind`. The DFGL-05

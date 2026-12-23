@@ -282,16 +282,6 @@ class RefusalInvarianceTest(unittest.TestCase):
         with mock.patch.object(lc, "SENTENCE_SPLIT", None):
             self.assertEqual(lc.legal_notes([("a", "x")]), ["review-required: a: legal-claim wording (guard-error)"])
 
-    def test_wrappers_inherit_the_warnings_without_changing_their_clean_output(self):
-        entries = [{"answer_md": "There are 40 cameras."}, {"answer_md": "SB 34 requires a policy."}]
-        self.assertEqual(lc.faq_notes(entries), ["warning: faq.json.entries[0].answer_md: wording advisory (undated-count). Fix: " + FIX_COUNT])
-        self.assertEqual(lc.faq_notes([entries[1]]), [])
-        self.assertEqual(lc.elsewhere_notes([{"as_stated": "The sheriff hid the logs."}]),
-                         ["warning: elsewhere.json[0].as_stated: wording advisory (intent). Fix: " + FIX_INTENT])
-        self.assertEqual(lc.statement_notes([{"context_note": "There are 3 ALPRs."}]),
-                         ["warning: statements.json[0].context_note: wording advisory (undated-count). Fix: " + FIX_COUNT])
-        self.assertEqual(lc.elsewhere_notes([{"as_stated": "The agency can share data."}]), [])
-
     def test_documentation_names_the_tier_and_the_fixed_wording(self):
         doc = (ROOT / "docs" / "LEGAL-CLAIM-GUARD.md").read_text(encoding="utf-8")
         for needle in ("`intent`", "`undated-count`", FIX_INTENT, FIX_COUNT, GUARD_ERROR, "legal_advisories", "advisory_notes",

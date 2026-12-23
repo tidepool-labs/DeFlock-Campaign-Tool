@@ -10,7 +10,6 @@ from pathlib import Path
 import stat
 import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -341,11 +340,9 @@ class PacketPagePresentation(unittest.TestCase):
         self.expected = b'Synthetic <sample> &lt;\nSecond line.'
         row = dict(PACKET, id=PACKET_ID, status="proposed", revision=0,
                    proposed_at="2026-11-02", age_hours=0, expires_at="2026-11-16")
-        self.source = SimpleNamespace(packets_pending=lambda: [row], packets_status=lambda: {"switch": "OFF"},
-                                      packet_payload=lambda _: self.expected)
-        self.enterContext(mock.patch.object(console_packets, "LiveSource", return_value=self.source))
         self.enterContext(mock.patch.object(driver, "_trusted"))
         self.enterContext(mock.patch.object(public_packets, "pending", return_value=[row]))
+        self.enterContext(mock.patch.object(public_packets, "status", return_value={"switch": "OFF"}))
         self.enterContext(mock.patch.object(public_packets, "payload", return_value=self.expected))
         model = {"state": "ok", "broken": 0, "rows": [{"agency": SLUG, "finding_id": FINDING,
                  "topic": TOPIC, "review_state": "approved"}]}
@@ -361,7 +358,7 @@ class PacketPagePresentation(unittest.TestCase):
         self.assertEqual(driver._console_findings(self.paths), [self.paths.journal])
 
     def test_refuses_unapproved_page_presentation_even_with_exact_payload(self):
-        page = console_packets.render(str(self.paths.project), None, self.source)
+        page = console_packets.render(None, None, driver._Handler("/packets", None, None).options["source"])
         for name, changed in (
             ("extra-style", page.replace("</head>", "<style>pre { color: navy }</style></head>", 1)),
             ("changed-style", page.replace("</style>", "pre { color: navy }</style>", 1)),

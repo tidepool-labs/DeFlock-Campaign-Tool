@@ -3,7 +3,6 @@ import contextlib
 import csv
 import importlib.util
 import io
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,10 +37,6 @@ class DigestRankTests(unittest.TestCase):
             code = monitor.main(["digest", "--store", str(self.store), "--date", DATE])
         self.assertEqual(code, 0, out.getvalue())
         return (self.store / "digest" / (DATE + ".md")).read_text(encoding="utf-8").split("\n")[:-1]
-
-    def test_uses_the_shared_meetings_pattern_object(self):
-        from campaign_tool.meetings import KEYWORDS
-        self.assertIs(monitor.keywords(), KEYWORDS)
 
     def test_agencies_by_slug_relevant_first_order_kept_terms_marked(self):
         z, a, u = "Zed County", "alpha city", "https://www.zed.example/a/"
@@ -143,13 +138,13 @@ class DigestRankTests(unittest.TestCase):
             "- Example City: Line one # Flock <script>x</script> - [x](y) https://www.city.example/1 [M-000000000001]",
         ])
 
-    def test_import_failure_fails_digest_without_writing(self):
+    def test_a_missing_keyword_list_fails_digest_without_writing(self):
         with open(self.store / "MONITOR.csv", "w", encoding="utf-8", newline="") as out:
             csv.writer(out, lineterminator="\n").writerow(monitor.MONITOR_HEADER)
         out = io.StringIO()
-        with mock.patch.dict(sys.modules, {"campaign_tool.meetings": None}), contextlib.redirect_stdout(out):
+        with mock.patch.object(monitor, "KEYWORDS_FILE", self.store / "none.json"), contextlib.redirect_stdout(out):
             code = monitor.main(["digest", "--store", str(self.store), "--date", DATE])
-        self.assertEqual((code, out.getvalue()), (1, "io error: ImportError\n"))
+        self.assertEqual((code, "keyword list" in out.getvalue()), (1, True), out.getvalue())
         self.assertFalse((self.store / "digest").exists())
 
 

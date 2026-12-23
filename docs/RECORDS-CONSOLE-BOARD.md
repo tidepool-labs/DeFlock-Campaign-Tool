@@ -15,7 +15,6 @@ proposed packets share one queue: most overdue first, then closing windows,
 then oldest. Overdue is arithmetic on our records, not a legal finding.
 Open links lead to the existing action pages; Home adds no approval or send.
 Agency pages, redactions and findings show their not-connected source units.
-The unchanged pipeline dashboard is now at `GET /dashboard`.
 
 ## Manual events (REC-CON-4)
 

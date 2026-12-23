@@ -7,8 +7,8 @@ whether the response text answered it, cited an exemption, withheld it, said no
 records exist, left it unmentioned or contradicted itself, each with the exact
 quote and page.
 
-Deterministic rules only: no model, network, OCR, ledger write, kit write,
-outbox or send, and it drafts nothing. A rating is a machine reading that needs
+Deterministic rules only: no model, network, OCR, ledger write, outbox
+or send, and it drafts nothing. A rating is a machine reading that needs
 human review; a quoted citation is never judged valid here. Text is read only
 from the current extraction membership through received_items._current_units
 (the same hash-bound reader REC-AUTO-3 uses), never a second extraction reader.
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import re
 import sqlite3
 import stat

@@ -109,6 +109,11 @@ class TestCrossLogs(Base):
         _, out, _ = self.scan(self.index("a.csv\tcsv\tthird-party"), ori=None)
         self.assertIn("a.csv\tcsv\t1\t0\t0\t", out)
 
+    def test_an_underscore_in_a_column_name_is_a_space(self):
+        self.csv("a.csv", ["Org_Name", "Search__Time"], [["Pismo Test PD", "2026-03-02T12:00:00Z"]])
+        _, out, _ = self.scan(self.index("a.csv\tcsv\tthird-party"))
+        self.assertIn("a.csv\tcsv\t1\t1\t0\t0\t2026-03-02\t2026-03-02\t", out)
+
     def test_pacific_date_conversion(self):
         cases = {
             "2026-03-02T07:30:00Z": ("2026-03-01", "conv"),
