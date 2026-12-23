@@ -306,10 +306,6 @@ def serve(handler):
     if directory is None:
         return send(200, _page('<section class="task"><h2>Not turned on</h2><p>This console does not record decisions, '
                                'so there are none to show.</p></section>', "Decisions: not configured on this console"))
-    if pin is None:
-        return send(503, _page('<section class="task"><h2>Not available</h2><p>The latest records copy is missing, so '
-                               'we cannot show your decisions right now.</p></section>',
-                               "Outcomes unavailable. No export is available for this request."))
     try:
         records = []
         for position, entry in enumerate(console_journal.read(directory)):  # oldest first: the append order

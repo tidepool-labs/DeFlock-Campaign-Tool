@@ -12,7 +12,7 @@ from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import received_items as ri, unmatched
 from tests.approval_signing import Signer
 from tests.records import test_outcome_received_items as _ri
-from tests.records.export_console import console_for
+from tests.records.export_console import serve_export
 from tests.records.test_admin_panel import Http
 
 CALTRANS = ["Caltrans District 5\nWe have received your public records request.\n"]
@@ -20,7 +20,6 @@ SUBJECT, SENDER = "SECRET-SUBJECT-LINE", "clerk-local@caltrans.example"
 
 
 class UnmatchedTests(unittest.TestCase):
-    on_project = "test_approval"
     database: Path
     processing: Path
     project: Path
@@ -62,7 +61,7 @@ class UnmatchedTests(unittest.TestCase):
         return code, json.loads(out.getvalue())
 
     def server(self):
-        server = console_for(self)(self.project, "test-run", actor="operator-1", as_of="2041-02-04", system=False,
+        server = serve_export(self.project, "test-run", actor="operator-1", as_of="2041-02-04", system=False,
                                    run_report_path=self.project / "report.json")
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
@@ -147,22 +146,6 @@ class UnmatchedTests(unittest.TestCase):
         item = json.loads((self.outcomes("next-run") / "received-items.json").read_text())["items"][0]
         self.assertEqual((item["original_sha256"], item["agency_id"], item["request_id"]), (self.sha, "caltrans", "req-b"))
         self.assertEqual(json.loads((self.outcomes("next-run") / "unmatched-messages.json").read_text())["messages"], [])
-
-    def test_approval_retry_writes_a_link_only_when_missing(self):
-        self.run_outputs()
-        server, http = self.server()
-        ident = self.row()["id"]
-        sig = self.signer.sign(aq.approval_payload(self.project, ident, choice="req-b"))
-        with patch.object(unmatched, "append_link", side_effect=OSError("synthetic write failure")):
-            self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 503)
-        self.assertEqual(self.row()["status"], "approved")
-        links = unmatched.links_path(self.project)
-        self.assertFalse(links.exists())
-        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 303)
-        (line,) = links.read_text().splitlines()
-        self.assertEqual(json.loads(line)["request_id"], "req-b")
-        self.assertEqual(self.post(http, server, "approve", ident, signature=sig, choice="req-b"), 303)
-        self.assertEqual(links.read_text().splitlines(), [line])
 
     def test_choice_outside_the_candidates_is_400_and_changes_nothing(self):
         self.run_outputs()

@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 from . import approval_queue, console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
 from .outcomes.reading import esc
-from . import console_layout, console_snapshot
+from . import console_layout
 
 MAX_BYTES = 4 * 1024 * 1024
 
@@ -95,8 +95,7 @@ def sends_model(source):
         return co._unavailable("sends_unreadable")
 
 
-def load(project, run_id, now=None, *, meetings_dir=None, source=None):
-    source = source or console_snapshot.LiveSource(project)
+def load(project, run_id, now=None, *, meetings_dir=None, source):
     model = co.load(project, run_id, None, now, source=source)
     model["deadlines"] = cb.computed_dates(project, run_id)
     model["meetings"] = _load_meetings(meetings_dir)
@@ -769,6 +768,7 @@ def _project_source(project):
         queue_rows=lambda: approval_queue.load_queue(project),
         ask_history=lambda: None,  # says whose turn a letter is; no date comes from it
         send_results=lambda: mail_send.results(project, strict=True),
+        public_updates=lambda: co._load_public(project),
         packets_pending=lambda now: public_packets.pending(project, now))
 
 

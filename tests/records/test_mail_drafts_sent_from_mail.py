@@ -172,12 +172,12 @@ class SentFromMail(unittest.TestCase):
         source.send_results.return_value = []
         source.mail_drafts.return_value = live
         self.assertEqual(receipt(source, draft), "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
-        self.assertEqual(console_review.approval_status(self.project, draft, source=source),
+        self.assertEqual(console_review.approval_status(draft, source),
                          "Sent from your mail on Dec 13, 2026 at 8:09 AM.")
         self.assertEqual(console_review.delivery_context(source, draft)[0], False)
         source.mail_drafts.return_value = [row()]
         self.assertIn("Approved, not sent. A copy went to your Drafts folder.",
-                      console_review.approval_status(self.project, draft, source=source))
+                      console_review.approval_status(draft, source))
         self.assertIn("In your mail Drafts", receipt(source, draft))
         self.assertEqual(console_review.delivery_context(source, draft)[0], True)
 

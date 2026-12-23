@@ -92,7 +92,6 @@ _MODULES = {
     "synthetic stage-9 fact-sheet rehearsal inputs only (fictional message, seed and content) under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_facts",
     "synthetic stage-5 save-and-extract rehearsal files only (stdlib-built message, PDF and PNG, stage results, no-send counts) under an empty private sandbox; no live mailbox, records, OCR or sends": "records.rehearse_extract",
     "synthetic stage-6 OCR rehearsal files only (stdlib-built message and two-page PDF, a real local OCR receipt of fictional words, page methods, no-send counts) under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_ocr",
-    "A6 phone enrolment: public passkey records (no secret material) in the operator's enrolment dir and page response bytes; no catalog store": "records.console_phone_enrol records.phone_enrol",
     "generated drafts, exports and public content, no catalog store": """
         outbox outbox_batch social_instagram""",
     "other local files with no catalog store": """
@@ -134,7 +133,7 @@ MODULE_FUNCTIONS = {
     'records.catalog': ('capture_file', 'import_catalog',),
     'records.catalog_links': ('_lock', '_write_new', 'run',),
     'records.catalog_stage': ('CatalogAdapter.preserve_card',),
-    'records.e2e_proof': ('replay', '_read_pages', 'replay.telegram_text', '_apply_seed', '_seed_file', '_followup_files', '_private_file',),  # replay writes only under a new --out proof dir (OUT_EXISTS refuses reuse), and _read_pages saves the console pages it read there; _apply_seed writes only the replay sandbox ledger and its fact-sheets file (SEED_NOT_SANDBOX refuses any other project); _private_file (--with-adoption, called only by _prepare_adoption after the sandbox-marker guard: ADOPTION_NOT_SANDBOX refuses any other project) writes only the generated synthetic .example.invalid mail export and owner adoption config as new 0600 files under the replay sandbox, or accepts byte-identical existing ones; sends and publishes nothing
+    'records.e2e_proof': ('replay', '_build_server', '_read_pages', 'replay.telegram_text', '_apply_seed', '_seed_file', '_followup_files', '_private_file',),  # replay writes only under a new --out proof dir (OUT_EXISTS refuses reuse), and _read_pages saves the console pages it read there; _apply_seed writes only the replay sandbox ledger and its fact-sheets file (SEED_NOT_SANDBOX refuses any other project); _private_file (--with-adoption, called only by _prepare_adoption after the sandbox-marker guard: ADOPTION_NOT_SANDBOX refuses any other project) writes only the generated synthetic .example.invalid mail export and owner adoption config as new 0600 files under the replay sandbox, or accepts byte-identical existing ones; sends and publishes nothing
     'records.export_clearance': ('clearance',),
     'records.project_init': ('_write', '_starters', 'init_project',),  # one new private records project: campaign.json, .campaign-root, empty records root and queue, plus disabled starters (followup-settings.json, header-only agency-retention.csv, README-only agency-asks/ and followup-coverage/); refuses an existing root; sends nothing
     'records.first_request': ('main',),  # prints a draft to stdout; --queue appends only via the approval journal
@@ -221,10 +220,8 @@ MODULE_FUNCTIONS = {
     'records.finding_review_apply': ('_receipt',),  # DF2007-06: one 0600 O_APPEND receipt line (entry id, UTC time, outcome; no signature, claim or reason) per final finding-decision outcome in .analysis/finding-decisions-applied.jsonl; the review writer it calls is the classified finding_review one; sends and publishes nothing
     'records.console_apply': ('_receipt',),  # DFGL-16C: one 0600 O_APPEND receipt line per final decisions-apply outcome under the approval store lock; the writers it calls are the existing classified ones; no send
     'records.console_journal': ('append', '_new_form_token',),  # DFGL-16B decision journal outside the export: one 0600 O_APPEND line per validated console decision under flock; no live-project or export write, no signature check; sends nothing. _new_form_token (G card 54): one 0600 J/form-token holding the console's random CSRF form token, made once without the journal lock (private temp + hard link, temp removed); no personal data
-    'records.console_manual_events': ('append_events', 'post',),  # actor-bearing local-console manual events: append-only journal line and timeline refresh; nothing sent or published
+    'records.console_manual_events': ('append_events',),  # actor-bearing manual events of the console: append-only journal line; nothing sent or published
     'records.console_phone': ('serve',),  # A6 PHONE-SIGN-2: serve writes only the static tap script bytes to the HTTP response on GET; the POST journals via the classified console_journal.append; no file write, no signature check, sends nothing
-    'records.console_phone_enrol': ('serve',),  # A6 PR 3: serve answers GET with page/script response bytes only; the POST record write is phone_enrol.store
-    'records.phone_enrol': ('store',),  # A6 PR 3: one new 0600 public passkey record (O_EXCL) in the operator's enrolment dir; no secrets, trusts nothing, sends nothing
     'records.public_packets': (
         '_Locked.__enter__', '_Locked.append', '_replace', 'main',
     ),  # private packet journal (actor/signature history), lock and the site-content change file; nothing is published or deployed

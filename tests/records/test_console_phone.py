@@ -101,8 +101,7 @@ class ErrorPages(unittest.TestCase):
         self.assertIn("<h1>Your edit is still being applied</h1>", stub.sent[0][1])
         self.assertEqual(banned_words(stub.sent[0][1]), [])
         # Headings passed as words stay exactly as given, with no details box.
-        for heading in (ap.ACCESS_REFUSED, ap.SIGN_IN_UNCHECKED, "Saved, not yet confirmed",
-                        "Approved. The copy in Drafts is not confirmed yet", "Unknown agency"):
+        for heading in (ap.ACCESS_REFUSED, ap.SIGN_IN_UNCHECKED, "Unknown agency"):
             stub = _Stub()
             ap._Handler._fail(stub, 403, heading)
             self.assertIn("<h1>%s</h1>" % heading, stub.sent[0][1])
@@ -111,7 +110,7 @@ class ErrorPages(unittest.TestCase):
         stub = _Stub()
         ap._Handler._fail(stub, 400, detail="%s. %s" % (ap.EMPTY_FIELD["reject"], ap.NOTHING))
         self.assertIn("Say why you are turning it down. Nothing was saved or decided.", stub.sent[0][1])
-        for detail in (ap.UNSYNCED_DETAIL, ap.PLACED_UNSYNCED_DETAIL, *ap.EMPTY_FIELD.values()):
+        for detail in ap.EMPTY_FIELD.values():
             self.assertEqual(banned_words("<p>%s</p>" % detail), [], detail)
 
 

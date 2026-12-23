@@ -12,7 +12,6 @@ from . import approval_queue as aq, console_export as ce, console_snapshot as sn
 
 OK, UNAVAILABLE, UNKNOWN = "ok", "unavailable", "unknown"
 EXPLANATION = "Approval anchor state from the pinned export; verification still occurs when decisions are applied."
-NO_PIN = "Approval anchor state: unknown (no pinned export)."
 _MESSAGES = {
     OK: "approvals verify",
     UNAVAILABLE: "approvals are recorded but DEFERRED until the trust anchor is available",
@@ -46,19 +45,13 @@ def _from_pin_path(path):
 
 
 def from_source(source):
-    """State from the manifest of the request's own pinned export; unknown for live or unpinned sources."""
+    """State from the manifest of the request's own pinned export; unknown for a source without one."""
     pin = getattr(source, "pin", None)
     if not getattr(source, "snapshot", False) or not isinstance(getattr(pin, "path", None), str):
         return UNKNOWN
     return _from_pin_path(pin.path)
 
 
-def pinned(source):
-    return bool(getattr(source, "snapshot", False)) and getattr(source, "pin", None) is not None
-
-
-def paragraph(state, is_pinned=True):
+def paragraph(state):
     """The fixed status sentence shown on Home and Settings (plain text; callers escape)."""
-    if not is_pinned:
-        return NO_PIN
     return "%s. %s" % (message(state), EXPLANATION)

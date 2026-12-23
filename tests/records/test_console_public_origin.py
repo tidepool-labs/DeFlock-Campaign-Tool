@@ -117,7 +117,7 @@ class PublicOriginTests(ServerCase):
         for value in bad:
             with self.subTest(value=value), mock.patch.object(ap, "build_server") as build, \
                     contextlib.redirect_stderr(io.StringIO()) as err:
-                result = ap.main(["--project", str(self.project), "--run-id", RUN, "--actor", "op",
+                result = ap.main(["--export-root", str(self.project), "--run-id", "auto", "--actor", "op",
                                   "--public-origin", value, "--access-config", str(self.cfg)])
                 self.assertEqual((result, err.getvalue()), (2, "public_origin_invalid\n"))
                 build.assert_not_called()
@@ -131,7 +131,7 @@ class PublicOriginTests(ServerCase):
         server = mock.Mock()
         server.server_address = ("127.0.0.1", 8765)
         server.serve_forever.side_effect = KeyboardInterrupt
-        args = ["--project", str(self.project), "--run-id", RUN, "--no-system", "--access-config", str(self.cfg), "--public-origin", PUBLIC]
+        args = ["--export-root", str(self.project), "--run-id", "auto", "--no-system", "--access-config", str(self.cfg), "--public-origin", PUBLIC]
         with mock.patch.object(ap, "build_server", return_value=server), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(ap.main(args + ["--actor", "op", "--access-keys", self.keys]), 0)

@@ -56,7 +56,7 @@ class Normalize(unittest.TestCase):
             self.assertNotIn("SECRET", text)
             self.assertEqual(("approvals verify" in text), expected == "ok", anchor)
 
-    def test_missing_oversized_nonregular_malformed_and_live_sources_are_unknown(self):
+    def test_missing_oversized_nonregular_malformed_and_unpinned_sources_are_unknown(self):
         self.assertEqual(self.state(b"{not json"), "unknown")
         self.assertEqual(self.state(b'{"approval_anchor": {"state": "ok"}, "approval_anchor": {"state": "ok"}}'), "unknown")
         self.assertEqual(self.state(b" " * (console_snapshot.MAX_MANIFEST + 1)), "unknown")
@@ -65,7 +65,6 @@ class Normalize(unittest.TestCase):
             os.mkdir(os.path.join(tmp, "EXPORT.json"))
             self.assertEqual(status.from_source(FakePinned(tmp)), "unknown")  # not a regular file
         self.assertEqual(status.from_source(object()), "unknown")
-        self.assertEqual(status.paragraph("ok", False), "Approval anchor state: unknown (no pinned export).")
 
 
 class Served(Panel):

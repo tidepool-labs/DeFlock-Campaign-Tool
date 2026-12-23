@@ -696,7 +696,7 @@ class SentLetters(Panel):
         """What the letter's own page and the page Approve say about where it is."""
         (row,) = [r for r in source.queue_rows() if r["id"] == self.ident]
         try:
-            status = console_review.approval_status(project, row, source=source)
+            status = console_review.approval_status(row, source)
         except mail_send.MailSendError as error:
             status = "refused: " + error.code
         return status + " | " + console_page_approve.receipt(source, row)
@@ -759,10 +759,10 @@ class StartRefusals(Panel):
         self.assertEqual(caught.exception.code, "export_mode_invalid")
 
     def test_export_mode_is_exclusive_and_needs_a_real_private_root(self):
-        self.refused(project=str(self.live), run_id="auto", export_root=str(self.root))
         self.refused(run_id=RUN, export_root=str(self.root))
-        self.refused(run_id="auto", export_root=str(self.root), mail_drafts_config="/x/drafts.json")
-        self.refused(project=str(self.live), run_id="auto")
+        for option in ("project", "mail_drafts_config", "phone_enrol_dir"):
+            with self.assertRaises(TypeError):
+                ap.build_server(export_root=str(self.root), run_id="auto", actor="operator", **{option: str(self.live)})
         link = self.tmp / "link"
         link.symlink_to(self.root)
         self.refused(run_id="auto", export_root=str(link))
@@ -778,13 +778,27 @@ class StartRefusals(Panel):
 
     def test_command_line_refusals(self):
         base = ["--run-id", "auto", "--actor", "operator", "--port", "1"]
-        for args in (["--project", str(self.live), "--export-root", str(self.root)] + base,
-                     ["--export-root", str(self.root), "--run-id", RUN],
-                     ["--export-root", str(self.root), "--mail-drafts-config", "/x"] + base,
-                     ["--run-id", "auto"]):
+        for args in (["--export-root", str(self.root), "--run-id", RUN], ["--run-id", "auto"],
+                     ["--decisions-dir", str(self.live)] + base):
             with redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(ap.main(args), 2, args)
             self.assertIn("export_mode_invalid", err.getvalue())
+
+    def test_an_option_of_the_old_console_stops_the_start_before_anything_is_opened(self):
+        self.make_export()
+        right = ["--export-root", str(self.root), "--run-id", "auto", "--actor", "operator", "--port", "1"]
+        for option in ("--project", "--mail-drafts-config", "--phone-enrol-dir"):
+            for args in ([option, str(self.live)], right + [option, str(self.live)], [option + "=x"] + right, right + [option],
+                         ["--help", option, "x"], ["--run-id", option, "x"], ["--port", "none", "--unknown", option + "=x"]):
+                with self.subTest(args=args), redirect_stderr(io.StringIO()) as err, mock.patch("os.open") as opened, \
+                        mock.patch("os.lstat") as looked, mock.patch.object(ap, "build_server") as built, \
+                        self.assertRaises(SystemExit) as stopped:
+                    ap.main(args)
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertEqual(err.getvalue(), "records panel: %s is gone: the console only opens an exported copy (--export-root "
+                                 "DIR --run-id auto) and saves decisions in --decisions-dir J\n" % option)
+                for touched in (opened, looked, built):
+                    touched.assert_not_called()
 
 
 if __name__ == "__main__":

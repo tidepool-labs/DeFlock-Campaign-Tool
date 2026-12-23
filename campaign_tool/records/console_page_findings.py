@@ -242,7 +242,7 @@ def serve(handler):
         return True
     root = getattr(handler.server, "analysis_root", None)
     held, pending_ok = frozenset(), True
-    if root is not None and handler.pin is not None and handler.server.decisions_dir is not None:
+    if root is not None and handler.server.decisions_dir is not None:
         try:  # the same saved-decision reader the review page uses to hide a decided finding's forms
             held = cf.pending(handler, root)
         except ValueError:

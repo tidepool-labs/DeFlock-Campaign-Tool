@@ -14,7 +14,7 @@ PATHS = ("/health",)
 NAV = None
 STATES = ("stop", "warn", "unknown", "ok")
 TOKEN = re.compile(r"[a-z_]{1,64}")
-ROLES = {"runtime": "Runtime", "records_root": "Records root"}
+ROLES = {"runtime": "Runtime", "records_root": "Mounted export"}
 REASONS = {
     "agency_mail_late_intake": "Mail filed in the last day took at least an hour to reach intake.",
     "agency_mail_old_snapshot": "The last exported inbox check is at least an hour old. Check for newer mail.",
@@ -126,7 +126,7 @@ def read_open_alerts(directory) -> dict:
 def _state(check):
     return check.get("state") if check.get("state") in STATES else "unknown"
 
-def _details(check, report, roles):
+def _details(check, report):
     details = ["Since: " + _pacific(_time(check.get("since")))]
     if check.get("check") == "arrival_backlog":
         for key, label, unit in (("waiting", "Waiting arrivals", ""), ("oldest_waiting_minutes", "Oldest arrival", " min")):
@@ -136,7 +136,7 @@ def _details(check, report, roles):
     value = check.get("free_gib")
     if type(value) in (int, float) and math.isfinite(value):
         details.append(f"Free: {value:.1f} GiB")
-    role = roles.get(_token(check.get("path_role")) or "")
+    role = ROLES.get(_token(check.get("path_role")) or "")
     if role:
         details.append("Filesystem: " + role)
     return "; ".join(details)
@@ -164,8 +164,6 @@ def _disk(label, path):
     return f"<li>{label}: {usage['free'] / health.GIB:.1f} GiB free of {usage['total'] / health.GIB:.1f} GiB</li>"
 
 def _export(pin, path, now):
-    if pin is None:
-        return "<p>Console export: unavailable: this console is serving live project data.</p>"
     prefix = f"<p>Console export: run {esc(pin.run_id)}"
     exported = _time(pin.exported_at)
     if exported is None or exported > now:
@@ -304,7 +302,7 @@ BACKUP_CODES = re.compile(r"BACKUP_(?:OK|GAPS|FAILED(?::\w{1,64}){1,2})", re.ASC
 BACKUP_COUNTS = (("files", "Files"), ("gaps", "Gaps"), ("new_kinds", "New kinds of file"))
 UNREAD = dict(check="system_checks", state="unknown", reason_code="checks_unreadable")
 STATE_WORDS = {"stop": "Stopped", "warn": "Needs a look", "unknown": "Could not be read"}
-PLACES = {"runtime": "System storage", "records_root": "Records storage"}
+PLACES = {"runtime": "System storage", "records_root": "This console's copy"}
 STYLE = """
 .checks{list-style:none;padding:0;margin:.25rem 0}.checks li{padding:.45rem 0;border-bottom:1px solid var(--line)}
 .checks span{display:block;color:var(--muted);font-size:.95rem}.tech{font-size:.9rem;color:var(--muted)}
@@ -431,7 +429,7 @@ def _with(check, extra):
     words = extra.pop(_name(check), None)
     if words is None:
         return _says(check)
-    if check.get("reason_code") == "console_export_current" and (words == LIVE or words.endswith(NEWEST)):
+    if check.get("reason_code") == "console_export_current" and words.endswith(NEWEST):
         return words
     return "%s %s" % (_says(check), words)
 
@@ -485,13 +483,10 @@ def _plain_space(system, places):
     return " ".join(parts)
 
 
-LIVE = "This console shows live data."
 NEWEST = " It is the newest update."
 
 
 def _plain_data(pin, path, now):
-    if pin is None:
-        return LIVE
     exported = _time(pin.exported_at)
     if exported is None or exported > now:
         return "We could not tell when this console's data was copied."
@@ -522,17 +517,15 @@ def serve(handler):
     path = options.get("run_report_path")
     target = console_oversight._target(path)
     runtime = target.parent if target is not None else None
-    now = admin_panel.parse_as_of(options.get("as_of"))[0]
+    now = admin_panel.parse_as_of(options.get("as_of"))
     root = Path(options["project"]) / "processing-v1"
     system = options.get("system", True)
-    roles = dict(ROLES, records_root="Mounted export") if pin else ROLES
-    places = dict(PLACES, records_root="This console's copy") if pin else PLACES
     report, fault = assessment(options, pin, handler.server.analysis_root, now)
     checks = report.get("checks", [])
     backup, ended, details = _backup(handler.server.backup_alerts_dir, now)
     rolled = list(checks or [UNREAD]) + [backup]
     others = (("Backups", ended),
-              ("Storage space", _plain_space(system, ((places["runtime"], runtime), (places["records_root"], root)))),
+              ("Storage space", _plain_space(system, ((PLACES["runtime"], runtime), (PLACES["records_root"], root)))),
               ("This console's data", _plain_data(pin, path, now)))
     from . import mail_coverage
     mail = next((c for c in checks if c.get("check") == "agency_mail"), None)
@@ -540,13 +533,13 @@ def serve(handler):
              _plain_checks(rolled, others)]
     body = [f"<p><strong>Verdict: {verdict(checks)}</strong></p><h2>Pipeline checks</h2>"]
     body.extend(f"<h3>{_label(c.get('check'))}: {_state(c)}</h3><p>{_reason(c.get('reason_code'))}<br>"
-                f"{_details(c, report, roles)}</p>" for c in checks)
+                f"{_details(c, report)}</p>" for c in checks)
     if not checks:
         body.append(f"<p>Health checks: unavailable: {'no checks were returned.' if report else fault}</p>")
     body.extend(("<h2>Open alerts</h2>", _alerts(target), "<h2>Backups</h2>",
                  f"<p>Backup: {backup['state']} ({backup['reason_code']})<br>{esc(details)}</p>",
                  "<h2>Free disk space</h2>",
-                 "<ul>" + _disk(roles["runtime"], runtime) + _disk(roles["records_root"], root) + "</ul>" if system
+                 "<ul>" + _disk(ROLES["runtime"], runtime) + _disk(ROLES["records_root"], root) + "</ul>" if system
                  else "<p>Disk readings: unavailable: Disk checks are disabled.</p>",
                  "<h2>Console export freshness</h2>", _export(pin, path, now)))
     plain.append('<details class="tech"><summary>Technical details</summary>%s</details>' % "\n".join(body))

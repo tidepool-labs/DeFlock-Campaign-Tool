@@ -17,11 +17,10 @@ from unittest import mock
 from campaign_tool.records import admin_panel as ap
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import console_page_next_steps as steps, console_snapshot
-from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.ledger import store
 from campaign_tool.records import console_layout as layout
 from tests.approval_signing import Signer
-from tests.records.export_console import console_for, exported, serve_export
+from tests.records.export_console import exported, serve_export
 from tests.records.test_console_copy import visible_text
 
 REPO = Path(__file__).resolve().parents[2]
@@ -29,7 +28,6 @@ EXAMPLE = REPO / "examples" / "run-report" / "records-run-report-v1.synthetic.js
 RUN = "run_20260101T060000Z_0a1b2c3d"
 AS_OF = "2026-11-05"
 EML, ATT, DOC = "e" * 64, "a" * 64, "d" * 64
-HDR_MARK = "HEADER-MARK-x9"
 EVIDENCE = {"findings": [], "deadlines": []}
 
 
@@ -82,12 +80,12 @@ class Base(unittest.TestCase):
                 con.execute("INSERT INTO originals(sha256,bytes,mime_detected,first_seen_at,role,scope,"
                             "preservation_status,provenance_json) VALUES(?,?,?,?,?,?,?,?)",
                             (digest, size, mime, seen, "agency_original", "in_scope", "verified",
-                             json.dumps({"note": HDR_MARK})))
+                             json.dumps({"note": "x"})))
             con.execute("INSERT INTO occurrences VALUES('o1',?,'mail','m',NULL,NULL,'t','{}')", (EML,))
             con.execute("INSERT INTO occurrences VALUES('o2',?,'attachment','/home/x/private-name.pdf','o1',NULL,'t','{}')",
                         (ATT,))
             con.execute("INSERT INTO mail_messages VALUES('msg-1','acct','INBOX',1,1,?,?,?,?,'x')",
-                        ("<id@x>", EML, json.dumps({"fields": [["Subject", HDR_MARK]]}), "2026-11-02T18:59:00Z"))
+                        ("<id@x>", EML, json.dumps({"fields": [["Subject", "A letter"]]}), "2026-11-02T18:59:00Z"))
             for digest, stage, status, reason in ((ATT, "extract", "blocked", "EXTRACT_ERROR"),
                                                   (ATT, "preserve", "pending", None),
                                                   (DOC, "extract", "blocked", "AWAITING_OCR")):
@@ -183,7 +181,7 @@ class ServerCase(Base):
         self.server = self.start()
 
     def start(self, **kw):
-        server = console_for(self)(self.project, RUN, actor="operator-1", as_of=AS_OF, system=False,
+        server = serve_export(self.project, RUN, actor="operator-1", as_of=AS_OF, system=False,
                                    run_report_path=self.project / "report.json", **kw)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         thread.start()
@@ -381,8 +379,7 @@ class NextStepsPageTests(ServerCase):
 
     def drafts(self):
         """What the page gets to read of the project's drafts."""
-        where = exported(self, self.project, RUN)
-        return steps._load_queue(where["project"], where["source"])
+        return steps._load_queue(exported(self, self.project, RUN)["source"])
 
     def test_a_read_only_copy_has_the_sections_and_no_forms_or_token(self):
         page = steps.render_next_steps({"queue": self.drafts()})
@@ -403,7 +400,7 @@ class NextStepsPageTests(ServerCase):
             with self.subTest(error=repr(error)):
                 source = mock.Mock()
                 source.queue_rows.side_effect = error
-                unread = steps._load_queue(self.project, source)
+                unread = steps._load_queue(source)
                 self.assertEqual(unread, {"state": "unavailable", "code": code})
                 page = steps.render_next_steps({"queue": unread}, csrf_token="t")
                 self.assertIn("Approval queue: unavailable (%s)." % code, page)
@@ -535,119 +532,6 @@ class NextStepsPageTests(ServerCase):
         self.assertNotIn(first["body"], html)  # the decided one is the one cut
 
 
-class MailboxPanelTests(ServerCase):
-    """The optional post-approve placement hook and what the letter's page says of it (fake IMAP, nothing is sent)."""
-    on_project = ("test_approve", "test_placement", "test_an_unconfirmed", "test_next", "test_without")
-
-    def setUp(self):
-        super().setUp()
-        private = Path(self.tmp.name) / "private"
-        private.mkdir(mode=0o700)
-        pw = private / "pw"
-        pw.write_text("synthetic-secret\n")
-        pw.chmod(0o600)
-        self.cfg = private / "mail.json"
-        self.cfg.write_text(json.dumps({"host": "imap.example.invalid", "user": "records@campaign.example",
-                                        "password_file": str(pw), "folder": "Drafts"}))
-        self.cfg.chmod(0o600)
-        self.appended = []
-        outer = self
-
-        class Fake:
-            def select(self, folder, readonly=False):
-                return "OK", [b"1"]
-
-            def uid(self, command, *args):
-                return "OK", [b""]
-
-            def append(self, folder, flags, date, raw):
-                outer.appended.append((folder, flags, raw))
-                return "OK", [b"done"]
-
-            def logout(self):
-                return "BYE", []
-        real = md.place
-        patch = mock.patch.object(md, "place", side_effect=lambda *a, **k: real(
-            *a, factory=lambda config, password: Fake(), **k))
-        self.place_mock = patch.start()
-        self.addCleanup(patch.stop)
-
-    def page(self, server):
-        return Http(server.server_address[1]).send("GET", "/review?id=" + self.draft_row["id"],
-                                                   headers={"Content-Length": None, "Content-Type": None})[2]
-
-    def approve(self, server):
-        ident = self.draft_row["id"]
-        if getattr(self, "sig", None) is None:
-            self.sig = self.signer.sign(aq.approval_payload(self.project, ident))
-        sig = self.sig
-        return Http(server.server_address[1]).post("/approvals/approve", {"body": self.row(ident)["body"], "expected_revision": str(self.row(ident)["revision"]), 
-            "csrf_token": server.csrf_token, "id": ident, "signature": sig})
-
-    def test_approve_places_one_draft_and_the_page_says_so(self):
-        server = self.start(mail_drafts_config=str(self.cfg))
-        self.assertNotIn("Drafts folder", visible_text(self.page(server)))  # pending, nothing placed
-        status, headers, _ = self.approve(server)
-        self.assertEqual((status, headers["location"]), (303, "/"))
-        self.assertEqual(self.row()["status"], "approved")
-        self.assertEqual(len(self.appended), 1)
-        self.assertEqual((self.appended[0][0], self.appended[0][1]), ('"Drafts"', "(\\Draft)"))
-        page = self.page(server)
-        self.assertIn("Approved, not sent. A copy went to your Drafts folder.", page)
-        self.assertEqual([(p["state"], p["threaded"], p["thread_reason"]) for p in md.placements(self.project)],
-                         [("placed", False, "thread_not_found")])
-        # replaying the same signature makes no second draft
-        self.assertEqual(self.approve(server)[0], 303)
-        self.assertEqual(len(self.appended), 1)
-
-    def test_placement_failure_keeps_the_approval_and_is_shown(self):
-        server = self.start(mail_drafts_config=str(self.cfg.parent / "missing.json"))
-        self.assertEqual(self.approve(server)[0], 303)
-        self.assertEqual(self.row()["status"], "approved")
-        self.assertEqual(self.appended, [])
-        self.assertIn("Approved, not sent. It is not in your Drafts folder yet (config unavailable).", self.page(server))
-
-    def test_an_unconfirmed_placement_record_is_never_a_plain_success(self):
-        """#2232 RETURN x5 (2): the Drafts APPEND ran and its journal row is committed, but the directory sync after
-        the rename failed (journal_unsynced). The approve POST answers 503 "not yet confirmed", never a 303, and the
-        row is not relabelled failed; a later approve replay adds no second draft."""
-        from tests.records.test_correspondence_delegated import dir_sync_fails_after_rename
-        server = self.start(mail_drafts_config=str(self.cfg))
-        calls = []
-        with dir_sync_fails_after_rename(calls, names=(md.JOURNAL,)):
-            status, headers, page = self.approve(server)
-        self.assertEqual((status, calls), (503, ["dir"]))
-        self.assertNotIn("location", headers)
-        self.assertIn("Approved. The copy in Drafts is not confirmed yet", page)
-        self.assertIn("Nothing was sent.", page)
-        self.assertEqual(self.row()["status"], "approved")
-        self.assertEqual(len(self.appended), 1)
-        self.assertEqual([p["state"] for p in md.placements(self.project)], ["placed"])
-        self.assertEqual(self.approve(server)[0], 303)  # the disk confirms now: an ordinary replay
-        self.assertEqual(len(self.appended), 1)
-
-    def test_next_steps_approval_never_places_a_mail_draft(self):
-        evidence = {"wording": "template", "why": "W", "proposals": []}
-        step = aq.add_draft(self.project, item_id=sha(90), kind="next-social-post", agency_id="caltrans",
-                            request_id="agency-wide", body="BODY-social", evidence=evidence, source_run_id=RUN)
-        server = self.start(mail_drafts_config=str(self.cfg))
-        sig = self.signer.sign(aq.approval_payload(self.project, step["id"]))
-        status, _, _ = Http(server.server_address[1]).post("/approvals/approve", {"body": self.row(step["id"])["body"], "expected_revision": str(self.row(step["id"])["revision"]), 
-            "csrf_token": server.csrf_token, "id": step["id"], "signature": sig})
-        self.assertEqual(status, 303)
-        self.place_mock.assert_not_called()
-        self.assertEqual(self.appended, [])
-        self.assertFalse((self.project / "approvals" / "mail-drafts.jsonl").exists())
-
-    def test_without_the_flag_no_placement_is_attempted(self):
-        server = self.start()
-        self.assertEqual(self.approve(server)[0], 303)
-        self.assertEqual(self.row()["status"], "approved")
-        self.place_mock.assert_not_called()
-        self.assertFalse((self.project / "approvals" / "mail-drafts.jsonl").exists())
-        self.assertIn("Approved, not sent. We have not seen a copy in your Drafts folder yet.", self.page(server))
-
-
 class CommandLineTests(Base):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records", "panel", *args], cwd=REPO,
@@ -659,17 +543,17 @@ class CommandLineTests(Base):
         self.assertIn("docs/RECORDS-ADMIN-PANEL.md", done.stdout)
         self.assertIn("--export-root", done.stdout)
         missing = Path(self.tmp.name) / "nope"
-        for extra in (["--run-id", "../x"], ["--run-id", "."],
-                      ["--run-id", RUN, "--port", "99999", "--actor", "me"], ["--run-id", RUN],
-                      ["--run-id", RUN, "--actor", "bad\x07", "--port", "9"]):
-            bad = self.run_cli("--project", str(missing), *extra)
-            self.assertEqual(bad.returncode, 2, extra)
+        for code, *extra in (("run_id_invalid", "../x"), ("run_id_invalid", "."),
+                             ("port_invalid", "auto", "--port", "99999", "--actor", "me"), ("actor_required", "auto"),
+                             ("actor_invalid", "auto", "--actor", "bad\x07", "--port", "9")):
+            bad = self.run_cli("--export-root", str(missing), "--run-id", *extra)
+            self.assertEqual((bad.returncode, bad.stderr), (2, code + "\n"), extra)
         self.assertFalse(missing.exists())
         out = Path(self.tmp.name) / "snap.html"
         for option, value in (("--render", str(out)), ("--as-of", AS_OF), ("--stale-hours", "24"),
                               ("--kit-root", str(missing))):  # went with the old overview page
             self.assertNotIn(option, done.stdout)
-            bad = self.run_cli("--project", str(missing), "--run-id", RUN, "--no-system", option, value)
+            bad = self.run_cli("--export-root", str(missing), "--run-id", "auto", "--no-system", option, value)
             self.assertEqual(bad.returncode, 2, option)
             self.assertIn("unrecognized arguments: %s %s" % (option, value), bad.stderr)
         self.assertFalse(out.exists())

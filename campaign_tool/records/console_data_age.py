@@ -150,14 +150,12 @@ def _into_box_fold(body, footer):
     return None
 
 
-def insert(body, *, live=False, pin=None, now=None, report_path=None, stale_hours=DEFAULT_STALE_HOURS):
+def insert(body, *, pin=None, now=None, report_path=None, stale_hours=DEFAULT_STALE_HOURS):
     """Insert after the shared header; preserve empty redirects and headerless result fragments."""
     if not body:
         return body
     label, reason = UNKNOWN, None
-    if live:
-        label = "Live project data"
-    elif pin is not None:
+    if pin is not None:
         label, reason = _export_label(pin, report_path, now, stale_hours)
     if reason:
         label += f' <strong style="color:#b00020">Out of date: {reason}</strong>'
