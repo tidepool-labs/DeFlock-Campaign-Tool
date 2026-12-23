@@ -136,6 +136,14 @@ class StarterCLITests(unittest.TestCase):
         self.assertIn("Stopped:", result.stderr)
         self.assertEqual((self.root / "campaign.json").read_bytes(), original)
 
+    def test_a_start_loads_no_page_of_the_records_console(self):
+        # Every command pays for what its start loads: one import of a console page made each start 2.5 times as long.
+        started = subprocess.run([sys.executable, "-B", "-X", "importtime", "-m", "campaign_tool", "init", "--help"],
+                                 cwd=REPO_ROOT, capture_output=True, text=True, timeout=30)
+        loaded = [line.split("|")[-1].strip() for line in started.stderr.splitlines()]
+        self.assertIn("campaign_tool.cli", loaded)
+        self.assertEqual([name for name in loaded if name.startswith("campaign_tool.records.console_")], [])
+
     def test_config_validation_rejects_malformed_or_missing_fields(self):
         self.initialize()
         original = self.config()

@@ -124,7 +124,7 @@ if harm == "cut":
     stream = stream[:end - 900]
 elif harm == "zeros":
     stream = stream[:end - 900] + bytes(900) + stream[end:]
-sys.exit(subprocess.run(["/bin/sh", dash_c, inner, hashes], cwd=place["/engine"], input=stream).returncode)
+sys.exit(subprocess.run(["/bin/sh", dash_c, inner, hashes], cwd=inside, input=stream).returncode)
 """
 
 
@@ -637,7 +637,8 @@ class DailyBackup(unittest.TestCase):
         with self.log.open("a") as log:
             fcntl.flock(log, fcntl.LOCK_EX)
             row = self.call(daily.daily_main, "--project", self.project, "--into", self.into, "--floor", 1)
-        self.assertEqual((row, len(self.rows()), (self.into / "stage").exists()), ({"code": "BACKUP_FAILED:already_running"}, 1, True))
+        self.assertEqual((row["code"], sorted(row), len(self.rows())), ("BACKUP_FAILED:already_running", ["at", "code"], 1))
+        self.assertTrue((self.into / "stage").exists())
 
     def test_the_row_after_a_cut_row_stands_on_its_own_line(self):
         first = self.run_daily()
@@ -652,7 +653,7 @@ class DailyBackup(unittest.TestCase):
         before = sorted(self.project.rglob("*"))
         for into in (self.project / "sets", self.project, self.base):
             row = self.call(daily.daily_main, "--project", self.project, "--into", into, "--floor", 1)
-            self.assertEqual(row, {"code": "BACKUP_FAILED:folders_overlap"})
+            self.assertEqual(row["code"], "BACKUP_FAILED:folders_overlap")
         self.assertEqual(sorted(self.project.rglob("*")), before)
         os.symlink(self.project, self.base / "alias")
         self.assertEqual(self.call(daily.daily_main, "--project", self.base / "alias", "--into", self.into, "--floor", 1)["code"], "BACKUP_FAILED:path_unsafe")
@@ -691,7 +692,7 @@ class DailyBackup(unittest.TestCase):
 
         with mock.patch("builtins.open", lambda path, *args, **more: Short(path, "a+") if str(path) == str(self.log) else real_open(path, *args, **more)):
             line = self.call(daily.daily_main, "--project", self.project, "--into", self.into, "--floor", 1)
-        self.assertEqual(line, {"code": "BACKUP_FAILED:log_ENOSPC"})
+        self.assertEqual(line["code"], "BACKUP_FAILED:log_ENOSPC")
         self.assertEqual((self.verify(row), self.verify(self.run_daily())), ("VERIFY_OK", "VERIFY_OK"))
 
     # --- the rendered unit -----------------------------------------------------------------------------------------------
@@ -711,15 +712,17 @@ class DailyBackup(unittest.TestCase):
             path.chmod(0o600)
         self.into.mkdir()
         self.log.parent.mkdir()
+        (self.base / "runtime/backup").mkdir(parents=True)
         docker.write_text(STAND_IN % {"python": sys.executable, "base": str(self.base)})
         docker.chmod(0o700)
         kit.do_render(out=self.base / "units", values={
-            **kit.backup_values, "DOCKER": str(docker), "ENGINE_DIR": str(ROOT), "RECORDS_ROOT": str(self.project / "processing-v1"),
+            **kit.backup_values, "DOCKER": str(docker), "ENGINE_DIR": str(ROOT), "RUNTIME_DIR": str(self.base / "runtime"), "RECORDS_ROOT": str(self.project / "processing-v1"),
             "CONTAINER_PROJECT_DIR": str(self.project), "CONTAINER_PYTHON": sys.executable, "ANALYSIS_ROOT": str(analysis),
             "DECISIONS_DIR": str(decisions), "BACKUP_HOST_DIR": str(self.into), "MIN_FREE_BYTES": "67108864", "BACKUP_ROOTS": "/srv/r1:/c/r1"})
         unit = (self.base / "units/records-backup-check.service").read_text().replace("\\\n", " ")
         lines = [next(line for line in unit.splitlines() if line.startswith(key)).removeprefix(key)
-                 for key in ("ExecStartPre=-", "ExecStart=", "ExecStopPost=-")]
+                 for key in ("ExecStartPre=-", "ExecStart=", "ExecStopPost=-", "StandardOutput=append:")]
+        seen = Path(lines.pop())  # the rows for Health, in the folder of the unit's own user
         self.assertNotRegex("".join(lines).replace("$$", ""), "[$%]")  # systemd would put something else in their place
 
         def state():
@@ -730,20 +733,22 @@ class DailyBackup(unittest.TestCase):
             """One run in the order of systemd, which gives its word for the end to the last line."""
             before, line, after = ([word.replace("$$", "$") for word in shlex.split(line)] for line in lines)
             subprocess.run(before, check=True, timeout=120)
-            self.assertEqual((self.log.parent / daily.LAST_RUN).read_text(), "began\n")
-            done = subprocess.run(line, cwd="/", capture_output=True, text=True, timeout=120)
+            self.assertEqual((seen.parent / daily.LAST_RUN).read_text(), "began\n")
+            with seen.open("a") as out:
+                done = subprocess.run(line, cwd="/", stdout=out, stderr=subprocess.DEVNULL, timeout=120)
             subprocess.run(after, check=True, timeout=120, env={**os.environ, "SERVICE_RESULT": "exit-code" if done.returncode else "success"})
             return done
 
         def health():
-            return console_page_health._backup(str(self.log.parent), datetime.now(timezone.utc))[0]["reason_code"]
+            return console_page_health._backup(str(seen.parent), datetime.now(timezone.utc))[0]["reason_code"]
 
         def run(harm=""):
             (self.base / "harm").write_text(harm)
             before = state()
             done = start()
             self.assertEqual(state(), before)
-            row = json.loads(done.stdout)
+            row = json.loads(seen.read_text().splitlines()[-1])
+            self.assertEqual(row, self.rows()[-1])
             self.assertEqual(done.returncode, int(row["code"] != "BACKUP_OK"))
             self.assertEqual(health(), row["code"].lower())
             self.body = json.loads((self.into / "sets" / row["set"]).read_bytes())
@@ -756,14 +761,17 @@ class DailyBackup(unittest.TestCase):
         self.assertEqual(run(), ("BACKUP_OK", {}))
         for path in (reviews, journal):
             self.assertEqual(arrived(path), [sha(path.read_bytes()), path.stat().st_size, 0o600])
+        handed = self.base / "inside/campaign_tool/records/daily_backup.py"
+        self.assertEqual(handed.read_bytes(), Path(daily.__file__).read_bytes())
         asked = json.loads((self.base / "asked").read_text())
         self.assertEqual(asked["bare"], ["--rm", "-i", "--init", "--read-only"])
         self.assertEqual(asked["image"], runtime.FAKE_IMAGE)
         bind = lambda src, dst, more="": ["--mount", "type=bind,src=%s,dst=%s%s" % (src, dst, more)]  # noqa: E731
         self.assertEqual(asked["pairs"], [
             ["--network", "none"], ["--tmpfs", "/tmp"], ["--cap-drop", "ALL"], ["--security-opt", "no-new-privileges"], ["--user", "records"],
-            ["--workdir", "/engine"], ["--entrypoint", "/bin/sh"], ["--tmpfs", "%s:mode=1777" % reviews.parent], ["--tmpfs", "%s:mode=1777" % decisions],
-            bind(ROOT, "/engine", ",readonly"), bind(self.project, self.project, ",readonly"), bind("/srv/r1", "/c/r1", ",readonly"),
+            ["--workdir", "/"], ["--entrypoint", "/bin/sh"], ["--tmpfs", "/campaign_tool:mode=1777"],
+            ["--tmpfs", "%s:mode=1777" % reviews.parent], ["--tmpfs", "%s:mode=1777" % decisions],  # and nothing of the unit's own user is mounted:
+            bind(self.project, self.project, ",readonly"), bind("/srv/r1", "/c/r1", ",readonly"),
             bind(self.into, "/c/backups"), bind(self.log.parent, "/c/backups-alerts")])
         self.assertIn("--floor 134217728", asked["inner"])  # twice MIN_FREE_BYTES
         # Not whole: the stream ends inside the second file, or a read error on the host left zeros where its end was.
@@ -774,9 +782,9 @@ class DailyBackup(unittest.TestCase):
             self.assertEqual(run(), ("BACKUP_GAPS", {gone.name: "missing"}))
             self.assertEqual(arrived(kept)[0], sha(kept.read_bytes()))
             away.rename(gone)
-        # A backup by hand, past the unit, has the log and ends well after the unit's run failed without a row (third RETURN of #2673).
-        self.assertEqual(run(), ("BACKUP_OK", {}))
-        for name in ("the log is locked", "docker does not start"):
+        # A backup by hand, past the unit, has the log and ends well after the unit's run failed (third RETURN of #2673).
+        for name, reason in (("the log is locked", "backup_failed"), ("docker does not start", "backup_run_failed")):
+            self.assertEqual(run(), ("BACKUP_OK", {}))
             rows = self.rows()
             with self.subTest(name), open(self.log, "ab") as by_hand:
                 fcntl.flock(by_hand, fcntl.LOCK_EX)
@@ -785,7 +793,7 @@ class DailyBackup(unittest.TestCase):
                 self.assertNotEqual(start().returncode, 0)
                 self.assertEqual(self.rows(), rows)
                 by_hand.write(json.dumps({**rows[0], "at": datetime.now(timezone.utc).isoformat()}).encode() + b"\n")
-            self.assertEqual((self.rows()[-1]["code"], health()), ("BACKUP_OK", "backup_run_failed"), name)
+            self.assertEqual((self.rows()[-1]["code"], health()), ("BACKUP_OK", reason), name)
 
     # --- nothing private is printed --------------------------------------------------------------------------------------
 
@@ -860,9 +868,8 @@ class DailyBackup(unittest.TestCase):
         self.assertEqual((self.log.parent / daily.OUTSIDE).read_text(), "legacy-1\n")
         self.assertEqual((bring(older)["code"], (self.log.parent / daily.OUTSIDE).read_text()), ("BACKUP_IMPORTED", "legacy-1\n"))
         self.assertEqual(bring(newest)["code"], "BACKUP_IMPORTED")  # again, as after a run that died before its row
-        self.assertEqual([row.get("imported") for row in self.rows()], [True] * 4)  # the failed one as well: Health passes over them
+        self.assertEqual([row["code"] for row in self.rows()], ["BACKUP_FAILED:disk_low"] + ["BACKUP_IMPORTED"] * 3)
         self.assertEqual(self.run_daily()["code"], "BACKUP_OK")
-        self.assertNotIn("imported", self.rows()[-1])
         self.assertLessEqual({"ocr-review-v1/reviews.jsonl", "analysis-packets-imported.jsonl", "mail-history/m"}, set(self.body["files"]))
         self.assertEqual(self.body["skipped"]["legacy-1/"], ["outside", 1])
         self.assertEqual(self.restore(first, self.base / "new"), "RESTORE_OK")
