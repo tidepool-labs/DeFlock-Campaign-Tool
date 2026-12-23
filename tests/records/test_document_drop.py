@@ -351,7 +351,8 @@ class DocumentDropTests(unittest.TestCase):
             row, = csv.DictReader(rows)
         self.assertEqual((row["agency_id"], row["request_id"], row["state"]), ("example-police", "", "exported"))
         page = console_documents.render(console_documents.load(self.project, run_id), datetime.now(timezone.utc))
-        self.assertIn("released to another requester", page)
+        self.assertIn("publicly released", page)
+        self.assertNotIn("released to another requester", page)
         self.assertNotIn(details["source_url"], page)
 
         with store.ledger(pipeline.root.ledger) as db:
