@@ -96,9 +96,12 @@ def load(run):
 def start(run, provider, model):
     identity = json.dumps({"schema": 1, "verifier_provider": provider.strip().lower(), "verifier_model": model}) + "\n"
     # A repeated start by the same verifier keeps the verdicts: flock_review.py reruns f4-start when a tool's bytes change.
+    # Never for findings written after the verdicts: nobody verified those.
     kept = bool(rows(run / "VERIFY.csv"))
-    same = (run / "VERIFY.json").is_file() and (run / "VERIFY.json").read_bytes() == identity.encode("utf-8")
-    errs = ["findings: " + e for e in compare.check(run)[0]] + (["VERIFY.csv already has rows"] if kept and not same else [])
+    errs = ["findings: " + e for e in compare.check(run)[0]]
+    if kept and not ((run / "VERIFY.json").is_file() and (run / "VERIFY.json").read_bytes() == identity.encode("utf-8")
+                     and (run / "FINDINGS.csv").stat().st_mtime_ns <= (run / "VERIFY.csv").stat().st_mtime_ns):
+        errs += ["VERIFY.csv already has rows"]
     if errs:
         return print("\n".join(errs + ["start refused: errors=%d" % len(errs)])) or 1
     write(run / "VERIFY.json", identity)

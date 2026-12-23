@@ -140,6 +140,13 @@ class FlockReviewVerifyTest(unittest.TestCase):
             self.assertEqual((p["RUN"] / "VERIFY.csv").read_bytes(), verdicts)
             self.assertTrue(tool("status", config)[1].endswith(
                 "stages=28 done=26 stale=0 waiting=0 pending=0 failed=0 skip=2 next=- locked=no\n"))
+            later = (p["RUN"] / "VERIFY.csv").stat().st_mtime_ns + 1_000_000_000  # findings rewritten after the verdicts
+            os.utime(p["RUN"] / "FINDINGS.csv", ns=(later, later))
+            changed.write_bytes(changed.read_bytes() + b"# one more revision\n")
+            code, out = tool("run", config, full=True)
+            self.assertEqual(code, 1, out)
+            self.assertIn("stage f4-start failed rc=1", out)
+            self.assertEqual((p["RUN"] / "VERIFY.csv").read_bytes(), verdicts)
 
     def test_cached_report_invalidates_when_inventory_becomes_analysis_only(self):
         config, p, code, out = self.reach_verify()
