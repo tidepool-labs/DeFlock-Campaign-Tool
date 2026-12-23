@@ -92,7 +92,6 @@ _MODULES = {
     "synthetic stage-9 fact-sheet rehearsal inputs only (fictional message, seed and content) under an empty private sandbox; no live records, sends or catalog store": "records.rehearse_facts",
     "synthetic stage-5 save-and-extract rehearsal files only (stdlib-built message, PDF and PNG, stage results, no-send counts) under an empty private sandbox; no live mailbox, records, OCR or sends": "records.rehearse_extract",
     "synthetic stage-6 OCR rehearsal files only (stdlib-built message and two-page PDF, a real local OCR receipt of fictional words, page methods, no-send counts) under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_ocr",
-    "A6 phone enrolment: public passkey records (no secret material) in the operator's enrolment dir; no catalog store": "records.phone_enrol",
     "generated drafts, exports and public content, no catalog store": """
         outbox outbox_batch social_instagram""",
     "other local files with no catalog store": """
@@ -223,7 +222,6 @@ MODULE_FUNCTIONS = {
     'records.console_journal': ('append', '_new_form_token',),  # DFGL-16B decision journal outside the export: one 0600 O_APPEND line per validated console decision under flock; no live-project or export write, no signature check; sends nothing. _new_form_token (G card 54): one 0600 J/form-token holding the console's random CSRF form token, made once without the journal lock (private temp + hard link, temp removed); no personal data
     'records.console_manual_events': ('append_events',),  # actor-bearing manual events of the console: append-only journal line; nothing sent or published
     'records.console_phone': ('serve',),  # A6 PHONE-SIGN-2: serve writes only the static tap script bytes to the HTTP response on GET; the POST journals via the classified console_journal.append; no file write, no signature check, sends nothing
-    'records.phone_enrol': ('store',),  # A6 PR 3: one new 0600 public passkey record (O_EXCL) in the operator's enrolment dir; no secrets, trusts nothing, sends nothing
     'records.public_packets': (
         '_Locked.__enter__', '_Locked.append', '_replace', 'main',
     ),  # private packet journal (actor/signature history), lock and the site-content change file; nothing is published or deployed

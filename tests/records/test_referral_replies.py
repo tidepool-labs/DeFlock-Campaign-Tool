@@ -110,7 +110,7 @@ class Review(unittest.TestCase):
         self.make_receipt()
         self.file()
         decision = dict(kind="ssh", signature=signer.sign(aq.approval_payload(self.project, KEY)))
-        approved = aq.approve(self.project, KEY, decision, expected_revision=1)
+        approved = aq.approve(self.project, KEY, decision)
         window = self._snapshot(RUN)
         self.assertTrue(rr.bound(approved, self.doc, source=window))
         self.assertFalse(rr.bound(dict(approved, approval_unverified="unavailable"), self.doc, source=window))

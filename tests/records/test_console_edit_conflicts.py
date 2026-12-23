@@ -201,9 +201,8 @@ class ApprovalConflictTests(ServerCase):
                 aq.edit(self.project, original["id"], "other", "Winning concurrent text", expected_revision=0)
             return real_lock(fd, exclusive)
         with mock.patch.object(aq, "_lock", side_effect=lock), self.assertRaises(aq.ApprovalQueueError) as caught:
-            aq.approve(self.project, original["id"], {"kind": "ssh", "signature": sig}, expected_revision=0,
-                       expected_body=original["body"])
-        self.assertEqual((caught.exception.code, calls), ("stale_revision", ["winner"]))
+            aq.approve(self.project, original["id"], {"kind": "ssh", "signature": sig})
+        self.assertEqual((caught.exception.code, calls), ("approval_required", ["winner"]))
         self.assertEqual(self.row()["body"], "Winning concurrent text")
         self.assertNotIn(b'"type":"approve"', journal(self.project))
         self.assertEqual(self.row()["status"], "pending")

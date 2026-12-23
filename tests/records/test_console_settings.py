@@ -13,7 +13,6 @@ from tests.records.test_console_model import RUN as MODEL_RUN
 from tests.records.test_console_snapshot import Panel, RUN2, RUN3, RUN4, tree_state
 from tests.approval_signing import Signer
 
-UNREAD_DRAFTS = 'The drafts folder settings could not be read, so approved letters cannot go to your Drafts.'
 
 
 class SettingsTests(Base):
