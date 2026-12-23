@@ -95,7 +95,7 @@ def observed_runtime(image_digest):
     files=[Path(__file__),Path(migration.__file__),Path(__file__).with_name('contracts.py'),
            Path(__file__).with_name('adapters.py'),Path(__file__).with_name('__main__.py'),
            Path(__file__).with_name('__init__.py'),Path(__file__).with_name('wp1_bridge.py'),
-           Path(__file__).with_name('canonical_mail.py'),Path(__file__).with_name('export_proof.py'),
+           Path(__file__).with_name('canonical_mail.py'),
            Path(__file__).with_name('attestation.py'),Path(mail_delta.__file__),Path(folder.__file__),
            Path(rfc822_adapter.__file__),Path(rfc822_inventory.__file__),Path(wire_rfc822.__file__),
            Path(mail_wire.__file__),Path(native_msg.__file__),Path(native_receipt.__file__),
@@ -133,7 +133,7 @@ def journal(root):
 
 def safe_code(error):
     if isinstance(error,IntegrationGap):
-        return str(error) if str(error) in {'wp1_promotion_adapter_unavailable','mail_header_bound','mail_header_identity_bound','stage_hook_unavailable','wp1_dependency_unavailable','wp1_installed_preservation_adapter_missing','wp1_preservation_content_bound','export_trusted_profile_mismatch','export_status_stale_or_future','export_index_receipt_gap','export_failed_coverage','export_command_timeout','export_command_failed','legacy_export_lock_busy','frozen_snapshot_changed','frozen_manifest_changed','frozen_receipt_changed','command_input_pin_mismatch','command_input_changed','export_argv_pin_mismatch','index_schema_unresolved','folder_schema_unresolved','export_status_invalid','export_status_counts_invalid','export_status_count_gap','snapshot_byte_bound','receipt_count_bound','receipt_directory_item_bound','index_parse_failed','index_row_bound','export_input_changed','export_input_bound','proof_identity_collision','receipt_changed_during_capture','duplicate_receipt_identity','duplicate_attachment_identity','index_identity_invalid','folder_coverage_invalid'} else 'integration_adapter_unavailable'
+        return str(error) if str(error) in {'wp1_promotion_adapter_unavailable','mail_header_bound','mail_header_identity_bound','stage_hook_unavailable','wp1_dependency_unavailable','wp1_installed_preservation_adapter_missing','wp1_preservation_content_bound'} else 'integration_adapter_unavailable'
     if isinstance(error,ValueError) and str(error) in {'canonical_original_binding_conflict','canonical_occurrence_conflict','canonical_mail_identity_conflict','canonical_run_binding_conflict','canonical_finalization_conflict','canonical_enrollment_run_not_live','canonical_started_run_missing'}:return str(error)
     if isinstance(error,ConnectionError):return 'provider_connection_drop'
     return 'stage_or_input_rejected'  # Never put exception narratives/credentials into reports.
@@ -223,20 +223,8 @@ def run(control_root,profile_path,exporter,backend,hooks,*,runtime_provider,cloc
                     legacy=con.execute("SELECT r.identity FROM runner_runs r WHERE r.id!=? AND NOT EXISTS(SELECT 1 FROM runner_lifecycle l WHERE l.run_id=r.id) AND (r.status='interrupted' OR EXISTS(SELECT 1 FROM runner_events e WHERE e.run_id=r.id AND e.code='canonical_finalization_pending')) ORDER BY r.started,r.id LIMIT 100",(rid,)).fetchall()
                     for previous in legacy:lifecycle_intent(con,json.loads(previous[0]),'recover')
             summary['canonical_lifecycle_retried']=service_lifecycle(con,backend,rid,profile,clock)
-            prepare_export=getattr(exporter,'prepare',None)
-            if callable(prepare_export):
-                if hasattr(exporter,'spec'):
-                    configured_export=profile.get('export')
-                    if not isinstance(configured_export,dict) or hid(configured_export)!=hid(exporter.spec):
-                        raise IntegrationGap('export_trusted_profile_mismatch')
-                    identity['export_spec_sha256']=hid(configured_export)
-                proof=prepare_export(identity,stamp,clock)
-                if not isinstance(proof,dict) or proof.get('coverage_verified') is not True or not hash_ok(proof.get('proof_sha256')):raise ValueError('export_proof_unverified')
-                identity['export_proof']=proof
-                with con:con.execute('UPDATE runner_runs SET identity=? WHERE id=?',(js(identity),rid))
-                summary['verified_mail_cutoff']=proof['cutoff'];summary['export_proof_sha256']=proof['proof_sha256']
-            elif profile['mode']=='release':raise ValueError('release_export_proof_missing')
-            else:summary['release_blockers'].append('durable_export_proof_missing')
+            if profile['mode']=='release':raise ValueError('release_export_proof_missing')
+            summary['release_blockers'].append('durable_export_proof_missing')
             start_backend=getattr(backend,'start_run',None)
             if callable(start_backend):
                 backend_attempted=True;start_backend(identity);backend_started=True
@@ -275,8 +263,6 @@ def run(control_root,profile_path,exporter,backend,hooks,*,runtime_provider,cloc
                         used+=1
                         try:
                             preserved=backend.preserve(exporter.receipt(scope,uid),profile['account_id'],scope,uid)
-                            check_proof=getattr(exporter,'verify_preserved',None)
-                            if callable(check_proof) and check_proof(preserved,scope,uid) is not True:raise ValueError('preserved_export_proof_mismatch')
                             expected_id=hid(['mail',profile['account_id'],scope.name,scope.uidvalidity,uid])
                             if preserved.message_id!=expected_id or not hash_ok(preserved.eml_sha256) or not hash_ok(preserved.receipt_sha256) or not 1<=len(preserved.documents)<=101 or any(not hash_ok(s) for s in preserved.documents) or preserved.eml_sha256 not in preserved.documents:raise ValueError('preservation_identity_invalid')
                             if not attachment_identity_ok(preserved):raise ValueError('mime_identity_invalid')

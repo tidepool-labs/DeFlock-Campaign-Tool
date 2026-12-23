@@ -3,7 +3,7 @@
 Not a hostile-code sandbox. All application data paths in this closure are explicit
 arguments; tempfile's constant and cached default, HOME and temp environment roots
 are rebound before application imports. No data-path bound defaults exist in the
-selected closure. Network/model and file access sentinels are reversible for peer
+selected closure. Network and file access sentinels are reversible for peer
 unittest discovery. The file worker additionally installs a process-local audit hook.
 """
 import builtins
@@ -79,14 +79,6 @@ class Boundary:
         temp.mkdir(exist_ok=True)
         home.mkdir(exist_ok=True)
         active = [True]
-        old_profile = sys.getprofile()
-        model_file = str(REPO / "campaign_tool/digest/model.py")
-        def model_guard(frame, event, arg):
-            if (event == "call" and frame.f_code.co_filename == model_file
-                    and frame.f_code.co_name in {"narrative", "chat_json", "_strict_local_post", "_connect_local"}):
-                self.refuse("model")
-            if old_profile is not None:
-                old_profile(frame, event, arg)
         real_open, real_io, real_os = builtins.open, io.open, os.open
         real_connect, real_popen = sqlite3.connect, subprocess.Popen
 
@@ -173,11 +165,9 @@ class Boundary:
             stack.enter_context(patch.object(os, "symlink", symlink))
             if audit:
                 sys.addaudithook(hook)  # only the dedicated file worker calls audit=True
-            sys.setprofile(model_guard)
             try:
                 yield self
             finally:
-                sys.setprofile(old_profile)
                 active[0] = False
 
 

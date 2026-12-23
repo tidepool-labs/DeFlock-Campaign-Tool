@@ -429,7 +429,6 @@ def _save_progress(database, key, manifest, cursor):
 
 def ingest(pipeline, path, expected, safety):
     from ..runner.canonical_documents import CanonicalDocumentsBackend
-    require(pipeline.model is None and pipeline.challenge is None)
     manifest = snapshot(path, expected=expected, readonly=True)
     progress_key, cursor = _progress(pipeline.root.ledger, pipeline.account, path, manifest, safety)
     report = {"cursor_start": cursor, "cursor_next": cursor, "input_mode": "documents", "manifest_sha256": manifest["sha256"],

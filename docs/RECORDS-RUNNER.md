@@ -159,7 +159,7 @@ activation. Canonical mail_messages projection, export-receipt CAS proof, backen
 run-finalization and the installed live-exporter wrapper are still missing. The
 optional adapter is not wired to the offline CLI or an enabled service.
 
-## WP2 stable export-proof handoff (candidate, not activated)
+## Trusted library entry point (candidate, not activated)
 
 `core.run(control_root, profile_path, exporter, backend, hooks, *,
 runtime_provider, clock=time.time, attestation_verifier=None)` is the trusted
@@ -173,60 +173,6 @@ The private profile is an owner-only JSON file (version 1, at most 256 KiB) with
 `runtime`. Modes are `fixture`, `preparation`, `release`. Runtime records engine
 version, SHA-256 of the runner's enumerated code inputs, declared image digest and
 its declaration status. This code inventory is not a dependency/image attestation.
-Configured command details live only in profile `export`. Never put credentials
-in argv: use the unchanged exporter's private configuration or an explicitly
-allowed environment variable. Reports discard command output and environment values.
-
-### Export wrapper inputs and proof
-
-Construct `ExporterWrapper(control_root, profile["export"], account_id)`.
-The exact export specification must equal the one loaded from the private profile;
-its canonical hash is bound to run identity and the immutable export manifest.
-Direct trusted library callers must supply `export_spec_sha256=core.hid(spec)` in
-run identity. This hash is not an authorization to execute any arbitrary record.
-
-Required export specification:
-
-- `argv`: absolute executable and explicit argument array, never a shell string.
-- `argv_sha256`: canonical array hash; `command_inputs`: absolute executable/script
-  paths mapped to exact SHA-256 hashes. Pin both the interpreter and exporter script.
-- `root`: owner-private export root; `status_path`, `state_path`, `receipt_dir` are
-  explicit paths contained by that root; no symlinks or traversal.
-- `legacy_lock_path`: existing owner-private exporter lock, used only to freeze
-  completed outputs after the exporter has exited. Never overlap another exporter.
-- `indexes`: exactly `messages` and `attachments`; each has `path`, `format`
-  (`csv` or `jsonl`) and explicit column-role `fields`. Both need `account_id`,
-  `folder`, `uidvalidity`, `uid`, `sha256`; attachments also need `part`.
-- `folder_fields`: explicit status-field mapping for `folder`, `uidvalidity`,
-  `messages`. These are observed exported counts, not inferred filename identities.
-- `attachment_part_encoding`: exactly `exporter_receipt_part`. Native part values
-  bind the exporter index to receipts; MIME hierarchy is verified separately by
-  the existing importer, not guessed by matching identical hashes.
-- `timeout_seconds` (1..1800), `environment_names` (explicit allowlist, at most 64).
-
-The wrapper runs only the trusted configured argv, with `shell=False`, stdin/stdout/
-stderr discarded, a restricted named environment and an isolated process group.
-Timeout kills/reaps that group. Script/executable hashes are checked before and
-again after execution. The existing exporter implementation is not rewritten.
-The included tests execute only a no-network local fixture script.
-
-A successful process exit alone proves nothing. SYNC-STATUS must have an empty
-failure list, timezone-bearing cutoff not older than this run's start, matching
-last-success state and typed counts. Exact index identities and original hashes
-must reconcile with complete native receipts and status counts. Historical receipts
-outside current folder epochs are counted as excluded snapshot scope, not missing
-originals. Missing UIDVALIDITY or an unresolved field mapping blocks coverage;
-no heuristic or legacy assumption fills it in.
-
-Before any checkpoint advances, exact status, state, indexes and all bounded
-receipt bytes are written privately, fsynced and atomically renamed under
-`control_root/exports/<manifest_sha256>/`. The manifest binds run/config/export-spec
-hashes, exact file hashes/lengths, observed cutoff and counts. All published bytes
-are reverified once; every pre-checkpoint check detects changed snapshot metadata
-and rehashes the manifest and relevant receipt. CAS originals and receipt identities
-must also match the backend outcome. Proof hash and cutoff are stored in run identity
-before backend processing. A stale export cannot supply fresh coverage or advance UID.
-
 ### Persistence, retries and interruptions
 
 An owner-private process lock protects the control sidecar writer. Mail identity
@@ -236,17 +182,13 @@ an explicit epoch gap and re-enumerates from zero. One failed UID stops that fol
 before its checkpoint while other configured folders can progress.
 
 Message evidence, work seeding and folder checkpoint commit in one sidecar
-transaction only after successful backend preservation and proof validation.
+transaction only after successful backend preservation.
 A backend commit followed by a control crash retries idempotently. Interrupted
 runs and abandoned work leases are recovered under the writer lock. There is no
 cross-database distributed transaction or claim that one was implemented.
-Snapshot publication failure leaves no message checkpoint. Partial `.capture-*`
-folders are retained for private diagnosis and never used as successful proof.
-Reruns obtain fresh export proof; an old snapshot cannot silently masquerade as a
-new mailbox sweep. Retention/disk quota and orphan disposition require the installed
-host operation policy; this slice never deletes originals or schedules cleanup.
+This slice never deletes originals or schedules cleanup.
 
-### WP1 and catalog integration
+### WP1 integration
 
 `CanonicalMailBackend(mail_root, intake_output, database,
 stage_runner_factory=None)` optionally uses an explicitly pinned external WP1
@@ -269,7 +211,7 @@ transactional run/owner/revision/expiry authority.
 
 Installed stage hooks are typed `(subject_sha256, run_identity) -> StageReceipt`.
 The backend must acknowledge actual domain acceptance before work becomes done.
-The catalog hook exists, but a real catalog adapter is WP5 and is not supplied here.
+The catalog hook exists, but there is no catalog adapter: the daily run makes no catalog.
 Extraction, detectors, review, comparison, privacy and website approval are also
 not implemented by this runner. Missing adapters remain visible gaps. Generic
 lambda-true production validators are never provided. No successful slice is
@@ -285,14 +227,11 @@ as declared-only/unverified, and release mode refuses execution. The fixture's
 synthetic verifier is not a host attestation. Credentials and image activation are
 not performed by this package.
 
-Bounded resources: 100 folders; 10,000 candidate UID/row/directory entries; 2,000
-receipt files per snapshot; 16 MiB per index; 64 MiB total captured input bytes;
-receipt importer size/attachment limits are additionally enforced; 1,000 default
+Bounded resources: 100 folders; receipt importer size/attachment limits; 1,000 default
 messages (maximum 10,000), 100 default work tasks (maximum 1,000), retry limit at
 most 10, lease at most 3,600 seconds. Preservation uses a <=64 KiB evidence envelope rather than raw stage content,
 so originals larger than 4 MiB are stream-verified without that stage-content cap.
-The importer source-file limits remain in force. The proof is bounded per run, not
-cumulative disk retention. Canonical lifecycle/native mail projection are implemented below. Remaining gates are
+The importer source-file limits remain in force. Canonical lifecycle/native mail projection are implemented below. Remaining gates are
 whole-environment pinning and a real host attestor remain integration requirements.
 
 ### Scheduler preparation and retirement/rollback
@@ -301,7 +240,7 @@ Templates only, never installable without replacing/reviewing every placeholder:
 `runner/templates/records.service.in` and `records.timer.in`. The intended single
 job runs Mon..Fri at 07:00 and 15:00 America/Los_Angeles by default. It must absorb the legacy
 exporter, not run beside a second mailbox timer. Its trusted launcher and private
-profile must pin the exporter command and the installed ledger/catalog adapters.
+profile must pin the exporter command and the installed ledger adapters.
 
 The parent must prepare an exact host-unit diff identifying the old timer/service,
 current enable/active states, exporter lock and new unit paths. Preserve copies and
@@ -354,21 +293,11 @@ commit. Test evidence separately records hashes of the actual overlaid WP1 files
 
 1. Owner-private control root and profile file; fresh exact runner code pins;
    declared image digest with independently checked attestation before release.
-2. Private export root and explicit bounded legacy command specification, including
-   its input hashes, native index/status schemas, receipt directory and existing
-   exporter lock. Existing exporter logic/configuration remains outside the engine.
-3. Private intake/CAS output root and separately initialized canonical WP1 ledger.
+2. Private intake/CAS output root and separately initialized canonical WP1 ledger.
    WP1 is an explicit installed dependency; nothing is copied into this candidate.
-4. Static installed startup adapters. Default WP2 startup configures only its
+3. Static installed startup adapters. Default WP2 startup configures only its
    actual `wp2-mail-cas-preserver-v3` adapter. Fixture authority is always tagged
    by WP1 as synthetic. Records never select installed code or model handlers.
-
-`ExporterWrapper.prepare(run_identity, started_at, clock)` returns a reconciled
-`runner-export-proof-v1` descriptor with `proof_sha256`, `cutoff`,
-`coverage_verified`, `snapshot_path`, `message_count`, `attachment_count` and
-`index_sha256`. Exact snapshot manifest bytes bind the private configuration and
-export specification hashes. Preparation must precede enumeration and checkpoints.
-No older proof is silently promoted to fresh mailbox coverage.
 
 `Folder(name, uidvalidity)` and `Preserved(message_id, eml_sha256,
 receipt_sha256, documents, attachments)` remain the public typed boundary.
@@ -383,9 +312,8 @@ identical bytes at different parts do not merge their occurrence identities.
 It preserves bytes, enrolls occurrences and obtains narrow preservation acceptance
 only after domain verification. A failed UID never advances its folder checkpoint.
 `core.run` returns `run_id` and scoped counts/gaps, not raw mail or credentials.
-Only successful export proof contributes `verified_mail_cutoff` and
-`export_proof_sha256`; fixture/offline enumeration without fresh proof cannot
-claim a newly swept mailbox.
+Nothing here proves that an export covered the whole mailbox: every result carries the
+blocker `durable_export_proof_missing`, and release mode refuses to run.
 
 ### Exact downstream handoff and stage separation
 
@@ -411,8 +339,7 @@ explicit multi-run composition, not a claimed single cross-stage transaction.
 A future unified installed startup profile must be separately implemented/tested;
 receipt data cannot add adapter IDs to the current profile.
 
-For WP5, the same rule applies: actual catalog content/validation belongs to its
-installed adapter. WP2 `validate_and_promote` deliberately refuses downstream
+WP2 `validate_and_promote` deliberately refuses downstream
 promotion. A hook returning `StageReceipt` alone is insufficient. Parent must not
 mark runner work done by replacing that refusal with a blanket success callback.
 If its representative composition uses another validated backend, that backend
@@ -426,7 +353,7 @@ no wider corpus or throughput claim follows from it. This slice has no fresh mai
 portal retrieval, external sends, timer activation, deployment or website update.
 No full-pipeline completion is claimed. Required next integrations remain the
 installed production launcher/attestation, explicit legacy schema compatibility,
-WP4/WP5 domain adapters, independent
+WP4 domain adapters, independent
 challenge and CI. The parent owns the exact retirement/activation diff.
 
 ## Additive lifecycle contract: wp2-mail-preservation-v1-lifecycle
@@ -458,7 +385,8 @@ for byte/domain verification, but cannot enroll a new delivery under that run.
 Optional backend lifecycle methods consumed by the trusted core runner:
 
 - `start_run(identity)`: creates or exactly reuses a live canonical run with pinned
-  version/image/config/code/mode/export-proof and coverage-cutoff binding. It never
+  version/image/config/code/mode binding, and the export proof and coverage cutoff that
+  an identity saved by an earlier engine may hold. It never
   silently reopens a completed or interrupted run.
 - `finish_run(identity, status, summary)`: maps slice_completed to completed, retains
   completed_with_gaps, or records failed. It stores ended_at and the exact scoped
@@ -473,9 +401,9 @@ between these independent stores is recovered on the next owned run, never hidde
 as a distributed atomic commit. Canonical acceptance and preserved bytes remain
 replayable. No WP1 lease is forcibly removed; its owner/run/expiry authority remains
 controlling. A finalization failure is recorded explicitly as pending rather than
-being called success. Failed command/proof preparation does not create a new
+being called success. A refusal before backend startup does not create a new
 canonical run; failures after successful backend startup finalize that scoped run.
 
-WP4/WP5 still require distinct authorized installed stage profiles/runs as documented
+WP4 still requires a distinct authorized installed stage profile/run as documented
 above. Current mail and header bounds remain fixed. No actual mail or corpus run,
 provider attestation, host activation, external send or publication occurred.

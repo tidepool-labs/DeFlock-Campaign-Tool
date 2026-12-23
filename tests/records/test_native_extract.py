@@ -39,10 +39,11 @@ from unittest import mock
 import zipfile
 import zlib
 
-from campaign_tool.records import native_extract, run_orchestrator, run_report, run_stages
+from campaign_tool.records import console_codes, native_extract, repository_preflight, run_orchestrator, run_report, run_stages
 from campaign_tool.records.ledger import stages
 from campaign_tool.records.run import Pipeline, root_lock
 from tests.records.mail_fixture import synthetic_email
+from tests.records.preaccepted_publication import seed
 from tests.runner.helpers import tiny_pdf
 
 REPO = Path(__file__).resolve().parents[2]
@@ -472,6 +473,62 @@ class StageEdgeTests(ExtractStageCase):
         self.assertEqual(self.outcomes(parsed), {"EXTRACTED": 2})
         self.assertEqual(self.query("SELECT status FROM runs WHERE run_id=?", (dead.run_id,)), [("interrupted",)])
         self.assertEqual(self.query("SELECT key FROM alerts"), [("run:lease_recovered:" + subject + ":extract",)])
+
+    def test_catalog_flag_of_an_older_plan_changes_nothing_and_is_named(self):
+        code, parsed, raw = self.stage("--catalog-new-adoptions")
+        self.assertContract(code, parsed, raw)
+        self.assertEqual((code, parsed["status"], parsed["error_code"]), (0, "ok", None))
+        self.assertEqual(self.outcomes(parsed), {"EXTRACTED": 2})
+        self.assertIn({"code": "EXTRACT_CATALOG_FLAG_IGNORED", "severity": "info", "count": 1}, parsed["needs_g"])
+        self.assertIn("EXTRACT_CATALOG_FLAG_IGNORED", console_codes.CODES)
+        self.assertEqual(self.query("SELECT DISTINCT status FROM stage_state WHERE stage='catalog'"), [("pending",)])
+        self.assertEqual([path.name for path in self.processing.rglob("*") if "catalog" in path.name or path.name.endswith("-card.json")], [])
+        _, parsed, raw = self.stage()
+        self.assertNotIn("CATALOG", raw)
+        code, parsed, _ = run_main(["outputs", "--project", str(self.project), "--run-id", "run-t11k", "--catalog-new-adoptions"])
+        self.assertEqual((code, parsed["error_code"]), (1, "STAGE_CONFIG_INVALID"))
+
+    def assertRefusedUnread(self):
+        code, parsed, raw = self.stage()
+        self.assertContract(code, {**parsed, "counts": {"input": 0}}, raw)
+        self.assertEqual((code, parsed["status"], parsed["error_code"]), (1, "fail", "EXTRACT_LEDGER_UNREADABLE"))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM runs WHERE kind='stage-runner'"), [(0,)])
+        self.assertEqual(self.extract_dirs(), [])
+
+    def test_private_root_inside_a_repository_is_refused(self):
+        marker = self.project / ".git"
+        marker.mkdir()
+        self.assertRefusedUnread()
+        marker.rmdir()
+        with mock.patch.object(repository_preflight, "find_marker", side_effect=repository_preflight.PreflightError("synthetic")):
+            self.assertRefusedUnread()
+        self.assertEqual(self.outcomes(self.stage()[1]), {"EXTRACTED": 2})
+
+    def test_artifacts_directory_open_to_others_is_refused(self):
+        (self.processing / "artifacts").chmod(0o755)
+        self.assertRefusedUnread()
+
+    def test_ledger_with_done_catalog_rows_is_counted_and_extracted_again(self):
+        self.stage()
+        pipeline = Pipeline(self.processing)
+        original = next(iter(self.payloads.values()))
+        subject = hashlib.sha256(original).hexdigest()
+        seed(pipeline, original, "# Synthetic\n")  # rows and receipts of the five later stages, as an earlier engine left them
+        receipts = self.query("SELECT * FROM receipts ORDER BY sha256")
+        rows = self.query("SELECT * FROM stage_state WHERE original_sha256=? ORDER BY stage", (subject,))
+        _, parsed, _ = self.stage()
+        self.assertEqual(self.outcomes(parsed), {})
+        self.assertEqual(self.query("SELECT * FROM stage_state WHERE original_sha256=? ORDER BY stage", (subject,)), rows)
+        with run_stages.ledger_ro(self.processing) as db:  # what the outputs snapshot counts
+            self.assertEqual(run_stages.stage_counts(db)["catalog"], {"done": 1, "pending": 1})
+        with root_lock(self.processing):
+            pipeline._open_stage_run()["extraction"].runner.invalidate(subject, "extract", reason="synthetic_new_reader")
+            pipeline._close_stage_run({"synthetic": True})
+        _, parsed, _ = self.stage()
+        self.assertEqual(self.outcomes(parsed), {"EXTRACTED": 1})
+        self.assertEqual(self.query("SELECT stage FROM stage_state WHERE original_sha256=? AND status='done' ORDER BY stage", (subject,)),
+                         [("extract",), ("preserve",)])
+        self.assertLess(set(receipts), set(self.query("SELECT * FROM receipts")), "every receipt from before is still there")
 
     def test_corrupt_ledger_still_fails_unreadable(self):
         (self.processing / "ledger.sqlite").write_bytes(b"this is not a sqlite database" * 64)

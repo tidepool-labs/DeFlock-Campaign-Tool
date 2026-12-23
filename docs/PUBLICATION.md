@@ -84,7 +84,7 @@ the Instagram drafts and the Flock report, page, publish, stage and email tools.
 `tests/test_publish_path_coverage.py` holds three assertions that fail on their own: (a) every registered path is driven with a
 synthetic email, phone and plate and refuses each; (b) no module and no Python function that writes a file
 exists without a registry binding (`EMISSION_SITES`), so a second output added to a registered module fails too;
-(c) no other module defines an email, phone or plate pattern. The stricter patterns (the digest redaction patterns and the address validators) are the named `PATTERN_EXCEPTIONS`, pinned by that test.
+(c) no other module defines an email, phone or plate pattern. The one other pattern, the recipient address check of `tools/flock_email.py`, is the named `PATTERN_EXCEPTIONS` entry, pinned by that test.
 
 What this does not prove: the patterns have blind spots (bare 10-digit runs and plain-word emails are not matched), so a path that passes
 can still carry personal data. A clean lint is not a substitute for the human publish gate or for redaction sign-off; the legal-claim guard

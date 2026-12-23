@@ -113,7 +113,7 @@ Selection is `current_pending_candidate`, `historical_candidate`,
 The private manifest is stored under its hash in the evidence directory and in
 the canonical import row. It contains the exact artifact paths/hashes, versioned
 unit IDs and page records. The runner can queue those inputs for the trusted
-extraction gate, then catalog only after canonical prerequisites permit it.
+extraction gate.
 Run IDs are `extraction-enroll:<import-id>` child operations, not independently
 attested parent-run identities. Unknown agency/policy/join metadata is not filled.
 
