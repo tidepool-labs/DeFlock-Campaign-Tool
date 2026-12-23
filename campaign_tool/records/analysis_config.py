@@ -22,7 +22,7 @@ SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 # block -> (required keys, optional keys); an unknown key anywhere is PROFILE_INVALID
 SHAPE = {
     None: ({"schema", "records_agency_id", "slug", "fact_agency", "agency_name", "portal", "review", "rules_intake", "compare_f3"},
-           {"not_posted_analysis_only_ids", "log_doc_ids"}),
+           {"not_posted_analysis_only_ids", "log_doc_ids", "private_report_derived_counts"}),
     "review": ({"method_dir", "method_python", "added_by"},
                {"roster_doc_id", "ocr_log_doc_ids", "training_join", "region_config", "verify_sample"}),
     "rules_intake": ({"law_specs", "policy_specs", "extra_specs", "f2_law_map", "sources"}, {"added_by", "added_at"}),
@@ -308,6 +308,8 @@ def build_config(root, profile, *, created_date):
     sources = [{"id": "REC-" + p.stem[:12], "title": "record " + p.stem[:12], "path": str(p), "kind": "record_text",
                 "page_marker_regex": _marker(p)} for p in sorted(records.glob("*.txt")) if p.is_file()]
     return {
+        # Report-only: do not add this to review or facts_intake (their bytes bind earlier review stages).
+        **{k: profile[k] for k in ("private_report_derived_counts",) if k in profile},
         "not_posted_analysis_only_ids": profile.get("not_posted_analysis_only_ids", []),
         "review": {"schema": 1, "slug": slug, "method_dir": rv["method_dir"], "method_python": rv["method_python"], "out": str(out),
                    "run_date": created_date, "added_by": rv["added_by"], "roster_doc_id": rv.get("roster_doc_id"),

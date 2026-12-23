@@ -182,6 +182,47 @@ Undo preserves sync history. A mismatch with the latest synced text holds citati
 and a later export can report the conflict again. Other conflicts still need individual
 investigation.
 
+### Opt in to private derived counts (release owner only)
+
+After the reviewed engine is installed, bind a counts receipt only for the agency
+that released the original. Independently check the release request and item, the
+original digest against custody, and both counts against the approved derivative
+before pinning the receipt. The engine checks the declaration and the exact receipt
+bytes; it does not authenticate the reviewers or open the original workbook.
+
+The receipt is a single UTF-8 JSON object (4 KiB max) with exactly these fields:
+
+| Field | Value |
+| --- | --- |
+| `schema` | `flock-derived-counts-v1` |
+| `agency_slug` | The exact report slug |
+| `release_request` | Uppercase request reference, e.g. `REQ-202` |
+| `release_item` | Item number in that release (integer 1–9999) |
+| `original_sha256` | SHA-256 of the original workbook, 64 lowercase hex characters |
+| `analyst`, `reviewer` | Distinct private role-holder identifiers (1–40 lowercase letters, digits or hyphens, starting with a letter) |
+| `workbook_rows`, `distinct_recorded_organization_labels` | Integer counts: 0 ≤ labels ≤ rows ≤ 1,000,000,000 |
+
+Keep the receipt and the approval in private storage, not in records inputs, report
+outputs or git. Use an absolute canonical `.json` path to a regular file with mode
+`0600`. Back up the one agency's private profile. Set its top-level
+`private_report_derived_counts` to `{"file": "<absolute path>", "approved_sha256": "<SHA-256 of exact receipt bytes>"}`.
+Run `records analysis-config --root R --slug SLUG` to regenerate that agency's config
+and run the ordinary `records-analysis` cycle. For an unmanaged single-agency config,
+the same top-level declaration works with `tools/flock_report.py build CONFIG`.
+
+Read back `tools/flock_report.py check CONFIG` (`state=current`), one private derived
+citation, workbook rows and distinct recorded organization labels (not distinct
+agencies or searches). The citation digest identifies the approved receipt, which
+in turn binds the original hash and release item without exposing the held workbook's
+digest or native ID in the report. Confirm the native hold, findings/verdicts and
+other reports are intact. Never add this evidence to native inputs or public packets.
+
+To undo, restore the profile (or remove just the declaration), regenerate its config,
+rerun the cycle and check that the private section and citation are gone. The existing
+report-stage supersession keeps old drafts private; do not delete the evidence or
+edit prior reviews. A missing, invalid or changed receipt is not current; do not
+repin it without independent approval.
+
 ## Tick and model handoff (DFGL-07f, host side)
 
 ```

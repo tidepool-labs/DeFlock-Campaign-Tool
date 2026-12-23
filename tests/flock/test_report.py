@@ -1,4 +1,4 @@
-import csv, hashlib, json, re, shutil, stat, subprocess, sys, tempfile, unittest
+import csv, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 from tests.flock.test_review import FIX, ROOT, SLUG, make_review
@@ -13,6 +13,28 @@ def build(config, *extra):
     done = subprocess.run([sys.executable, "-B", str(TOOL), "build", str(config), *map(str, extra)],
                           capture_output=True, text=True, check=False)
     return done.returncode, done.stdout
+
+
+DERIVED = "private_report_derived_counts"
+ANNEX = {"schema": "flock-derived-counts-v1", "agency_slug": SLUG, "release_request": "REQ-202", "release_item": 2,
+         "original_sha256": HIDDEN, "analyst": "sample-analyst", "reviewer": "sample-reviewer", "workbook_rows": 42,
+         "distinct_recorded_organization_labels": 7}
+
+
+def bind_annex(config, path, data=None):
+    raw = data if data is not None else json.dumps(ANNEX).encode()
+    path.write_bytes(raw)
+    path.chmod(0o600)
+    decl = {"file": str(path), "approved_sha256": hashlib.sha256(raw).hexdigest()}
+    cfg = json.loads(config.read_text())
+    config.write_text(json.dumps(dict(cfg, **{DERIVED: decl})))
+    return decl
+
+
+def checked(config):
+    done = subprocess.run([sys.executable, "-B", str(TOOL), "check", str(config), "--json"],
+                          capture_output=True, text=True, check=False, timeout=10)
+    return done.returncode, json.loads(done.stdout)
 
 
 class FlockReportTest(unittest.TestCase):
@@ -157,6 +179,77 @@ class FlockReportTest(unittest.TestCase):
         self.assertIn("| kind | met | not met | contradicted | cannot tell | n/a | total |", text)
         self.assertIn("| requirement | 1 | 1 | 2 | 1 | 1 | 6 |", text)
         self.assertIn("| setting | 0 | 0 | 0 | 1 | 0 | 1 |", text)
+
+    def test_approved_counts_are_separate_and_bound_to_exact_receipt(self):
+        config, p = self.stage()
+        original_config = config.read_bytes()
+        self.assertEqual(build(config), (0, HAPPY))
+        original, native_sources, _ = self.outputs(p)
+        path = self.tmp / "annex.json"
+        decl = bind_annex(config, path)
+        self.assertEqual(checked(config)[1]["state"], "stale")
+        self.assertEqual(build(config), (0, HAPPY.replace("sources=3", "sources=4")))
+        code, state = checked(config)
+        self.assertEqual((code, state["state"]), (0, "current"))
+        text, sources, out = self.outputs(p)
+        e = sources[-1]
+        self.assertEqual(sources[:-1], native_sources)
+        self.assertEqual(e, {"n": 4, "kind": "derived-counts", "label": "Private analyst-derived counts from release REQ-202, "
+                             "Item 2 (not an agency-authored source)", "request": "REQ-202", "release_item": 2, "document_id": None,
+                             "sha256": None, "pages": [], "approved_derivative_sha256": decl["approved_sha256"]})
+        before, section = text.split("\n## Private analyst-derived counts\n")
+        self.assertEqual(before, original.split("\n## Sources\n")[0])
+        self.assertIn("42 workbook rows and 7 distinct recorded organization labels", section)
+        self.assertIn("not counts of distinct agencies or searches", section)
+        self.assertEqual(section.count("[4]"), 2)
+        self.assertNotIn(HIDDEN, text + json.dumps(sources))  # the original remains held and is only bound inside the annex
+        self.assertNotIn("sample-reviewer", text + json.dumps(sources))
+        frozen = {f: f.read_bytes() for f in out.iterdir()}
+        data = path.read_bytes()
+        path.write_bytes(data + b"\n")  # same logical counts, different private evidence bytes
+        self.assertEqual(checked(config)[1]["state"], "invalid")
+        self.assertEqual(build(config)[0], 1)
+        self.assertEqual({f: f.read_bytes() for f in out.iterdir()}, frozen)
+        bind_annex(config, path, data + b"\n")
+        code, state = checked(config)
+        self.assertEqual((code, state["files"]), (1, {"REPORT-DRAFT.md": "current", "SOURCES.json": "stale"}))
+        config.write_bytes(original_config)
+        self.assertEqual(build(config), (0, HAPPY))
+        self.assertEqual(self.outputs(p)[:2], (original, native_sources))
+
+    def test_private_counts_refuse_schema_and_unsafe_input_without_echoing(self):
+        config, p = self.stage()
+        path = self.tmp / "annex.json"
+        for fields in ({"agency_slug": "another-agency"}, {"workbook_rows": True}, {"workbook_rows": 6}, {"workbook_rows": -5},
+                       {"original_sha256": "invalid"}, {"reviewer": ANNEX["analyst"]}, {"release_request": "private text"},
+                       {"row_labels": ["private text"]}):
+            with self.subTest(fields=fields):
+                bind_annex(config, path, json.dumps(ANNEX | fields).encode())
+                code, state = checked(config)
+                self.assertEqual((code, state["state"]), (1, "invalid"))
+                self.assertIn("not a valid independently reviewed counts receipt", state["errors"][0])
+                self.assertNotIn("private text", json.dumps(state))
+        for data, reason in ((b'{"workbook_rows":1,' + json.dumps(ANNEX).encode()[1:], "not valid JSON"),
+                             (b"x" * 4097, "exceeds 4096 bytes")):
+            bind_annex(config, path, data)
+            self.assertIn(reason, build(config)[1])
+        bind_annex(config, path)
+        for replacement, reason in (("missing", "file cannot be read"), ("fifo", "requires a private regular file"),
+                                    ("link", "requires a canonical absolute JSON path"), ("open mode", "requires a private regular file")):
+            with self.subTest(replacement=replacement):
+                path.unlink(missing_ok=True)
+                if replacement == "fifo":
+                    os.mkfifo(path, 0o600)
+                elif replacement == "link":
+                    path.symlink_to(RFIX / "text-state.json")
+                elif replacement == "open mode":
+                    path.write_text(json.dumps(ANNEX))
+                    path.chmod(0o644)
+                code, state = checked(config)
+                self.assertEqual((code, state["state"]), (1, "invalid"))
+                self.assertIn(reason, state["errors"][0])
+                self.assertNotIn(str(path), json.dumps(state))
+        self.assertFalse((p["CO"] / "report").exists())
 
 
 OCR, TS = "OCR text, not visually reviewed", RFIX / "text-state.json"
