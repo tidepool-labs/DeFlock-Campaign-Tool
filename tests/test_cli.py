@@ -111,6 +111,7 @@ class StarterCLITests(unittest.TestCase):
                 cases.append(({**original, field: value}, "Missing campaign field: " + field))
         for value in (0, 2, "1", None):
             cases.append(({**original, "schema_version": value}, "Unsupported campaign schema"))
+        cases.append(([original], "Unsupported campaign schema"))  # not an object
         for value in ("ca", "C1", "CAL"):
             cases.append(({**original, "state": value}, "Use a two-letter state code"))
         for config, expected in cases:
@@ -121,6 +122,7 @@ class StarterCLITests(unittest.TestCase):
         (self.root / "campaign.json").write_text("{not valid json")
         with self.assertRaises(ValueError):
             cli.read_config(self.root)
+
 
 class StarterReviewTests(unittest.TestCase):
     def finding(self):
