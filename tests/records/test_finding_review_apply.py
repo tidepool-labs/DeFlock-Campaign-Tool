@@ -278,6 +278,8 @@ class FindingApply(cf.FindingConsole):
         old = (self.j / cj.FILE).read_bytes()
         self.assertNotIn(b'"kind"', old)
         self.assertEqual(len(cj.parse(old)), 1)
+        with self.assertRaises(cj.JournalError):  # an edited line no longer has its own id
+            cj.parse(old.replace(b'"reject"', b'"approve"'))
         for action, kind in (("finding_approve", cj.FINDING_KIND), ("reject", "other_kind")):  # one entry each, alone in its own journal
             journal = self.tmp / ("j-" + action)
             journal.mkdir(mode=0o700)
