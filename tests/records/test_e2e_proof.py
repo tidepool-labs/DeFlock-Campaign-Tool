@@ -90,6 +90,7 @@ class E2EProofTests(unittest.TestCase):
                 "telegram_text", "console"])
         self.assertTrue((self.tmp / "out" / "one" / "telegram-summary.txt").is_file())
         self.assertTrue((self.tmp / "out" / "one" / "proof-report.md").is_file())
+        shutil.rmtree(self.tmp / "out" / "one")  # nothing read-only is left in it, such as the console's copy
 
     def test_replay_refuses_existing_output_dir(self):
         e2e_proof.replay(self.message, self.tmp / "out", self.campaign, label="one")
@@ -283,7 +284,7 @@ class SeededReplayTests(unittest.TestCase):
         queue, run = project / "approvals" / "queue.jsonl", project.parent / "runtime" / "run-report.json"
         saved = run.parent / "reports" / (report["run_id"] + ".json")
         items = e2e_proof._items(project, report["run_id"], raw, run)
-        server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        server = e2e_proof._build_server(project, report["run_id"], str(run), None, self.tmp)
         server.pinner = _Fresh(project, report["run_id"], self.tmp)  # each change of the project is exported again
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -348,7 +349,7 @@ class SeededReplayTests(unittest.TestCase):
             self.assertEqual((console["status"], console["code"], console["detail"].get("items", {}).get("deadlines")), said)
         project, run = (self.tmp / "out/loose-None" / rel for rel in ("project", "runtime/run-report.json"))
         items = e2e_proof._items(project, report["run_id"], raw, run)
-        server = e2e_proof._build_server(project, report["run_id"], str(run), None)
+        server = e2e_proof._build_server(project, report["run_id"], str(run), None, self.tmp)
         server.pinner = _Fresh(project, report["run_id"], self.tmp)  # each change of the project is exported again
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)

@@ -656,8 +656,12 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
         return "ok", None, {"lines": len(text.splitlines()), "sent": False}
 
     def console():
+        with tempfile.TemporaryDirectory(prefix="console-", dir=base) as folder:  # an installed copy is read-only: never left behind
+            return console_in(folder)
+
+    def console_in(folder):
         items = _items(project, run_id, raw, state["report"])
-        server = _build_server(project, run_id, state["report"], as_of)
+        server = _build_server(project, run_id, state["report"], as_of, folder)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         port = server.server_address[1]
@@ -788,11 +792,10 @@ def _counts(stage):
     return {key: counts.get(key, 0) for key in ("input", "output", "failed", "skipped")}
 
 
-def _build_server(project, run_id, report_path, as_of):
-    """The console as it runs live: on an exported copy of the project, its decisions in a journal beside the copy."""
+def _build_server(project, run_id, report_path, as_of, folder):
+    """The console as it runs live: on an exported copy of the project, its decisions in a journal beside the copy, both in folder."""
     from . import admin_panel, console_export
-    built, root, journal = (tempfile.mkdtemp(prefix="console-%s-" % name, dir=Path(project).resolve().parent)
-                            for name in ("built", "copy", "decisions"))
+    built, root, journal = (tempfile.mkdtemp(dir=os.path.realpath(folder)) for _ in range(3))
     console_export.build(str(project), run_id, built)
     with io.BytesIO() as tar:
         console_export.write_tar(built, tar)
