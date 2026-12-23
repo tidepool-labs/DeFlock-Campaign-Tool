@@ -440,6 +440,9 @@ class FlaggedLifecycleTests(unittest.TestCase):
         with mock.patch.object(bridge, "_load", wraps=bridge._load) as load:  # AGE-8259: older runs are not read again
             self.assertEqual(bridge._current_flags(root, slug, agency, {sha}), {sha: frozenset()})
         self.assertEqual([c.args[0].name for c in load.call_args_list], [tb.R2])
+        with mock.patch.object(bridge, "_load", wraps=bridge._load) as load:  # a record no run holds: older runs are read,
+            self.assertEqual(bridge._current_flags(root, slug, agency, {sha, "f" * 64}), {sha: frozenset()})  # and override nothing
+        self.assertEqual([c.args[0].name for c in load.call_args_list], [tb.R2, tb.R1])
         newest = root / ".analysis" / "runs" / tb.R2 / "texts" / (sha + ".txt")
         newest.write_bytes(newest.read_bytes() + b"extra\n")  # evidence that no longer matches the analysis input
         self.assertEqual(bridge._current_flags(root, slug, agency, {sha}), {sha: None})
