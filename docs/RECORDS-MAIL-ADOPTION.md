@@ -2,8 +2,8 @@
 
 `campaign_tool/records/mail_adoption.py` takes the receipts of a saved mail export into the canonical records
 ledger and tags each run `source=mail-history`. The rows are written by `runner.canonical_mail.CanonicalMailBackend`;
-this command decides which receipts it gets, and `original_store.py` holds the one check of saved mail. The command only reads the export folder: it never connects to a
-mailbox, runs an exporter, sends mail, or deletes or moves a file.
+this command decides which receipts it gets, and `original_store.py` holds the one check of saved mail. The command
+only reads the export folder: it never connects to a mailbox, runs an exporter, sends mail, or deletes or moves a file.
 
 ## Run it
 

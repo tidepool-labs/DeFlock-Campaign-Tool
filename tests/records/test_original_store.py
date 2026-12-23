@@ -196,12 +196,15 @@ class SavedMailTests(unittest.TestCase):
         self.assertEqual(report["identity_conflicts"], {ROWS: 1})
 
     def test_a_run_with_nothing_new_parses_no_stored_message_and_writes_nothing(self):
-        before, parsed = self.project.state(), AssertionError("a stored message was parsed")
-        with mock.patch.object(mail_delta, "mime_candidates", side_effect=parsed), mock.patch.object(mail_delta, "BytesParser", side_effect=parsed), \
-                mock.patch.object(mail_wire, "prepare", side_effect=parsed), mock.patch.object(rfc822_adapter, "prepare_rfc822_intake", side_effect=parsed):
+        before = self.project.state()
+        with contextlib.ExitStack() as stack:
+            parsers = [stack.enter_context(mock.patch.object(module, name, side_effect=AssertionError("a stored message was parsed")))
+                       for module, name in ((mail_delta, "mime_candidates"), (mail_delta, "BytesParser"), (mail_wire, "prepare"),
+                                            (rfc822_adapter, "prepare_rfc822_intake"))]
             for apply in (False, True):
                 report = adopt(self.project, apply=apply)
                 self.assertEqual((report["already_adopted"], report["identity_conflicts"], report["pending_messages"]), (4, {}, 0))
+            self.assertEqual([parser.call_count for parser in parsers], [0, 0, 0, 0])  # the check itself would catch the error
         self.assertEqual(self.project.state(), before)
 
     def test_every_stored_original_is_hashed_in_every_run(self):
