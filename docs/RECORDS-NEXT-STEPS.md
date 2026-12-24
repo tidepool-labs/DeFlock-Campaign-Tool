@@ -5,6 +5,10 @@
 `/next-steps` with Approve and Deny. **Nothing is sent, posted, published or edited by this code.** Approving records a
 decision on the draft (who and when, from the queue journal) and nothing else.
 
+The page also lists, by office, the agency letters that are ready to decide on `/approve` (replies and follow-ups that
+pass the same check), each as a link to that letter. It copies no letter text and adds no form. A letter on hold or
+already decided is not listed; if the letter evidence cannot be read, the page says so instead of "Nothing needs you".
+
 ## The three recommendations
 
 | Queue kind | One per | What it is | Approved means |
