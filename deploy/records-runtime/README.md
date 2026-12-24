@@ -158,11 +158,12 @@ its first write the adoption apply backs up `ledger.sqlite` and
 `processing-v1/backups/<run_id>/` (directories 0700, files 0600), writes a
 `manifest.json`, and keeps the newest nine run directories. Reports carry only
 codes and counts. The look at the mail, the backup and the save happen in one
-start under one hold of the root lock. If the backup cannot be made (corrupt
-database, full disk, lock contention) or is cut off, the stage fails with
-`ADOPT_BACKUP_FAILED` and nothing is written. Only when nothing will be written
-is there no backup, reported as `ADOPT_BACKUP_SKIPPED`. A missing database is
-`ADOPTION_REFUSED`. This is not a whole-project backup and
+start under one hold of the root lock. If the backup cannot be made (a copy that
+fails its integrity check, full disk, lock contention) or is cut off, the stage
+fails with `ADOPT_BACKUP_FAILED` and nothing is written. Only when nothing will
+be written is there no backup, reported as `ADOPT_BACKUP_SKIPPED`. A ledger that
+is missing, damaged or a link, a missing intake catalog, or a lock file that
+cannot be opened is `ADOPTION_REFUSED`. This is not a whole-project backup and
 does not qualify disaster recovery: the attended operator still decides what
 cutover or recovery backup is required before the first live run.
 

@@ -37,8 +37,9 @@ backup both files are byte for byte as they were. A rollback journal is the exce
 transaction before anybody can read the file.
 
 The daily run names the backup by its run id. An apply by hand names it by the `run_id` of its report (`mail-history-...`)
-unless `--run-id` says otherwise. The newest nine of each kind are kept, so work by hand never pushes out the backup of a
-daily run. A backup is made as `.half-<name>` and gets its name when it is whole; one that was cut off is removed by the
+unless `--run-id` says otherwise. The newest nine whose name begins with `mail-history-` and the newest nine others are
+kept. A name given with `--run-id` counts among those of the daily runs, and a backup that has this name already is
+replaced. A backup is made as `.half-<name>` and gets its name when it is whole; one that was cut off is removed by the
 stage, or by the next backup. It holds the two databases only, not the stored files (docs/RECORDS_BACKUP_V2.md).
 
 ## The gate (configuration, never file deletion)

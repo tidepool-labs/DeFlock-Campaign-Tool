@@ -459,9 +459,9 @@ def _remove_backup_dir(path, backups_dir):
 
 def _rotate_backups(backups_dir, keep=BACKUP_KEEP):
     """Keep only the newest ``keep`` run-backup directories directly under
-    ``backups_dir``; remove the rest one directory at a time. Those of an
-    ``adopt-mail --apply`` started by hand are counted by themselves, so that
-    they never push out the backup of a run.
+    ``backups_dir``; remove the rest one directory at a time. Those named
+    ``mail-history-...`` (an ``adopt-mail --apply`` by hand without
+    ``--run-id``) are counted by themselves.
 
     Refuses to act unless ``backups_dir`` is a real directory (``lstat``, so a
     symlink is not followed), so rotation can never follow a link outside the
@@ -569,11 +569,6 @@ def backup_adoption_dbs(processing, run_id):
             if run_dir.exists():
                 _remove_backup_dir(run_dir, backups_dir)
             half.rename(run_dir)
-            folder = os.open(backups_dir, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(folder)  # the name is on the disk before the first write to the ledger
-            finally:
-                os.close(folder)
         except BackupFailure:
             raise
         except (OSError, sqlite3.Error) as error:

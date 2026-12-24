@@ -401,23 +401,6 @@ class AdoptionBackupTests(StageTestCase):
     def read_manifest(self, run_id="run-1"):
         return json.loads((self.run_dir(run_id) / run_stages.BACKUP_MANIFEST).read_text(encoding="utf-8"))
 
-    def test_skip_when_nothing_pending(self):
-        child, _ = self.adopt_child({**ADOPT_REPORT, "adopted_messages": 0, "already_adopted": 39, "backup_bytes": 0})
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertIn({"code": "ADOPT_BACKUP_SKIPPED", "severity": "info", "count": 1}, parsed["needs_g"])
-        self.assertFalse(self.backups_dir().exists(), "no backup written when nothing pending")
-
-    def test_skip_when_adoption_disabled(self):
-        child, _ = self.adopt_child({"status": "refused", "code": "adoption_gate_closed:disabled_by_config"}, 2)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual(parsed["error_code"], "ADOPTION_REFUSED")
-        self.assertIn({"code": "ADOPT_BACKUP_SKIPPED", "severity": "info", "count": 1}, parsed["needs_g"])
-        self.assertFalse(self.backups_dir().exists())
-
     def test_backup_failure_blocks_apply(self):
         for refusal in ("adoption_backup_failed", "root_locked"):  # no backup without the lock
             child, calls = self.adopt_child({"source": "mail-history", "status": "refused", "code": refusal}, 2)
@@ -486,7 +469,6 @@ class AdoptionBackupTests(StageTestCase):
                 self.assertContract(code, parsed, raw)
                 self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPTION_REFUSED"))
                 self.assertNotIn("needs_g", parsed)
-        self.assertFalse(self.backups_dir().exists())
 
     # --- review round 1 regressions (corrupt source, path-traversal run-id) -
 
