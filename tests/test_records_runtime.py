@@ -1929,8 +1929,9 @@ class ReadmeT17ContractTests(unittest.TestCase):
         for token in ("ADOPT_BACKUP_FAILED", "ADOPT_BACKUP_SKIPPED",
                       "processing-v1/backups/<run_id>/", "manifest.json"):
             self.assertIn(token, self.text)
-        self.assertIn("Only when nothing will be written\nis there no backup", self.text)
-        self.assertIn("is cut off, the stage fails with\n`ADOPT_BACKUP_FAILED` and nothing is written", self.text)
+        plain = " ".join(self.text.split())
+        self.assertIn("Only when nothing will be written is there no backup", plain)
+        self.assertIn("is cut off, the stage fails with `ADOPT_BACKUP_FAILED` and nothing is written", plain)
 
     def test_runbook_subsections_in_order(self):
         heads = ["### Render", "### Install and enable (operator only)",

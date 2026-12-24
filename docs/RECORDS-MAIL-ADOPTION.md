@@ -36,8 +36,8 @@ when nothing is new: settling it writes into the file. The backup reads a WAL wi
 backup both files are byte for byte as they were. A rollback journal is the exception: SQLite has to undo the broken-off
 transaction before anybody can read the file.
 
-The daily run names the backup by its run id. An apply by hand names it by the `run_id` of its report (`mail-history-...`)
-unless `--run-id` says otherwise. The newest nine whose name begins with `mail-history-` and the newest nine others are
+The daily run names the backup by its run id. An apply by hand names it `mail-history-<32 hex digits>`, which is also the
+`run_id` of its report if it had messages to save; `--run-id` gives another name. The newest nine whose name begins with `mail-history-` and the newest nine others are
 kept. A name given with `--run-id` counts among those of the daily runs, and a backup that has this name already is
 replaced. A backup is made as `.half-<name>` and gets its name when it is whole; one that was cut off is removed by the
 stage, or by the next backup. It holds the two databases only, not the stored files (docs/RECORDS_BACKUP_V2.md).
