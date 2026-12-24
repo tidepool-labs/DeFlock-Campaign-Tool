@@ -92,6 +92,20 @@ class FlockPageTest(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()), [story])
         self.assertEqual(story.read_bytes(), before[0])
 
+    def test_private_derived_source_cannot_be_cited_in_a_story(self):
+        sources, cards = (json.loads((FIX / name).read_text()) for name in ("sources.json", "cards.json"))
+        sources.append({"n": 90, "kind": "derived-counts", "label": "Private sample counts"})
+        cards["findings"][0]["sources"].append(90)
+        src, card = self.tmp / "sources.json", self.tmp / "cards.json"
+        src.write_text(json.dumps(sources))
+        card.write_text(json.dumps(cards))
+        before = self.out.read_bytes()
+        code, out = self.build("--replace", "--sources", src, "--cards", card)
+        self.assertEqual(code, 1, out)
+        self.assertIn("findings 0: R8 private derived source", out)
+        self.assertNotIn("Private sample counts", out)
+        self.assertEqual(self.out.read_bytes(), before)
+
     def mutations(self):  # -> (expected "<area> <index>: <rule>", story, thread, extra args)
         def story(edit):
             s = json.loads(json.dumps(self.story))

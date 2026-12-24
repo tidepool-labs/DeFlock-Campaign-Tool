@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from html import unescape
 from pathlib import Path
 
-from campaign_tool.records import console_codes, console_page_run as page, mail_adoption, run_stages
+from campaign_tool.records import console_codes, console_page_run as page, mail_adoption, original_store, run_stages
 from campaign_tool.records import console_page_runs as runs_page, run_report
 from campaign_tool.records.intake import mail_delta
 from campaign_tool.records.run_orchestrator import notify_reason_code
@@ -339,11 +339,11 @@ class RunDetail(unittest.TestCase):
         row = lambda text, code, count, disposition: "%s (%s) | %d | %s" % (text, code, count, disposition)
         delta = (row("An email attached inside another email could not be added. This does not stop the update.", "UNSUPPORTED_RFC822_PART", 5, "accepted"),
                  row("We already hold this original, but at a different size.", "ORIGINAL_BYTES_CONFLICT", 2, "blocking"),
-                 row("The saved email file does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 2, "blocking"))
+                 row("A saved file of the email does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 2, "blocking"))
         adoption = (row("We have not decided yet whether this original belongs to the project. This does not stop the update.", "ORIGINAL_SCOPE_UNRESOLVED", 2, "accepted"),
                     row("Other emails that could not be added are counted here.", "OTHER", 1, "accepted"),
                     row("Other emails that could not be added are counted here.", "OTHER", 1, "blocking"),
-                    row("The saved email file does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 1, "blocking"))
+                    row("A saved file of the email does not match the fingerprint its note gives.", "SOURCE_HASH_MISMATCH", 1, "blocking"))
         self.assertEqual(got[2], self.stage(2, "ok", "No problem reported.", 13, "Needs attention:", *needs(9, 4), TABLE + " ; ".join(delta)))
         self.assertEqual(got[3], self.stage(3, "warn", CODED + " (ADOPTION_CODED_GAPS)", 7, "Needs attention:", *needs(5, 2),
                                             TABLE + " ; ".join(adoption)))  # delta stays ok: the status never sets a disposition
@@ -437,7 +437,9 @@ GAP_ALLOWED = {}
 RELAYED_DELTA = """INVALID_SOURCE_PATH SOURCE_PATH_ESCAPE SOURCE_IS_OUTPUT INVALID_MIME_CONTENT_TYPE INVALID_RELATED_CONTAINER
 AMBIGUOUS_RELATED_CONTENT_ID INVALID_RELATED_CONTENT_ID INVALID_RELATED_START MISSING_RELATED_ROOT RELATED_ROOT_TYPE_MISMATCH INVALID_EML
 MIME_PART_LIMIT INVALID_MULTIPART_DISPOSITION UNSUPPORTED_ATTACHED_MULTIPART_PART INVALID_MIME_CONTAINER INVALID_LEAF_DISPOSITION
-MIME_PAYLOAD_SIZE_LIMIT AMBIGUOUS_INLINE_TEXT_PART AMBIGUOUS_INLINE_BODY_PART"""
+MIME_PAYLOAD_SIZE_LIMIT AMBIGUOUS_INLINE_TEXT_PART AMBIGUOUS_INLINE_BODY_PART SOURCE_SIZE_MISMATCH SOURCE_HASH_MISMATCH
+QUARANTINED_HASH QUARANTINED_PATH UNLISTED_MIME_ATTACHMENT MISSING_OR_MISMATCHED_MIME_PART MIME_FILENAME_MISMATCH
+EXPORT_FILENAME_MISMATCH MIME_CONTENT_TYPE_MISMATCH INVALID_RECEIPT_SHAPE MAIL_WIRE_RECEIPT_MISMATCH"""
 
 
 def options(node):
@@ -452,10 +454,10 @@ def options(node):
 
 
 def gap_literals(source):
-    """Upper-cased gap codes in mail_adoption.py: values returned by binding_conflict/mime_precheck and ACCEPTED_GAP_CODES members."""
+    """Upper-cased gap codes: values returned by binding_conflict/mime_precheck/save_refusal and ACCEPTED_GAP_CODES members."""
     found = set()
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.FunctionDef) and node.name in ("binding_conflict", "mime_precheck"):
+        if isinstance(node, ast.FunctionDef) and node.name in ("binding_conflict", "mime_precheck", "save_refusal"):
             for ret in (n for n in ast.walk(node) if isinstance(n, ast.Return) and n.value is not None):
                 found |= options(ret.value)
         elif isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "ACCEPTED_GAP_CODES" for t in node.targets):
@@ -479,7 +481,7 @@ class CodeTable(unittest.TestCase):
     # mime_precheck, a composed branch, or an ACCEPTED_GAP_CODES member) with no sentence, or a relayed MIME/source code
     # the adopter can pass through loses its sentence or its producer literal.
     def test_every_mail_adoption_gap_code_is_explained_or_allowed(self):
-        source = Path(mail_adoption.__file__).read_text(encoding="utf-8")
+        source = "\n".join(Path(module.__file__).read_text(encoding="utf-8") for module in (mail_adoption, original_store))
         found = gap_literals(source)
         self.assertLessEqual({"ORIGINAL_SCOPE_UNRESOLVED", "ORIGINAL_SCOPE_NOT_IN_SCOPE", "SOURCE_UNREADABLE", "UNSUPPORTED_RFC822_PART"}, found)
         self.assertEqual(found - set(console_codes.CODES) - set(GAP_ALLOWED), set())
@@ -491,6 +493,8 @@ class CodeTable(unittest.TestCase):
         for code in RELAYED_DELTA.split():
             self.assertIn(code, console_codes.CODES)
             self.assertIn('"%s"' % code.lower(), text, code)
+        self.assertLessEqual({"RFC822_MISSING_RECEIPT", "RFC822_UNLISTED_RECEIPT", "RFC822_RECEIPT_MISMATCH", "MAIL_HEADER_BOUND",
+                              "MAIL_HEADER_IDENTITY_BOUND"}, set(console_codes.CODES))  # what a dry run says of a receipt a save would refuse
 
 
 if __name__ == "__main__":

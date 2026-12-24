@@ -95,6 +95,23 @@ class AnalysisConfigTest(unittest.TestCase):
         self.assertEqual(len(after["facts_intake"]["extra_sources"]), 2)
         self.flock_check(self.root)
 
+    def test_private_counts_declaration_round_trips_without_changing_stage_config(self):
+        root = self.root
+        target = self.config_path(root)
+        self.assertEqual(analysis_config.write_config(root, SLUG), "CONFIG_WRITTEN")
+        before = target.read_bytes()
+        profile = root / "profiles" / (SLUG + ".json")
+        original = profile.read_bytes()
+        decl = {"file": str(root / "annex.json"), "approved_sha256": SHA[0]}
+        profile.write_text(json.dumps(dict(json.loads(original), private_report_derived_counts=decl)))
+        self.assertEqual(analysis_config.write_config(root, SLUG), "CONFIG_WRITTEN")
+        after = json.loads(target.read_bytes())
+        self.assertEqual(after.pop("private_report_derived_counts"), decl)
+        self.assertEqual(after, json.loads(before))
+        profile.write_bytes(original)
+        self.assertEqual(analysis_config.write_config(root, SLUG), "CONFIG_WRITTEN")
+        self.assertEqual(target.read_bytes(), before)
+
     def test_missing_profile_and_unknown_keys_write_nothing(self):
         empty = self.tmp / "empty"
         empty.mkdir()

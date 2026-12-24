@@ -487,7 +487,7 @@ def _document_words(i, numbers=None):
     if number:
         bits.append("for request %d" % number)
     if i.get("public_release") is True:
-        bits.append("released to another requester")
+        bits.append("publicly released")
     bits += dict.fromkeys("gives the date " + _stated(d) for d in i["stated_dates"])  # with or without a request
     if i["pages"] and i["pages"] != NOT_KNOWN:
         bits.append(_count(i["pages"], "page"))
