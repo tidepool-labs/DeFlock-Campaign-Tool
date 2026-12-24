@@ -48,11 +48,15 @@ _STAGE_REQUIRED = {
                             "unreadable_status_warns", "adoption_saves_new_message", "no_sends")),
     "5": ("rehearse_extract", ("save_mail", "extract_text", "ocr_wait_is_explicit", "no_sends")),
     "6": ("rehearse_ocr", ("tools_ready", "save_mail", "ocr_page_bound", "native_page_not_counted_as_ocr", "no_sends")),
+    "8": ("rehearse_digest_gates", ("count_gated_only", "proposal_needs_review", "blocked_work_visible")),  # gone with AGE-8517
     "9": ("rehearse_facts", ("save_mail", "extract_text", "write_factsheets", "statements_quote_source",
                              "silent_fields_not_found", "no_sends")),
     "11": ("rehearse_gap_proposals", ("seed_denial", "received_denial", "proposal_written", "proposal_is_review_only",
                                       "cited_denial_proposes_nothing", "no_sends")),
 }
+# What stage 2 asked before AGE-8517. A receipt from then is still a true record; it does not prove what is asked now.
+_EARLIER_REQUIRED = {**_STAGE_REQUIRED, "2": ("rehearse_sync", tuple(
+    name.replace("adoption_saves", "delta_sees") for name in _STAGE_REQUIRED["2"][1]))}
 _FIELDS = {
     "schema", "module", "stages", "started_at", "finished_at", "engine",
     "steps", "manual_steps", "codes", "result", "qualified", "qualify_codes",
@@ -114,9 +118,10 @@ def _validate(receipt):
     # recompute everything else with the same qualifier that build() uses. Stale and
     # target-mismatch are contextual (see qualify), so they are never part of the facts.
     observations = [code for code in (OUTPUT, SANDBOX) if code in receipt["qualify_codes"]]
-    facts = _qualify(receipt, _timestamp(receipt["finished_at"]), None, 14, observations)[1]
+    facts = [_qualify(receipt, _timestamp(receipt["finished_at"]), None, 14, observations, required)[1]
+             for required in (_STAGE_REQUIRED, _EARLIER_REQUIRED)]
     recorded = [code for code in receipt["qualify_codes"] if code not in (STALE, MISMATCH)]
-    if recorded != facts:
+    if recorded not in facts:
         raise ValueError("qualification_inconsistent")
 
 
@@ -226,7 +231,7 @@ def build(module, result, sandbox, started_at, finished_at, engine):
     return receipt
 
 
-def _qualify(receipt, now, target_engine, max_age_days, observations):
+def _qualify(receipt, now, target_engine, max_age_days, observations, stage_required=_STAGE_REQUIRED):
     engine = receipt["engine"]
     age = now - _timestamp(receipt["finished_at"])
     bad = set(observations)
@@ -238,7 +243,7 @@ def _qualify(receipt, now, target_engine, max_age_days, observations):
         bad.add(EMPTY)
     names = [step["name"] for step in receipt["steps"]]
     for stage in receipt["stages"]:
-        module, required = _STAGE_REQUIRED.get(stage, (None, ()))
+        module, required = stage_required.get(stage, (None, ()))
         if module is not None and (receipt["module"] != module or not set(required) <= set(names)):
             bad.add(INCOMPLETE)
     if engine is None:
