@@ -668,36 +668,44 @@ def _display_diff(original, current, label):
             yield "\\ Line ending: " + (_ENDING_NAMES.get(ending) or "U+%04X" % ord(ending))
 
 
-def history(root, id):
-    """Original and edited bodies, hashes and bounded diff from the journal; creates nothing."""
+def _journal(root):
+    """(folded rows by id, its events, each read as it is asked for) of one read of the journal; creates nothing."""
     with _Store(root, False) as store:
         raw = store.raw()
         rows = _fold(root, raw)
-        _need(isinstance(id, str) and id in rows, "unknown_id")
-        row = rows[id]
-        original, edits, current = None, [], None
-        for line in raw.splitlines():
-            ev = _strict_load(line, "queue_invalid")
-            if ev["id"] != id or ev["event"] not in ("draft", "edited", "recandidate"):
-                continue
-            body = ev["snapshot"].get("body") if ev["event"] == "draft" else ev["body"]
-            _need(isinstance(body, str), "queue_invalid")
-            try:
-                data = body.encode("utf-8")
-            except UnicodeEncodeError as error:
-                raise ApprovalQueueError("queue_invalid") from error
-            entry = {"body": body, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
-                     "revision": ev["revision"], "at": ev["at"], "actor": ev["actor"]}
-            if original is None:
-                original = {k: entry[k] for k in ("body", "sha256", "bytes", "at", "actor")}
-            else:
-                edits.append(entry)
-            current = {k: entry[k] for k in ("body", "sha256", "bytes", "revision")}
-        diff = list(islice(_display_diff(original["body"], current["body"], f"revision {current['revision']}"), 401))
-        return {"id": id, "kind": row["kind"], "status": row["status"], "revision": row["revision"],
-                "original": original, "current": current, "edits": edits,
-                "changed": original["body"] != current["body"], "diff": diff[:400],
-                "diff_truncated": len(diff) > 400}
+    return rows, (_strict_load(line, "queue_invalid") for line in raw.splitlines())
+
+
+def history(root, id):
+    """Original and edited bodies, hashes and bounded diff from the journal; creates nothing."""
+    rows, events = _journal(root)
+    _need(isinstance(id, str) and id in rows, "unknown_id")
+    return _history(rows[id], events)
+
+
+def _history(row, events):
+    original, edits, current = None, [], None
+    for ev in events:
+        if ev["id"] != row["id"] or ev["event"] not in ("draft", "edited", "recandidate"):
+            continue
+        body = ev["snapshot"].get("body") if ev["event"] == "draft" else ev["body"]
+        _need(isinstance(body, str), "queue_invalid")
+        try:
+            data = body.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise ApprovalQueueError("queue_invalid") from error
+        entry = {"body": body, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
+                 "revision": ev["revision"], "at": ev["at"], "actor": ev["actor"]}
+        if original is None:
+            original = {k: entry[k] for k in ("body", "sha256", "bytes", "at", "actor")}
+        else:
+            edits.append(entry)
+        current = {k: entry[k] for k in ("body", "sha256", "bytes", "revision")}
+    diff = list(islice(_display_diff(original["body"], current["body"], f"revision {current['revision']}"), 401))
+    return {"id": row["id"], "kind": row["kind"], "status": row["status"], "revision": row["revision"],
+            "original": original, "current": current, "edits": edits,
+            "changed": original["body"] != current["body"], "diff": diff[:400],
+            "diff_truncated": len(diff) > 400}
 
 
 def _row(root, store, ident):
