@@ -116,7 +116,7 @@ no default target; `DEFAULT_TARGET` in VALUES.json is kept for compatibility and
 is no longer used to pick a plan. A TEST plan that names, holds or lies inside a
 LIVE plan's project is refused at render.
 
-- `--dry-run` prints the preflight steps and all 8 stages, with each stage's
+- `--dry-run` prints the preflight steps and every stage, with each stage's
   exit code, timeout, failure policy and argv. It takes no lock, calls no
   docker and writes nothing.
 - `--scheduled` sets report mode `scheduled` only with systemd's non-empty
@@ -469,12 +469,13 @@ refused by name (`$.stages: expected work stages [...]`) before a stage runs: by
 `render.py`, by `run_orchestrator check`, and by a run, which ends with 78.
 
 - There: take the entries `delta` and `digest_gates` out of `host/LIVE.json.in`
-  (keep a copy), then `release.py plan COMMIT`. Its line `files` names `LIVE.json`,
-  so the switch needs a review and `go COMMIT --approved DIGEST`. With the old
-  template `plan` ends in `RENDER_REFUSED` and nothing has changed.
-- Back: `release.py undo` puts the installed plan and the engine back together.
-  Then put the copy of `host/LIVE.json.in` back: `undo` does not touch it, and
-  `plan` or `go` to the older engine is refused until it is there.
+  (keep a copy), then `release.py plan COMMIT`. It fills `files` (`LIVE.json`)
+  and `golive` (row 8 is gone), so the switch needs a review and
+  `go COMMIT --approved DIGEST`. With the old template it ends in
+  `RENDER_REFUSED`; nothing has changed.
+- Back: first put the copy of `host/LIVE.json.in` back (mode 0600). Then
+  `release.py undo`, which restores plan and engine together; once a run or a
+  decision has followed, `plan OLD` and `go OLD --approved DIGEST` instead.
 - The older engine reads the reports with six stages if it has AGE-8220. Do not
   go back past that one.
 
