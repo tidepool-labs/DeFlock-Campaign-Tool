@@ -1043,7 +1043,8 @@ holds one word. `test`: a letter goes to the test address only. `live`: it goes 
 file stops every letter that waits. Only G decides that it is switched on.
 
 - `campaign_tool/records/letter_send.py` runs on the host and decides, under the lock of the decision journal, 30 to 60 minutes
-  after the tap. A letter that it began to hand over is never handed over again; an end that it does not know reads "unknown".
+  after the tap. A letter that may have left is never handed over again, and an end that it does not know reads "unknown"; after a clean
+  refusal by the mail server G can tap again.
 - `records mail-send --project P` runs in the container for one letter. It looks at the letter, its approval and the mailbox,
   signs in to the mail server, and waits for the word of the host. By itself it sends nothing.
 - `P/approvals/send.json` (0600) has exactly `smtp_host`, `smtp_port` (STARTTLS), `test_recipient` and `imap_config`, the path of

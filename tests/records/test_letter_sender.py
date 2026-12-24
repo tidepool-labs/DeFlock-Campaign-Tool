@@ -1,5 +1,6 @@
 """The container half of the sender alone: one look at one letter, in this process, with a made-up mailbox and mail server."""
 import contextlib
+import fcntl
 import io
 import json
 import sqlite3
@@ -61,6 +62,20 @@ class Looks(Case):
         self.assertIn(placed["message_id"], raw.decode())
         self.assertEqual(self.look(), ["NO already"])
         self.assertEqual(self.look(tap(self.world.project, self.world.rows[0], mode="test")), ["NO already"])
+        aq.edit(self.world.project, row["id"], "lane", row["body"] + " More.")  # a new revision of a letter that went out
+        self.assertEqual(self.look(tap(self.world.project, self.world.row())), ["NO already"])
+
+    def test_the_look_before_the_hand_over_is_under_the_lock_of_the_record(self):
+        def looked(project, ident):
+            with ms._Dir(project) as other, self.assertRaises(BlockingIOError):
+                fcntl.flock(other.dir_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        with mock.patch.object(ms, "_handed_over", looked), self.assertRaisesRegex(ms.No, "already"):
+            ms._log(self.world.project, {"queue_id": self.world.ident, "revision": 0, "state": "attempt"}, NOW, first=True)
+
+    def test_a_letter_with_draft_residue_does_not_go(self):
+        with mock.patch.object(ms.draft_residue, "codes", return_value=["x"]):
+            self.assertEqual(self.look(), ["NO changed"])
 
     def test_the_digest_is_exported_and_names_everything_the_agency_gets(self):
         row = self.world.rows[0]
@@ -216,10 +231,6 @@ class Thread(test_draft_import.ImportTests):
         self.assertEqual(self.look(["lawyer@elsewhere.example", NOW.isoformat(), self.reply["message_id"]]), ["NO new_mail"])
 
     def test_a_locked_mail_history_is_silence_not_changed(self):
-        other = sqlite3.connect(self.ledger)
-        self.addCleanup(other.close)
-        other.execute("PRAGMA locking_mode=EXCLUSIVE")
-        other.execute("BEGIN EXCLUSIVE")
         with mock.patch.object(md.store, "ledger", side_effect=sqlite3.OperationalError("database is locked")), \
                 self.assertRaisesRegex(md.MailDraftError, "thread_provenance"):
             self.look()

@@ -49,7 +49,7 @@ SHOWN = {"ok": "ok", "failed": "FAILED", "skipped": "SKIPPED (not a pass)", "dis
 NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
          "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
          "records-health.timer": "System health check", "records-console-check.timer": "Console health check",
-         "records-backup-check.timer": "Records backup", "records-letter-send.timer": "Sending approved letters", "records-console.service": "This console",
+         "records-backup-check.timer": "Records backup", "records-console.service": "This console",
          "deflock-console-hosted.service": "Online console", "deflock-admin-tunnel.service": "Online console connection",
          "deflockslo-daily-mail.timer": "Mail check", "flock-daily.timer": "Daily campaign tasks",
          "inbox-watch.timer": "Inbox watch", "deflock-analysis-cards.timer": "Analysis summaries",
@@ -75,6 +75,7 @@ def discover(deploy_root=DEPLOY_ROOT, extra=()):
                 names.add(name)
     except OSError:
         pass
+    names.discard("records-letter-send.timer")  # off on purpose: no job to look at
     names.update(unit for unit in extra if UNIT_NAME.fullmatch(unit))
     return sorted(names)
 

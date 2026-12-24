@@ -7,8 +7,8 @@ letter_send     G's tap: the letter's digest, his sign-in, test or live, and the
 letter_sending  this program, under the journal's lock, the last thing before the mail server gets the letter
 letter_end      cancelled (G), or sent, not_sent, unknown (this program, only on top of the line that it answers)
 
-A line of any other kind on the letter ends the wait. ``letter_sending`` without an end reads "unknown", and no letter with
-that line is ever handed over again. The switch is the file SEND-ON beside the journal, with one word, test or live; without
+A line of any other kind on the letter ends the wait. ``letter_sending`` without an end reads "unknown". A letter that may
+have left is never handed over again; after a clean refusal by the mail server G can tap again. The switch is the file SEND-ON beside the journal, with one word, test or live; without
 it nothing goes out. The log has the first 12 characters of a letter's id and fixed words.
 """
 import argparse

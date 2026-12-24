@@ -59,7 +59,7 @@ class NothingSendsTests(Base):
         found, callers, files = [], [], sorted(ENGINE.rglob("*.py"))
         for path in files:
             text = path.read_text(encoding="utf-8")
-            if re.search(r"mail_send\.(send|main)\b|[\"']mail-send[\"']|import letter_send|letter_send\.(?!py\b)", text):
+            if re.search(r"mail_send(\.| import .*\b)(send|main)\b|[\"']mail-send[\"']|import .*\bletter_send\b|letter_send(\.(?!py\b)| import )", text):
                 callers.append(path.name)
             for node in ast.walk(ast.parse(text)):
                 names = [a.name for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else []
