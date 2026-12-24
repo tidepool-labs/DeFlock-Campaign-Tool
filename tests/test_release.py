@@ -979,6 +979,30 @@ class Release(Case):
         self.assertEqual((self.run_tool('go', ID['plain'], WAIT=30), self.whole()), (0, 'plain'), self.out)
         self.assertEqual(self.err.count('waiting'), 1)
 
+    def test_the_minute_timer_of_the_sender_blocks_no_release_and_a_running_sender_does(self):
+        def plant(sender):
+            self.world()
+            loaded, now = self.w.state()['loaded'], int(time.time())
+            for name, props in (('records-letter-send.timer', {}), ('records-letter-send.service', dict(ActiveState=sender))):
+                self.w.path(name).write_text('[Unit]\n')
+                loaded[name] = dict(text='[Unit]\n', props=props)
+            self.w.state(loaded=loaded, timers=dict(self.w.state()['timers'], **{'records-letter-send.timer': [(now - 30) * 10**6, (now + 30) * 10**6]}))
+        plant('activating')
+        self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (75, 'old'))
+        self.says('BUSY:records-letter-send.service')
+        plant('inactive')
+        run = self.w.run
+
+        def a_minute_later(args, **kw):                         # it starts between the two looks, and its timer moves on
+            done, state = run(args, **kw), self.w.state()
+            if 'list-jobs' in args:
+                state['loaded']['records-letter-send.service']['props'] = dict(ActiveState='activating')
+                state['timers']['records-letter-send.timer'] = [t + 60 * 10**6 for t in state['timers']['records-letter-send.timer']]
+                self.w.state(loaded=state['loaded'], timers=state['timers'], jobs=['records-letter-send.service start running'])
+            return done
+        self.w.run = a_minute_later
+        self.assertEqual((self.run_tool('go', ID['plain']), self.whole()), (0, 'plain'), self.out)
+
     def test_a_second_operator_gets_no_mixed_state(self):
         """An `undo` or a `go` that waited for the locks looks again at how the switch before it ended."""
         self.assertEqual(self.run_tool('go', ID['plain'], crash=4), -signal.SIGKILL)

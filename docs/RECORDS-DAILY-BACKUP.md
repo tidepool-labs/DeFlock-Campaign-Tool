@@ -91,6 +91,10 @@ Run this from a checkout of the engine, as a user who can read the backup folder
    mv "$NEW/project" "$PROJECT"
    ```
 
+   Before the console's decision journal goes back: remove `DECISIONS_DIR/SEND-ON` and stop the console, and start it again only
+   after the next export. The old journal does not know a letter that went out since. If the project goes back too, nothing here
+   knows it: look into the Sent folder before SEND-ON returns.
+
 5. Ask the engine. This only reads. Expect the `already_adopted` count of the last run before the backup, and 0
    `new_messages` and 0 `incomplete_messages`. Then run `records public-packets status` once with the project: a set has no lock
    files, and the packets page of the console says "unavailable" until this one is back. Then start the units.

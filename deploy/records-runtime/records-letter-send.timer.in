@@ -1,0 +1,10 @@
+[Unit]
+Description=Looks every minute for an approved letter that is due
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Unit=records-letter-send.service
+
+[Install]
+WantedBy=timers.target

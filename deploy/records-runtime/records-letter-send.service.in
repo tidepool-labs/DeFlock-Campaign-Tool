@@ -1,0 +1,16 @@
+[Unit]
+Description=Sends an approved letter 30 minutes after the tap, when sending is switched on
+# Without this file nothing starts. Its one word, test or live, is read again by the program, the last time under the journal's lock.
+ConditionPathExists=@SEND_SWITCH@
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=PYTHONPATH=@ENGINE_DIR@
+ExecStart=@HOST_PYTHON@ -B -m campaign_tool.records.letter_send --decisions-dir @DECISIONS_DIR@ -- \
+  @DOCKER@ exec -i -u @CONTAINER_USER@ @CONTAINER@ env RECORDS_WRITER_LEASE=@CONTAINER_WRITER_LEASE@ PYTHONPATH=@CONTAINER_ENGINE_DIR@ \
+  @CONTAINER_PYTHON@ -B -m campaign_tool.records mail-send --project @CONTAINER_PROJECT_DIR@
+# At most 10 letters, each with two answers to wait for.
+TimeoutStartSec=45min
+StandardOutput=journal
+StandardError=journal

@@ -1048,6 +1048,28 @@ class RendererTests(unittest.TestCase):
             with self.assertRaisesRegex(self.render.RenderError, key):
                 self.do_render(values={**self.values, key: "/srv/backups"}, out=self.tmp / key)
 
+    def test_the_sender_renders_only_with_its_switch_and_changes_no_other_file(self):
+        values = {key: value for key, value in self.backup_values.items() if not key.startswith("BACKUP_")}
+        values.update(WRITER_LEASE="/srv/shared/writer.lease", CONTAINER_WRITER_LEASE="/c/shared/writer.lease")
+        self.do_render(values=values, out=self.tmp / "plain")
+        written = self.do_render(values={**values, "SEND_SWITCH": "/srv/decisions/SEND-ON"}, out=self.tmp / "with")
+        plain, with_dir = self.tmp / "plain", self.tmp / "with"
+        old = {p.relative_to(plain).as_posix(): p.read_bytes() for p in plain.rglob("*") if p.is_file()}
+        self.assertEqual(set(written) - set(old), {"records-letter-send.service", "records-letter-send.timer"})
+        self.assertEqual(old, {name: (with_dir / name).read_bytes() for name in old})
+        unit = (with_dir / "records-letter-send.service").read_text()
+        self.assertIn("\nConditionPathExists=/srv/decisions/SEND-ON\n", unit)
+        words = unit.partition("\nExecStart=")[2].partition("\n#")[0].replace("\\\n", " ").split()
+        self.assertEqual(words[words.index("campaign_tool.records.letter_send") + 1:words.index("--")], ["--decisions-dir", "/srv/decisions"])
+        self.assertEqual(words[-4:], ["campaign_tool.records", "mail-send", "--project", "/c/project"])
+        self.assertIn("RECORDS_WRITER_LEASE=/c/shared/writer.lease", words)
+        for key, bad in (("SEND_SWITCH", "/srv/other/SEND-ON"), ("SEND_SWITCH", "/srv/decisions/SEND-ON/"), ("DECISIONS_DIR", None),
+                         ("CONTAINER_WRITER_LEASE", None), ("CONTAINER_USER", None)):
+            wrong = {**values, "SEND_SWITCH": "/srv/decisions/SEND-ON", key: bad}
+            with self.subTest(key=key, value=bad), self.assertRaises(self.render.RenderError):
+                self.do_render(values={k: v for k, v in wrong.items() if v is not None}, out=self.tmp / "bad")
+            self.assertFalse((self.tmp / "bad").exists())
+
     def test_analysis_kit_renders_only_with_analysis_root_and_leaves_the_rest_byte_identical(self):
         self.do_render(out=self.tmp / "plain")
         extra = {"ANALYSIS_ROOT": "/srv/analysis", "CONTAINER_USER": "records", "CONTAINER_ENGINE_DIR": "/srv/engine",
