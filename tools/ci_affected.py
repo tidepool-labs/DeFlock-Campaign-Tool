@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 # Source-test owners. Installed-wheel tests are a separate artifact contract.
 # These modules are not also run by broad source discovery.
 OWNERS = {
-    'records-runner': 'mail_delta runner runner_wp1_overlay runner_reliability',
     'records-extraction': 'extraction_routes extraction_ledger extraction_validation ocr_closed_cas workbook_policy extraction_inherited_budget reconciliation_crash_composition',
     'records-detectors': 'detectors detector_persistence',
     'records-imap': 'imap_config_sources imap_failure_codes',

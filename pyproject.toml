@@ -28,4 +28,3 @@ campaign_tool = ["_resources/data/agencies/us-ca.json",
                  "_resources/jurisdictions/us-ca/package.json",
                  "_resources/playbooks/records-alpr-v1.json"]
 "campaign_tool.records" = ["_release_manifest.json", "_release_dependencies.txt", "preswitch_inventory.json"]
-"campaign_tool.records.runner" = ["templates/*.in"]

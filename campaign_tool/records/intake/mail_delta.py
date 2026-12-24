@@ -1,12 +1,10 @@
-"""Offline, single-receipt mailbox delta into an existing intake v3.2 ledger.
+"""One mail receipt and the message it describes: read both, compare them, and put the files into the store.
 
 Receipt values are data. This module never scans the mailbox, connects to a
-provider, extracts text, or updates the existing inventory run in place.
+provider, extracts text, or writes a row; ``original_store.Store`` saves with it.
 """
-import argparse
 import email.policy
 from email.parser import BytesParser
-import fcntl
 import hashlib
 import json
 import os
@@ -330,11 +328,6 @@ def safe_filename(original_filename):
     return cleaned or "attachment.bin"
 
 
-def prepare_mail(raw, form="eml", **limits):
-    from .mail_wire import prepare
-    return prepare(raw, form, **limits)
-
-
 def _native_artifact(root, out, literal, expected, destination):
     from .native_receipt import artifact
     # A pure path only names a place: ``read_message`` passes one, so there the export is compared and nothing written.
@@ -403,7 +396,7 @@ def read_source(item, root, out):
 def read_message(receipt, items, root, out):
     """(the message, its items bound to their parts), from the export alone; nothing is written.
 
-    Asks what ``import_receipt`` asks before its first write, of the same functions and in the same order: a message
+    Asks what ``original_store.Store.save`` asks of the export before it keeps a file, of the same functions: a message
     that a save would refuse is refused here with the same code. Only errors that are no ``Rejected`` (of the two wire
     parsers, or of a receipt without a field) get their own code here.
     """
@@ -434,27 +427,6 @@ def refuse_quarantined(db, root, items):
     require(not any(item["sha"] in blocked for item in items), "quarantined_hash")
     require(not any(str(item["resolved"]) in blocked_paths for item in items),
             "quarantined_path")
-
-
-def occurrence(item, identity, root, parent_sha):
-    account, mailbox, uidvalidity, uid = identity
-    oid = folder.hid(folder.js(["mail-receipt-v1", account, mailbox,
-                                uidvalidity, uid, item["part"]]))
-    locator = {"mail_receipt_part": item.get("part_value", item["part"])}
-    if item["part"] != "0":
-        locator["mime"] = item["mime"]
-    if "mime_chain" in item:
-        locator["mime_chain"] = item["mime_chain"]
-    metadata = dict(source="mail_delta", account_id=account, folder=mailbox,
-                    uidvalidity=uidvalidity, uid=uid,
-                    part=item.get("part_value", item["part"]))
-    if item["part"] != "0":
-        metadata.update(filename=item["source"].get("filename"),
-                        original_filename=item["source"].get("original_filename"),
-                        content_type=item["source"].get("content_type"))
-    return dict(oid=oid, sha=item["sha"], path=item["path"], root=str(root),
-                parent=item.get("parent_sha", parent_sha) if item["part"] != "0" else None,
-                locator=folder.js(locator), receipt=folder.js(metadata))
 
 
 def seal_tracked(item, out, created):
@@ -504,165 +476,3 @@ def cleanup_created_blobs(out, created):
             db.close()
     except (OSError, sqlite3.Error):
         raise Rejected("new_blob_cleanup_failed") from None
-
-
-def edge_locator(item):
-    """Keep exact-wire relationships distinct from legacy decoded derivations."""
-    locator = {"mime": item["mime"]}
-    if item.get("wire_schema") == "mail-wire-receipt-v2":
-        locator["part"] = item["part"]
-    if "wire_schema" in item:
-        locator["wire_schema"] = item["wire_schema"]
-    return folder.js(locator)
-
-
-def ledger_import(db, out, root, identity, items, created):
-    db.execute("PRAGMA foreign_keys=ON")
-    db.execute("BEGIN IMMEDIATE")
-    current = db.execute("SELECT value FROM meta WHERE key='inventory_run'").fetchone()
-    require(current is not None, "missing_active_inventory")
-    prior = current[0]
-    active_run = db.execute("SELECT status FROM runs WHERE id=?", (prior,)).fetchone()
-    require(active_run is not None, "missing_active_run")
-    require(active_run[0] == "complete", "incomplete_active_run")
-    refuse_quarantined(db, root, items)
-    records = [occurrence(item, identity, root, items[0]["sha"]) for item in items]
-    changed = False
-    undeclared = False
-    for item, record in zip(items, records):
-        old_doc = db.execute("SELECT bytes FROM docs WHERE sha=?", (item["sha"],)).fetchone()
-        require(old_doc is None or old_doc[0] == item["size"], "document_size_conflict")
-        old = db.execute("SELECT sha,path,root,parent,locator,receipt FROM occurrences WHERE oid=?",
-                         (record["oid"],)).fetchall()
-        require(not old or (len(old) == 1 and tuple(old[0]) ==
-                tuple(record[key] for key in ("sha", "path", "root", "parent",
-                                             "locator", "receipt"))), "receipt_identity_conflict")
-        if not old or not db.execute("SELECT 1 FROM seen WHERE run=? AND oid=? AND sha=?",
-                                    (prior, record["oid"], record["sha"])).fetchone():
-            changed = True
-        preservation = db.execute("SELECT bytes FROM preservations WHERE sha=?",
-                                  (item["sha"],)).fetchone()
-        require(preservation is None or preservation[0] == item["size"],
-                "preservation_size_conflict")
-        undeclared |= preservation is None
-    for item in items[1:]:
-        parent = item.get("parent_sha", items[0]["sha"])
-        loc = edge_locator(item)
-        edge = db.execute("SELECT child FROM edges WHERE parent=? AND locator=?",
-                          (parent, loc)).fetchone()
-        require(edge is None or edge[0] == item["sha"], "parent_edge_conflict")
-        changed |= edge is None
-    if not changed:
-        # An unchanged replay claims every item is already preserved; refuse
-        # (never repair) when any preservation declaration is missing.
-        require(not undeclared, "existing_blob_invalid")
-        for item in items:
-            try:
-                verified = folder.verify_blob(item["sha"], out)
-            except (OSError, ValueError):
-                raise Rejected("existing_blob_invalid") from None
-            require(verified["bytes"] == item["size"], "existing_blob_invalid")
-        db.rollback()
-        return dict(status="replay", added_occurrences=0, added_edges=0, run_id=prior)
-    for item in items:
-        seal_tracked(item, out, created)
-        item["tmp"] = None
-    run = uuid.uuid4().hex
-    stamp = folder.now()
-    db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",
-               (run, stamp, stamp, "mail_delta", "complete",
-                folder.js({"previous_run": prior, "receipt_count": 1})))
-    db.execute("INSERT INTO seen SELECT ?,oid,sha FROM seen WHERE run=?", (run, prior))
-    added_occurrences = 0
-    added_edges = 0
-    for item, record in zip(items, records):
-        name = (item["mime_name"] or ("part-" + item["mime"])) if item["kind"] == "attachment" else item["path"]
-        form = item.get("verified_format") or ("eml" if item["kind"] == "eml" else folder.fmt(name, item["head"], out / "blobs" / item["sha"]))
-        db.execute("INSERT OR IGNORE INTO docs(sha,bytes,format,first_seen) VALUES(?,?,?,?)",
-                   (item["sha"], item["size"], form, stamp))
-        db.execute("INSERT OR IGNORE INTO preservations VALUES(?,?,?,?)",
-                   (item["sha"], str(out / "blobs" / item["sha"]), stamp, item["size"]))
-        cursor = db.execute("INSERT OR IGNORE INTO occurrences VALUES(?,?,?,?,?,?,?,?,?,?)",
-                            (record["oid"], record["sha"], record["path"], record["root"],
-                             record["parent"], record["locator"], "original",
-                             record["receipt"], stamp, stamp))
-        added_occurrences += cursor.rowcount
-        db.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?)",
-                   (run, record["oid"], record["sha"]))
-        if item["part"] != "0":
-            edge_name = item["mime_name"] or name
-            cursor = db.execute("INSERT OR IGNORE INTO edges VALUES(?,?,?,?)",
-                                (item.get("parent_sha", items[0]["sha"]), edge_locator(item),
-                                 item["sha"], edge_name))
-            added_edges += cursor.rowcount
-    db.execute("UPDATE meta SET value=? WHERE key='inventory_run'", (run,))
-    db.commit()
-    return dict(status="imported", added_occurrences=added_occurrences,
-                added_edges=added_edges, run_id=run)
-
-
-def import_receipt(receipt_path, mail_root, output):
-    root = Path(os.path.abspath(mail_root))
-    out = Path(os.path.abspath(output))
-    require(root.resolve() == root and root.is_dir(), "unsafe_mail_root")
-    private_path(out, directory=True)
-    private_path(out / "blobs", directory=True)
-    private_path(out / "intake.sqlite")
-    receipt, identity, items = load_receipt(receipt_path)
-    for item in items:
-        item["resolved"] = source_path(root, item["path"], out)
-    old_umask = os.umask(0o077)
-    lock_fd = None
-    created = {}
-    committed = False
-    try:
-        lock_fd = os.open(out / "writer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
-                          0o600)
-        lock_stat = os.fstat(lock_fd)
-        require(stat.S_ISREG(lock_stat.st_mode) and lock_stat.st_uid == os.getuid() and
-                not (stat.S_IMODE(lock_stat.st_mode) & 0o077), "unsafe_writer_lock")
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for item in items:
-            stage_source(item, root, out)
-        items[0].update(native_root=root, native_output=out)
-        bind_parts(items, receipt)
-        db = sqlite3.connect(out / "intake.sqlite")
-        try:
-            db.execute("PRAGMA busy_timeout=0")
-            result = ledger_import(db, out, root, identity, items, created)
-        finally:
-            db.close()
-        committed = True
-        return result
-    except (OSError, sqlite3.Error):
-        raise Rejected("mail_delta_io_or_ledger_error") from None
-    finally:
-        try:
-            for item in items:
-                tmp = item.get("tmp")
-                if tmp is not None:
-                    tmp.unlink(missing_ok=True)
-            if not committed:
-                cleanup_created_blobs(out, created)
-        finally:
-            if lock_fd is not None:
-                os.close(lock_fd)
-            os.umask(old_umask)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--receipt", required=True, help="one exporter JSON receipt")
-    parser.add_argument("--mail-root", required=True, help="explicit trusted export root")
-    parser.add_argument("--output", required=True, help="existing private intake output")
-    args = parser.parse_args()
-    try:
-        result = import_receipt(args.receipt, args.mail_root, args.output)
-    except (Rejected, ValueError) as error:
-        code = str(error) if isinstance(error, Rejected) else "invalid_mail_delta"
-        parser.exit(2, "mail_delta: rejected (" + code + ")\n")
-    print(folder.js(result))
-
-
-if __name__ == "__main__":
-    main()
