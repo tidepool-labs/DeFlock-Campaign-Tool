@@ -198,20 +198,19 @@ def receipt(source, row, office=None):
         mail = Delivery(source, row)
         if mail.doubt == 'send':
             return 'We do not know yet whether this letter was sent. Check Draft history before sending it.'
-        if mail.sent == 'here' or mail.sent and not mail.copy.get('sent_from_mail'):  # this version's own mail is told below
-            return 'This letter, or an earlier version of it, was already sent. Check Draft history before sending again.'
-        placed = mail.copy
+        if mail.sent:  # of this version's own mail the note knows the day
+            return (mail.sent == 'mail' and mail_drafts.sent_note(mail.copy)
+                    or 'This letter, or an earlier version of it, was already sent. Check Draft history before sending again.')
+        state = mail.copy.get('state')
     except ERRORS:
         return 'Approved. We could not check whether it is in your mail Drafts.'
-    if mail_drafts.sent_note(placed):
-        return mail_drafts.sent_note(placed)
-    if placed.get('state') in COPIED:
+    if state in COPIED:
         return 'In your mail Drafts ✓ %s (at the last check).' % (office or console_layout.words(row['agency_id']))
     # A known result is said plainly. No result is not proof of absence (an interrupted save may have worked).
     return {'failed': 'Approved. Saving it to your mail Drafts failed.',
             'refused': 'Approved. Saving it to your mail Drafts was refused.',
             'superseded': 'Approved. A newer version replaced the copy in your mail Drafts.'}.get(
-        placed.get('state'),
+        state,
         'Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.')
 
 
