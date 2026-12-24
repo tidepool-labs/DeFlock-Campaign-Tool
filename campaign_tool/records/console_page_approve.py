@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from . import approval_queue, ask_ledger, console_board, console_layout, console_review, letter_send, mail_drafts, mail_send
 from .ask_gate import MAIL as MAIL_KINDS
+from .console_snapshot import COPIED, Delivery
 from .outcomes.reading import esc
 
 REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missing-records'}
@@ -194,26 +195,23 @@ def receipt(source, row, office=None):
                 'your mail Drafts.'
                 if row.get('pending_apply') in RECORDED else 'This letter is not approved yet.')
     try:
-        revision = row['revision']
-        sends = [event for event in source.send_results() if event['queue_id'] == row['id']]
-        if any(event['state'] == 'sent' for event in sends):
-            return 'This letter, or an earlier version of it, was already sent. Check Draft history before sending again.'
-        if any(event['state'] not in ('failed', 'refused') for event in sends):
+        mail = Delivery(source, row)
+        if mail.doubt == 'send':
             return 'We do not know yet whether this letter was sent. Check Draft history before sending it.'
-        placed = [event for event in source.mail_drafts()
-                  if event['queue_id'] == row['id'] and event['revision'] == revision]
-        placements = [event['state'] for event in placed]
+        if mail.sent == 'here' or mail.sent and not mail.copy.get('sent_from_mail'):  # this version's own mail is told below
+            return 'This letter, or an earlier version of it, was already sent. Check Draft history before sending again.'
+        placed = mail.copy
     except ERRORS:
         return 'Approved. We could not check whether it is in your mail Drafts.'
-    if placed and mail_drafts.sent_note(placed[-1]):
-        return mail_drafts.sent_note(placed[-1])
-    if placements and placements[-1] in ('placed', 'found_existing'):
+    if mail_drafts.sent_note(placed):
+        return mail_drafts.sent_note(placed)
+    if placed.get('state') in COPIED:
         return 'In your mail Drafts ✓ %s (at the last check).' % (office or console_layout.words(row['agency_id']))
     # A known result is said plainly. No result is not proof of absence (an interrupted save may have worked).
     return {'failed': 'Approved. Saving it to your mail Drafts failed.',
             'refused': 'Approved. Saving it to your mail Drafts was refused.',
             'superseded': 'Approved. A newer version replaced the copy in your mail Drafts.'}.get(
-        placements[-1] if placements else '',
+        placed.get('state'),
         'Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.')
 
 
