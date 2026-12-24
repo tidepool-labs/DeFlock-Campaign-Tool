@@ -31,7 +31,7 @@ def write_private(path, data):
 
 class MailAdoptionTests(unittest.TestCase):
     def setUp(self):
-        from campaign_tool.records.run import Pipeline  # here, because it still imports the old writer (runner/)
+        from campaign_tool.records.run import Pipeline
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()

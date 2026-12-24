@@ -246,7 +246,7 @@ class ReceivedItemsTests(unittest.TestCase):
     def verified_mail(self, subject, internaldate, *, parent=None, tamper=False, elsewhere=False, folder="INBOX",
                       received_at=None):
         """A canonical mail row (received_at NULL unless given) plus its verified occurrence and receipt copy, with the
-        occurrence's source_ref naming the row's mailbox the way canonical_mail writes it (AGE-894)."""
+        occurrence's source_ref naming the row's mailbox the way original_store writes it (AGE-894)."""
         root = self.processing / "intake" / "verification-receipts"
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         raw = json.dumps({"internaldate": internaldate, "uid": self.serial}).encode()

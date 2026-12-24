@@ -125,7 +125,7 @@ class TieCandidatesRefresh(_um.UnmatchedTests):
         self.assertEqual(durable_tree(), before)
 
     def test_header_only_multipart_message_offers_only_an_exact_reference(self):
-        # Mirror canonical_mail's bounded header parse; even a valid multipart
+        # Mirror original_store's bounded header parse; even a valid multipart
         # message has no parsed subparts in this projection.
         parsed = BytesHeaderParser(policy=policy.default).parsebytes(
             b'Subject: Notice for req-a\r\nContent-Type: multipart/mixed; boundary="x"\r\n\r\n')

@@ -1,15 +1,17 @@
-"""Synthetic-only mailbox receipt delta regressions."""
+"""One receipt and its message: what the binding of the two accepts, and what a save then writes. Synthetic only."""
+from contextlib import closing
 from email.message import EmailMessage
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
-import subprocess
-import sys
 import tempfile
 import unittest
 
-from campaign_tool.records.intake import folder, mail_delta
+from campaign_tool.records.intake import mail_delta
+from campaign_tool.records.ledger import store
+from campaign_tool.records.original_store import load_item
+from tests.records.mail_fixture import open_store
 
 
 def sha(data):
@@ -20,29 +22,11 @@ class MailDeltaTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.base = Path(self.temp.name)
+        self.base = Path(self.temp.name).resolve()
         self.root = self.base / "export"
         self.root.mkdir(mode=0o700)
-        self.out = self.base / "intake"
-        self.out.mkdir(mode=0o700)
-        (self.out / "blobs").mkdir(mode=0o700)
-        self.db_path = self.out / "intake.sqlite"
-        self.db = sqlite3.connect(self.db_path)
-        self.addCleanup(self.db.close)
-        self.db.executescript(folder.SCHEMA)
-        self.db_path.chmod(0o600)
-        self.db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",
-                        ("baseline", folder.now(), folder.now(), "inventory", "complete", "{}"))
-        self.db.execute("INSERT INTO meta VALUES('inventory_run','baseline')")
-        prior = b"synthetic existing catalog record"
-        self.baseline_sha = sha(prior)
-        self._existing_doc(self.baseline_sha, prior, "txt")
-        self.db.execute("INSERT INTO occurrences VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        ("baseline-occurrence", self.baseline_sha, "synthetic-prior.txt",
-                         str(self.root), None, "null", "original", "{}", "before", "before"))
-        self.db.execute("INSERT INTO seen VALUES(?,?,?)",
-                        ("baseline", "baseline-occurrence", self.baseline_sha))
-        self.db.commit()
+        self.step = open_store(self.root, self.base / "records")
+        self.out = self.step.output
         message = EmailMessage()
         message["From"] = "synthetic@example.invalid"
         message["To"] = "recipient@example.invalid"
@@ -55,8 +39,6 @@ class MailDeltaTests(unittest.TestCase):
         (self.root / "mail").mkdir()
         (self.root / "mail" / "message.eml").write_bytes(self.eml)
         (self.root / "mail" / "attachment.pdf").write_bytes(self.attachment)
-        self._existing_doc(sha(self.attachment), self.attachment, "pdf")
-        self.db.commit()
         self.receipt = {
             "account_id": "synthetic-account", "folder": "INBOX",
             "uidvalidity": 9, "uid": 64, "complete": True,
@@ -73,124 +55,123 @@ class MailDeltaTests(unittest.TestCase):
         self.receipt_path = self.base / "receipt.json"
         self._write_receipt()
 
-    def _existing_doc(self, digest, data, form):
-        blob = self.out / "blobs" / digest
-        blob.write_bytes(data)
-        blob.chmod(0o400)
-        self.db.execute("INSERT INTO docs(sha,bytes,format,stage,first_seen,review_status,version,digest) "
-                        "VALUES(?,?,?,?,?,?,?,?)",
-                        (digest, len(data), form, "complete", "before", "not_reviewed",
-                         folder.VERSION, '{"synthetic":"prior"}'))
-        self.db.execute("INSERT INTO preservations VALUES(?,?,?,?)",
-                        (digest, str(blob), "before", len(data)))
-        self.db.execute("INSERT INTO units VALUES(?,?,?,?,?,?)",
-                        (digest, 1, "synthetic_unit", "{}", "existing unit", "{}"))
-
     def _write_receipt(self):
         self.receipt_path.write_text(json.dumps(self.receipt))
 
     def _import(self):
-        return mail_delta.import_receipt(self.receipt_path, self.root, self.out)
+        """Save the message of the receipt file; True if it was saved before."""
+        return self.step.save(load_item(self.receipt_path))
 
-    def _active(self):
-        return self.db.execute("SELECT value FROM meta WHERE key='inventory_run'").fetchone()[0]
+    def rows(self, sql, *values):
+        with store.ledger(self.step.database, readonly=True) as con:
+            return [tuple(row) for row in con.execute(sql, values)]
 
-    def test_one_eml_attachment_replay_and_prior_catalog_preserved(self):
-        before = self.db.execute("SELECT stage,version,digest FROM docs WHERE sha=?",
-                                 (sha(self.attachment),)).fetchone()
-        result = self._import()
-        self.assertEqual(result["status"], "imported")
-        self.assertEqual(result["added_occurrences"], 2)
-        self.assertEqual(result["added_edges"], 1)
-        self.assertNotEqual(result["run_id"], "baseline")
-        self.assertEqual(self.db.execute("SELECT count(*) FROM seen WHERE run=?",
-                                         (self._active(),)).fetchone()[0], 3)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM seen WHERE run='baseline'").fetchone()[0], 1)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM docs").fetchone()[0], 3)
-        self.assertEqual(self.db.execute("SELECT stage,version,digest FROM docs WHERE sha=?",
-                                         (sha(self.attachment),)).fetchone(), before)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM units WHERE sha=?",
-                                         (sha(self.attachment),)).fetchone()[0], 1)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM edges WHERE parent=? AND child=?",
-                                         (sha(self.eml), sha(self.attachment))).fetchone()[0], 1)
-        record = self.db.execute("SELECT path,parent,locator FROM occurrences WHERE sha=? "
-                                 "AND parent IS NOT NULL", (sha(self.attachment),)).fetchone()
-        self.assertEqual(record[0], "mail/attachment.pdf")
-        self.assertEqual(record[1], sha(self.eml))
-        self.assertEqual(json.loads(record[2])["mail_receipt_part"], "2")
-        replay = self._import()
-        self.assertEqual(replay["status"], "replay")
-        self.assertEqual(replay["run_id"], result["run_id"])
-        self.assertEqual(self.db.execute("SELECT count(*) FROM runs").fetchone()[0], 2)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM occurrences").fetchone()[0], 3)
+    def state(self):
+        """The whole ledger, and every file of the store."""
+        with store.ledger(self.step.database, readonly=True) as con:
+            ledger = list(con.iterdump())
+        return ledger, {str(path): path.read_bytes() for path in self.out.rglob("*")
+                      if path.is_file() and path.name != "writer.lock" and ".sqlite" not in path.name}
 
-    def test_distinct_uid_same_bytes_adds_provenance_not_docs(self):
+    def assert_refused(self, code):
+        """The save is refused with this code and leaves no row and no file."""
+        before = self.state()
+        with self.assertRaisesRegex(mail_delta.Rejected, "^" + code + "$"):
+            self._import()
+        self.assertEqual(self.state(), before)
+
+    def places(self):
+        """{position in the message: (original, original of the parent)} of the message with the receipt's uid."""
+        rows = self.rows("SELECT o.source_ref,o.original_sha256,p.original_sha256 FROM occurrences o "
+                         "LEFT JOIN occurrences p ON p.id=o.parent_occurrence_id")
+        found = [(json.loads(source), original, parent) for source, original, parent in rows]
+        mine = [(source["mime_path"], (original, parent)) for source, original, parent in found if source["uid"] == self.receipt["uid"]]
+        self.assertEqual(len(dict(mine)), len(mine))
+        return dict(mine)
+
+    def bound(self):
+        """{position in the message: the part that the receipt names}, as the binding of receipt and message sees it."""
+        receipt, _, items = mail_delta.load_receipt(self.receipt_path)
+        return {item["mime"]: item["part_value"] for item in mail_delta.read_message(receipt, items, self.root, self.out)[1][1:]}
+
+    def quarantine(self, path):
+        with closing(sqlite3.connect(self.out / "intake.sqlite")) as con, con:
+            con.execute("INSERT INTO scope_exclusions VALUES(?,'','synthetic','now')", (path,))
+
+    def test_one_eml_attachment_and_replay(self):
+        self.assertFalse(self._import())
+        self.assertEqual(self.places(), {None: (sha(self.eml), None), "1.2": (sha(self.attachment), sha(self.eml))})
+        self.assertEqual(self.bound(), {"1.2": "2"})
+        self.assertEqual({(self.out / "blobs" / name).read_bytes() for name in (sha(self.eml), sha(self.attachment))},
+                         {self.eml, self.attachment})
+        before = self.state()
+        self.assertTrue(self._import())
+        self.assertEqual(self.state(), before)
+
+    def test_message_row_comes_from_the_message_not_from_the_receipt(self):
         self._import()
-        self.receipt["uid"] = 65
-        self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 2)
-        self.assertEqual(result["added_edges"], 0)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM docs").fetchone()[0], 3)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM seen WHERE run=?",
-                                         (self._active(),)).fetchone()[0], 5)
+        row, = self.rows("SELECT account,folder,uidvalidity,uid,eml_sha256,account_provenance_status,headers FROM mail_messages")
+        self.assertEqual(row[:6], ("synthetic-account", "INBOX", 9, 64, sha(self.eml), "configured_namespace_unattested"))
+        headers = json.loads(row[6])
+        self.assertEqual(dict(headers["fields"])["Subject"], "Synthetic fixture")
+        self.assertIs(headers["provider_attested"], False)
+        self.assertNotIn(self.receipt["headers"]["subject"], row[6])
+
+    def test_the_same_receipt_at_another_path_keeps_the_first_path(self):
+        """The first export may be pruned after the save."""
+        self._import()
+        before, first = self.state(), self.receipt_path
+        self.receipt_path = first.rename(self.base / "moved.json")
+        self.assertTrue(self._import())
+        self.assertEqual(self.state(), before)
+        self.assertEqual({json.loads(text)["export_receipt_path"] for text, in self.rows("SELECT evidence FROM occurrences")}, {str(first)})
+
+    def test_another_place_with_the_same_bytes_adds_occurrences_not_originals(self):
+        """Another number, another folder, or the same number after the mailbox was numbered anew (UIDVALIDITY)."""
+        self._import()
+        originals = self.rows("SELECT * FROM originals")
+        for messages, change in enumerate(({"uid": 65}, {"folder": "Archive"}, {"uidvalidity": 10}), 2):
+            with self.subTest(change=change):
+                self.receipt_path.write_text(json.dumps(dict(self.receipt, **change)))
+                self.assertFalse(self._import())
+                self.assertEqual(self.rows("SELECT count(*) FROM mail_messages"), [(messages,)])
+                self.assertEqual(self.rows("SELECT count(*) FROM occurrences"), [(2 * messages,)])
+                self.assertEqual(self.rows("SELECT * FROM originals"), originals)
 
     def test_malformed_hash_escape_and_symlink_rejected_without_mutation(self):
         variants = [
-            {"complete": False},
-            {"original_eml": {**self.receipt["original_eml"], "sha256": "bad"}},
-            {"original_eml": {**self.receipt["original_eml"], "sha256": "0" * 64}},
-            {"original_eml": {**self.receipt["original_eml"], "path": "../outside.eml"}},
+            ({"complete": False}, "incomplete_receipt"),
+            ({"original_eml": {**self.receipt["original_eml"], "sha256": "bad"}}, "invalid_sha256"),
+            ({"original_eml": {**self.receipt["original_eml"], "sha256": "0" * 64}}, "source_hash_mismatch"),
+            ({"original_eml": {**self.receipt["original_eml"], "path": "../outside.eml"}}, "source_path_escape"),
         ]
-        for patch in variants:
+        for patch, code in variants:
             with self.subTest(patch=patch):
                 self.receipt_path.write_text(json.dumps(dict(self.receipt, **patch)))
-                with self.assertRaises(mail_delta.Rejected):
-                    self._import()
-                self.assertEqual(self._active(), "baseline")
-                self.assertEqual(self.db.execute("SELECT count(*) FROM docs").fetchone()[0], 2)
+                self.assert_refused(code)
         link = self.root / "mail" / "linked.eml"
         link.symlink_to(self.root / "mail" / "message.eml")
         self.receipt["original_eml"]["path"] = "mail/linked.eml"
         self._write_receipt()
-        with self.assertRaises(mail_delta.Rejected):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self.assert_refused("mail_delta_io_or_ledger_error")
 
     def test_path_only_exclusion_blocks_import(self):
-        self.db.execute("INSERT INTO scope_exclusions VALUES(?,?,?,?)",
-                        (str(self.root / "mail" / "message.eml"), "", "synthetic", "now"))
-        self.db.commit()
-        with self.assertRaisesRegex(mail_delta.Rejected, "quarantined_path"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self.quarantine(str(self.root / "mail" / "message.eml"))
+        self.assert_refused("quarantined_path")
 
     def test_relative_exclusion_blocks_absolute_receipt_path(self):
         self.receipt["original_eml"]["path"] = str(self.root / "mail" / "message.eml")
-        self.db.execute("INSERT INTO scope_exclusions VALUES(?,?,?,?)",
-                        ("mail/message.eml", "", "synthetic", "now"))
-        self.db.commit()
+        self.quarantine("mail/message.eml")
         self._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "quarantined_path"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self.assert_refused("quarantined_path")
 
     def test_sanitized_exporter_metadata_and_absolute_paths(self):
         self.receipt["original_eml"]["path"] = str(self.root / "mail" / "message.eml")
         self.receipt["attachments"][0]["path"] = str(self.root / "mail" / "attachment.pdf")
         self.receipt["attachments"][0]["part"] = "1.2"
         self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 2)
-        self.assertEqual(self.db.execute("SELECT path FROM occurrences WHERE parent IS NOT NULL").fetchone()[0],
-                         str(self.root / "mail" / "attachment.pdf"))
-
-    def test_partial_active_run_blocks_promotion(self):
-        self.db.execute("UPDATE runs SET status='partial' WHERE id='baseline'")
-        self.db.commit()
-        with self.assertRaisesRegex(mail_delta.Rejected, "incomplete_active_run"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self._import()
+        self.assertEqual((set(self.places()), self.bound()), ({None, "1.2"}, {"1.2": "1.2"}))
 
     def test_ambiguous_unnamed_inline_text_fails_closed(self):
         for subtype in ("calendar", "csv"):
@@ -206,9 +187,7 @@ class MailDeltaTests(unittest.TestCase):
                 self.receipt["original_eml"].update(bytes=len(raw), sha256=sha(raw))
                 self.receipt["bytes"] = len(raw)
                 self._write_receipt()
-                with self.assertRaisesRegex(mail_delta.Rejected, "ambiguous_inline_text_part"):
-                    self._import()
-                self.assertEqual(self._active(), "baseline")
+                self.assert_refused("ambiguous_inline_text_part")
 
     def test_extra_inline_plain_or_html_under_mixed_fails_closed(self):
         for subtype in ("plain", "html"):
@@ -227,9 +206,7 @@ class MailDeltaTests(unittest.TestCase):
                 self.receipt["original_eml"].update(bytes=len(raw), sha256=sha(raw))
                 self.receipt["bytes"] = len(raw)
                 self._write_receipt()
-                with self.assertRaisesRegex(mail_delta.Rejected, "ambiguous_inline_body_part"):
-                    self._import()
-                self.assertEqual(self._active(), "baseline")
+                self.assert_refused("ambiguous_inline_body_part")
 
     def test_alternative_body_with_attachment_is_allowed(self):
         message = EmailMessage()
@@ -243,9 +220,9 @@ class MailDeltaTests(unittest.TestCase):
         self.receipt["original_eml"].update(bytes=len(raw), sha256=sha(raw))
         self.receipt["bytes"] = len(raw)
         self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 2)
-        self.assertEqual(result["added_edges"], 1)
+        self._import()
+        self.assertEqual(self.bound(), {"1.2": "2"})
+        self.assertEqual(self.places()["1.2"], (sha(self.attachment), sha(raw)))
 
     def test_attachment_metadata_must_match_mime(self):
         for field, value, code in (("filename", "wrong.csv", "export_filename_mismatch"),
@@ -255,9 +232,7 @@ class MailDeltaTests(unittest.TestCase):
                 original = self.receipt["attachments"][0][field]
                 self.receipt["attachments"][0][field] = value
                 self._write_receipt()
-                with self.assertRaisesRegex(mail_delta.Rejected, code):
-                    self._import()
-                self.assertEqual(self._active(), "baseline")
+                self.assert_refused(code)
                 self.receipt["attachments"][0][field] = original
 
     def test_safe_filename_contract_and_exporter_name_binding(self):
@@ -282,11 +257,8 @@ class MailDeltaTests(unittest.TestCase):
                                               filename=export_name,
                                               original_filename=original_name)
         self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 2)
-        self.assertEqual(result["added_edges"], 1)
-        self.assertEqual(self.db.execute("SELECT format FROM docs WHERE sha=?",
-                                         (sha(self.attachment),)).fetchone()[0], "pdf")
+        self._import()
+        self.assertEqual(self.places()["1.2"], (sha(self.attachment), sha(raw)))
 
     def test_unicode_original_filename_uses_exporter_sanitization(self):
         original_name = "R\u00e9sum\u00e9 2026?.pdf"
@@ -306,12 +278,10 @@ class MailDeltaTests(unittest.TestCase):
                                               filename=export_name,
                                               original_filename=original_name)
         self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 2)
-        receipt = json.loads(self.db.execute(
-            "SELECT receipt FROM occurrences WHERE parent=?", (sha(raw),)).fetchone()[0])
-        self.assertEqual(receipt["original_filename"], original_name)
-        self.assertEqual(receipt["filename"], export_name)
+        self._import()
+        kept, = (self.out / "verification-receipts").iterdir()
+        attachment, = json.loads(kept.read_bytes())["attachments"]
+        self.assertEqual((attachment["original_filename"], attachment["filename"]), (original_name, export_name))
 
     def test_identical_bytes_at_two_parts_keep_distinct_provenance(self):
         message = EmailMessage()
@@ -333,23 +303,13 @@ class MailDeltaTests(unittest.TestCase):
             for part, name in enumerate(names, 2)
         ]
         self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 3)
-        self.assertEqual(result["added_edges"], 2)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM docs").fetchone()[0], 3)
-        rows = list(self.db.execute(
-            "SELECT oid,path,locator FROM occurrences WHERE parent=? ORDER BY path",
-            (sha(raw),)))
-        self.assertEqual(len(rows), 2)
-        self.assertNotEqual(rows[0][0], rows[1][0])
-        self.assertEqual({json.loads(row[2])["mime"] for row in rows}, {"1.2", "1.3"})
-        self.assertEqual({json.loads(row[2])["mail_receipt_part"] for row in rows}, {2, 3})
-        self.assertEqual(self.db.execute(
-            "SELECT count(*) FROM preservations WHERE sha=?",
-            (sha(self.attachment),)).fetchone()[0], 1)
-        self.assertEqual(self._import()["status"], "replay")
-        self.assertEqual(self.db.execute(
-            "SELECT count(*) FROM occurrences WHERE parent=?", (sha(raw),)).fetchone()[0], 2)
+        self._import()
+        self.assertEqual(self.places(), {None: (sha(raw), None), **dict.fromkeys(("1.2", "1.3"), (sha(self.attachment), sha(raw)))})
+        self.assertEqual(self.bound(), {"1.2": 2, "1.3": 3})
+        self.assertEqual(self.rows("SELECT count(*) FROM originals"), [(2,)])
+        before = self.state()
+        self.assertTrue(self._import())
+        self.assertEqual(self.state(), before)
 
     def test_exact_source_sha_and_size_mismatches_reject_without_promotion(self):
         cases = (("eml_sha", "source_hash_mismatch"),
@@ -369,43 +329,29 @@ class MailDeltaTests(unittest.TestCase):
                 else:
                     self.receipt["attachments"][0]["bytes"] += 1
                 self._write_receipt()
-                with self.assertRaisesRegex(mail_delta.Rejected, code):
-                    self._import()
-                self.assertEqual(self._active(), "baseline")
-                self.assertEqual(self.db.execute("SELECT count(*) FROM runs").fetchone()[0], 1)
+                self.assert_refused(code)
                 self.receipt = original
 
-    def test_owner_only_boundary_and_rejected_cli_redacts_narrative(self):
+    def test_store_open_to_others_is_refused(self):
         self.out.chmod(0o755)
-        with self.assertRaisesRegex(mail_delta.Rejected, "output_not_owner_only"):
-            self._import()
-        self.out.chmod(0o700)
+        self.assert_refused("output_not_owner_only")
+
+    def test_refusal_is_a_fixed_code_without_words_of_the_mail(self):
         marker = "SYNTHETIC-PRIVATE-NARRATIVE-MARKER"
         self.receipt["headers"]["subject"] = marker
         self.receipt["original_eml"]["path"] = "../" + marker + ".eml"
         self._write_receipt()
-        result = subprocess.run(
-            [sys.executable, "-B", "-m", "campaign_tool.records.intake.mail_delta",
-             "--receipt", str(self.receipt_path), "--mail-root", str(self.root),
-             "--output", str(self.out)], capture_output=True, text=True, timeout=30)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("source_path_escape", result.stderr)
-        self.assertNotIn(marker, result.stdout + result.stderr)
-        self.assertEqual(self._active(), "baseline")
+        self.assert_refused("source_path_escape")
 
     def test_conflicting_identity_fails_closed(self):
         self._import()
-        run = self._active()
         changed = self.eml + b"\nsynthetic extra byte"
         (self.root / "mail" / "changed.eml").write_bytes(changed)
         self.receipt["original_eml"] = {"path": "mail/changed.eml",
                                         "bytes": len(changed), "sha256": sha(changed)}
         self.receipt["bytes"] = len(changed)
         self._write_receipt()
-        with self.assertRaises(mail_delta.Rejected):
-            self._import()
-        self.assertEqual(self._active(), run)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM docs").fetchone()[0], 3)
+        self.assert_refused("existing_blob_invalid")
 
     def test_no_attachment_receipt(self):
         message = EmailMessage()
@@ -417,17 +363,13 @@ class MailDeltaTests(unittest.TestCase):
         self.receipt["bytes"] = len(raw)
         self.receipt["attachments"] = []
         self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 1)
-        self.assertEqual(result["added_edges"], 0)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM edges").fetchone()[0], 0)
+        self._import()
+        self.assertEqual(self.places(), {None: (sha(raw), None)})
 
     def test_complete_receipt_cannot_omit_mime_attachment(self):
         self.receipt["attachments"] = []
         self._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "unlisted_mime_attachment"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self.assert_refused("unlisted_mime_attachment")
 
     def test_message_body_cannot_be_attachment(self):
         body = b"Synthetic body\n"
@@ -436,9 +378,7 @@ class MailDeltaTests(unittest.TestCase):
                                         "bytes": len(body), "sha256": sha(body),
                                         "filename": "body.txt"}]
         self._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "missing_or_mismatched_mime_part"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self.assert_refused("missing_or_mismatched_mime_part")
 
     def test_nested_full_walk_integer_parts_and_wrong_index(self):
         message = EmailMessage()
@@ -489,66 +429,72 @@ class MailDeltaTests(unittest.TestCase):
                                 "content_type": content_type})
         self.receipt["attachments"] = attachments
         self._write_receipt()
-        result = self._import()
-        self.assertEqual(result["added_occurrences"], 9)
-        self.assertEqual(result["added_edges"], 8)
-        locators = {json.loads(row[0])["mime"]: json.loads(row[0])["mail_receipt_part"]
-                    for row in self.db.execute("SELECT locator FROM occurrences WHERE parent=?",
-                                               (sha(raw),))}
-        self.assertEqual(locators, {**{"1.1." + str(n + 2): n + 5 for n in range(6)},
-                                    "1.2": 11, "1.3": 12})
-        run = self._active()
+        self._import()
+        wanted = {**{"1.1." + str(n + 2): n + 5 for n in range(6)}, "1.2": 11, "1.3": 12}
+        self.assertEqual(self.bound(), wanted)
+        self.assertEqual(self.places(), {None: (sha(raw), None), **{
+            place: (attachments[part - 5]["sha256"], sha(raw)) for place, part in wanted.items()}})
         self.receipt["uid"] = 65
         self.receipt["attachments"][0]["part"] = 99
         self._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "missing_or_mismatched_mime_part"):
-            self._import()
-        self.assertEqual(self._active(), run)
+        self.assert_refused("missing_or_mismatched_mime_part")
 
     def test_wrong_part_cannot_bind_by_hash(self):
         self.receipt["attachments"][0]["part"] = "99"
         self._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "missing_or_mismatched_mime_part"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self.assert_refused("missing_or_mismatched_mime_part")
 
     def test_receipt_bytes_must_equal_eml_bytes(self):
         self.receipt["bytes"] = 0
         self._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "receipt_bytes_mismatch"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
+        self.assert_refused("receipt_bytes_mismatch")
 
     def test_blob_seal_conflict_is_safe_rejection(self):
         blob = self.out / "blobs" / sha(self.attachment)
-        blob.chmod(0o600)
         blob.write_bytes(b"corrupt synthetic preexisting blob")
-        with self.assertRaisesRegex(mail_delta.Rejected, "existing_blob_invalid"):
-            self._import()
-        self.assertEqual(self._active(), "baseline")
-        self.assertEqual(self.db.execute("SELECT count(*) FROM runs").fetchone()[0], 1)
+        blob.chmod(0o400)
+        self.assert_refused("existing_blob_invalid")
         self.assertFalse((self.out / "blobs" / sha(self.eml)).exists())
         self.assertEqual(blob.read_bytes(), b"corrupt synthetic preexisting blob")
 
     def test_replay_must_reverify_existing_blob(self):
         self._import()
-        run = self._active()
         blob = self.out / "blobs" / sha(self.eml)
         blob.chmod(0o600)
         blob.write_bytes(b"corrupt synthetic blob")
-        with self.assertRaises(mail_delta.Rejected):
+        self.assert_refused("existing_blob_invalid")
+
+    def test_replay_must_reverify_the_receipt_copy(self):
+        self._import()
+        copy, = (self.out / "verification-receipts").iterdir()
+        copy.chmod(0o600)
+        copy.write_bytes(b"changed proof")
+        before = self.state()
+        with self.assertRaisesRegex(ValueError, "^verification_receipt_conflict$"):
             self._import()
-        self.assertEqual(self._active(), run)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM runs").fetchone()[0], 2)
+        self.assertEqual(self.state(), before)
+
+    def test_large_original_leaves_only_its_evidence_in_the_ledger(self):
+        """The stage takes 4 MiB of content at most; a bigger original is hashed in the store."""
+        self.attachment = b"synthetic large bytes\n" * 300000
+        self.assertGreater(len(self.attachment), 4 * 1024 * 1024)
+        message = EmailMessage()
+        message.set_content("Synthetic body")
+        message.add_attachment(self.attachment, maintype="application", subtype="pdf", filename="synthetic.pdf")
+        raw = message.as_bytes()
+        (self.root / "mail" / "message.eml").write_bytes(raw)
+        (self.root / "mail" / "attachment.pdf").write_bytes(self.attachment)
+        self.receipt.update(bytes=len(raw), original_eml={"path": "mail/message.eml", "bytes": len(raw), "sha256": sha(raw)})
+        self.receipt["attachments"][0].update(bytes=len(self.attachment), sha256=sha(self.attachment))
+        self._write_receipt()
+        self._import()
+        self.assertEqual(self.rows("SELECT count(*) FROM stage_state WHERE stage='preserve' AND status='done'"), [(2,)])
+        self.assertLess(self.rows("SELECT max(length(payload)) FROM stage_artifacts")[0][0], 64 * 1024)
 
     def test_replay_missing_blob_fails_closed(self):
         self._import()
-        run = self._active()
         (self.out / "blobs" / sha(self.attachment)).unlink()
-        with self.assertRaises(mail_delta.Rejected):
-            self._import()
-        self.assertEqual(self._active(), run)
-        self.assertEqual(self.db.execute("SELECT count(*) FROM runs").fetchone()[0], 2)
+        self.assert_refused("existing_blob_invalid")
 
 
 if __name__ == "__main__":
