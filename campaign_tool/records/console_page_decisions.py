@@ -332,7 +332,7 @@ def serve(handler):
         cutoff = None
     evidence = _read_outcomes(pin) if cutoff is not None else None
     closed = _closed_drafts(pin)
-    letters = _letters(handler.options["source"])
+    letters = _letters(handler.options["source"]) if any(r[-1].get("action") == letter_send.SEND for r in records) else {}
     technical = "Outcomes unavailable. This export does not have readable decision results." if evidence is None else ""
     if not records:
         return send(200, _page('<section class="task"><h2>Nothing yet</h2><p>You have not made any decisions here yet.'
