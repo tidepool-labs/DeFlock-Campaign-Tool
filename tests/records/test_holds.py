@@ -637,6 +637,25 @@ class ReleaseTests(unittest.TestCase):
         ne._hold(pipeline, digest(1), failed)  # ... and a repeat failure holds it again
         self.assertEqual(ne.held_outcome(pipeline, digest(1)), ne.CORRUPT)
 
+    def test_a_parser_exception_is_released_only_by_its_exact_code(self):
+        # An AES PDF without a crypto library holds as CORRUPT_DOCUMENT/extraction_error. Once the library is there,
+        # release resolves that one alert; a document held by a second code stays held.
+        project = self.root / "raised"
+        processing = make_project(project, [(1, True, "extraction_error", 1),
+                                            (2, True, "decoder_unavailable_or_failed,extraction_error", 1)],
+                                  initialized=True)
+        (processing / "runs").mkdir()
+        (processing / "run.lock").touch()
+        (processing / "runs" / f"extract-{RUN}.json").write_text(json.dumps({
+            "schema": "records-extract-outcomes-v1", "run_id": RUN, "documents": []}))
+        doc = holds.release(project, "extraction_error", apply=True, limit=2, receipt=self.receipts,
+                            report=self.report, runtime_lock=self.lock, now=NOW)
+        self.assertEqual((doc["released"], doc["items"]), (1, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
+        pipeline = records_run.Pipeline.__new__(records_run.Pipeline)
+        pipeline.root = records_run.Root(processing)
+        self.assertIsNone(ne.held_outcome(pipeline, digest(1)))
+        self.assertEqual(ne.held_outcome(pipeline, digest(2)), ne.CORRUPT)
+
     def test_workbook_size_recheck_selects_only_the_exact_hold(self):
         bound = "workbook_row_bound"
         project = self.root / "workbook-bound"
