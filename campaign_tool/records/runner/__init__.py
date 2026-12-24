@@ -1,1 +1,1 @@
-"""WP2 preparatory runner; live providers and canonical promotions remain gated."""
+"""Holds ``canonical_reconciliation``, which ``legacy_adoption`` builds on."""

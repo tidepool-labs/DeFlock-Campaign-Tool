@@ -1,10 +1,10 @@
 """Write a mail-delta export receipt for one RFC 822 message held as bytes.
 
 This is the bridge between any message source (a local inbox directory, an
-IMAP fetch) and the existing exact-hash receipt importer in ``mail_delta``.
+IMAP fetch) and the step that saves mail, ``original_store.Store``.
 It writes the original EML and every attachable MIME part under
 ``mail_root`` and emits the ``complete`` receipt that ``mail_delta.load_receipt``
-and ``CanonicalMailBackend.preserve`` already verify byte for byte. Nothing
+and ``Store.save`` verify byte for byte. Nothing
 here parses records for content or touches the ledger.
 """
 import hashlib

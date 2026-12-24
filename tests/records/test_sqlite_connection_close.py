@@ -1,4 +1,4 @@
-"""Ledger initialization and the legacy intake bridge close their connections.
+"""Ledger initialization and the step that saves mail close their connections.
 
 A sqlite3.Connection used as a context manager only commits or rolls back; it is
 not closed. Left open, it lingers until garbage collection, where Python 3.13+
@@ -13,9 +13,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+from campaign_tool.records import original_store
 from campaign_tool.records.ledger import store
-from campaign_tool.records.runner import adapters
-from tests.records import test_runner
+from tests.records.mail_fixture import legacy_export, open_store
 
 REAL_CONNECT = sqlite3.connect
 
@@ -50,15 +50,16 @@ class ConnectionsClosed(unittest.TestCase):
             with closing(sqlite3.connect(path)) as check:
                 self.assertEqual(check.execute("PRAGMA journal_mode").fetchone()[0], "wal")
 
-    def test_legacy_intake_preserve_closes_its_connection(self):
-        fixture = test_runner.RunnerTests("test_backend_promotion_gap_explicit")
-        fixture.setUp()
-        self.addCleanup(fixture.doCleanups)
-        opened, patch = connections_opened_by(adapters)
-        with patch:
-            result = fixture.invoke(backend=adapters.LegacyIntakeBackend(fixture.delta.root, fixture.delta.out))
-        self.assertEqual(result["messages_preserved"], 1)
-        self.assert_all_closed(opened, 1)
+    def test_a_save_closes_its_connection_to_the_quarantine_list(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            (base / "export").mkdir(mode=0o700)
+            receipt, _ = legacy_export(base / "export")
+            step = open_store(base / "export", base / "records")
+            opened, patch = connections_opened_by(original_store)
+            with patch:
+                self.assertFalse(step.save(original_store.load_item(receipt)))
+            self.assert_all_closed(opened, 1)
 
 
 if __name__ == "__main__":

@@ -5,8 +5,8 @@ treats ``True == 1`` and ``1.0 == 1``, so a receipt could carry boolean or
 integral-float counters and still bind; a missing budget raised ``KeyError``
 instead of the fixed refusal. These regressions drive the real producer
 (``eml_export.export_message`` -> ``native_receipt.export``), the real binder
-(``mail_delta.bind_parts`` -> ``native_receipt.bind``) and the real importer
-(``mail_delta.import_receipt``).
+(``mail_delta.bind_parts`` -> ``native_receipt.bind``) and the step that saves
+(``original_store.Store``).
 
 All fixtures are generated from the existing synthetic mail-wire producer
 fixtures under ``tempfile`` roots; nothing reads received mail, a mailbox or a
@@ -16,13 +16,15 @@ import functools
 import hashlib
 import json
 from pathlib import Path
-import sqlite3
 import tempfile
 import unittest
 from unittest import mock
 
-from campaign_tool.records.intake import eml_export, folder, mail_delta, mail_wire
+from campaign_tool.records.intake import eml_export, mail_delta, mail_wire
+from campaign_tool.records.ledger import store
+from campaign_tool.records.original_store import load_item
 from tests.records import native_msg_fixtures as native
+from tests.records.mail_fixture import open_store
 from tests.records.test_mail_wire_intake import binary, chain, leaf, mixed
 
 COUNTERS = ("total_bytes", "mime_parts", "captures", "messages", "max_depth")
@@ -80,7 +82,7 @@ def tree(root):
 
 
 class Workspace:
-    """One synthetic export root plus an owner-only intake ledger, all under tempfile."""
+    """One synthetic export root plus an empty records project, all under tempfile."""
 
     def __init__(self, case, producer):
         temporary = tempfile.TemporaryDirectory(prefix="fa52-")
@@ -113,7 +115,7 @@ class Workspace:
         return out
 
     def bind(self, receipt_path, out):
-        """Load, stage and bind exactly as ``import_receipt`` does, without a ledger."""
+        """Load, stage and bind the export with a writable output, without a ledger."""
         receipt, _, items = mail_delta.load_receipt(receipt_path)
         if receipt.get("schema") != mail_wire.SCHEMA:
             raise AssertionError("fixture must produce a mail-wire-receipt-v2 receipt")
@@ -122,45 +124,20 @@ class Workspace:
         items[0].update(native_root=self.mail, native_output=out)
         return mail_delta.bind_parts(items, receipt)
 
-    def intake(self):
-        out = self.base / "intake"
-        (out / "blobs").mkdir(mode=0o700, parents=True)
-        out.chmod(0o700)
-        path = out / "intake.sqlite"
-        db = sqlite3.connect(path)
-        try:
-            db.executescript(folder.SCHEMA)
-            db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?)",
-                       ("baseline", folder.now(), folder.now(), "inventory", "complete", "{}"))
-            db.execute("INSERT INTO meta VALUES('inventory_run','baseline')")
-            db.commit()
-        finally:
-            db.close()
-        path.chmod(0o600)
-        self.out = out
-        return out
+    def project(self):
+        self.step = open_store(self.mail, self.base / "records")
+        self.out = self.step.output
 
-    def import_receipt(self, receipt_path):
-        return mail_delta.import_receipt(receipt_path, self.mail, self.out)
-
-    def ledger(self):
-        db = sqlite3.connect("file:%s?mode=ro" % (self.out / "intake.sqlite"), uri=True)
-        try:
-            return list(db.iterdump())
-        finally:
-            db.close()
+    def save(self, receipt_path):
+        """Save the message of this receipt; True if it was saved before."""
+        return self.step.save(load_item(receipt_path))
 
     def snapshot(self):
-        lock = self.out / "writer.lock"
-        out = tree(self.out)
-        if "writer.lock" in out:
-            # The importer's advisory lock file is not CAS, ledger or receipt state.
-            if not lock.is_file() or lock.is_symlink() or lock.stat().st_size != 0:
-                raise AssertionError("writer.lock must stay an empty regular file")
-            del out["writer.lock"]
-        return {"mail": tree(self.mail), "out": out, "ledger": self.ledger(),
-                "pending": sorted(p.name for p in (self.out / "blobs").iterdir()
-                                  if p.name.startswith(".pending-"))}
+        with store.ledger(self.step.database, readonly=True) as con:
+            ledger = list(con.iterdump())
+        # writer.lock is made by the first try, SQLite's own files come and go.
+        out = {name: digest for name, digest in tree(self.out).items() if name != "writer.lock" and ".sqlite" not in name}
+        return {"mail": tree(self.mail), "out": out, "ledger": ledger}
 
 
 class BudgetCase(unittest.TestCase):
@@ -296,23 +273,18 @@ class A2MalformedBudgetTests(BudgetCase):
                     self.assertBindRefused(workspace, set_budget(value))
 
 
-class A3ImporterReplayTests(BudgetCase):
-    def test_a3_importer_round_trip_and_replay(self):
+class A3SaveReplayTests(BudgetCase):
+    def test_a3_save_round_trip_and_replay(self):
         for name in producers():
             with self.subTest(producer=name):
                 workspace = Workspace(self, name)
-                workspace.intake()
-                first = workspace.import_receipt(workspace.receipt_path)
-                self.assertEqual(first["status"], "imported")
-                self.assertGreaterEqual(first["added_occurrences"], 1)
+                workspace.project()
+                self.assertFalse(workspace.save(workspace.receipt_path))
                 after = workspace.snapshot()
-                self.assertEqual(after["out"]["blobs/" + sha(workspace.raw)], sha(workspace.raw))
                 self.assertEqual((workspace.out / "blobs" / sha(workspace.raw)).read_bytes(), workspace.raw)
-                if name in NATIVE_PRODUCERS:
-                    self.assertTrue((workspace.out / "native-items").is_dir())
-                replay = workspace.import_receipt(workspace.receipt_path)
-                self.assertEqual(replay["status"], "replay")
-                self.assertEqual(replay["run_id"], first["run_id"])
+                # The files of an Outlook item stay in the export; the store gets received bytes only.
+                self.assertFalse((workspace.out / "native-items").exists())
+                self.assertTrue(workspace.save(workspace.receipt_path))
                 self.assertEqual(workspace.snapshot(), after)
 
     def tampers(self, workspace):
@@ -332,28 +304,23 @@ class A3ImporterReplayTests(BudgetCase):
 
     def tamper_round(self, name):
         workspace = Workspace(self, name)
-        workspace.intake()
+        workspace.project()
         receipt_bytes = Path(workspace.receipt_path).read_bytes()
         before = workspace.snapshot()
         for label, mutate in self.tampers(workspace):
-            with self.subTest(producer=name, phase="first_import", tamper=label):
-                self.assertRefused(lambda: workspace.import_receipt(workspace.tampered(mutate)))
+            with self.subTest(producer=name, phase="first_save", tamper=label):
+                self.assertRefused(lambda: workspace.save(workspace.tampered(mutate)))
                 self.assertEqual(workspace.snapshot(), before)
-                self.assertFalse((workspace.out / "native-items").exists())
-                self.assertFalse((workspace.out / "native-streams").exists())
-        first = workspace.import_receipt(workspace.receipt_path)
-        self.assertEqual(first["status"], "imported")
-        imported = workspace.snapshot()
-        self.assertNotEqual(imported["ledger"], before["ledger"])
+        self.assertFalse(workspace.save(workspace.receipt_path))
+        saved = workspace.snapshot()
+        self.assertNotEqual(saved["ledger"], before["ledger"])
         for label, mutate in self.tampers(workspace):
             with self.subTest(producer=name, phase="replay", tamper=label):
-                self.assertRefused(lambda: workspace.import_receipt(workspace.tampered(mutate)))
-                self.assertEqual(workspace.snapshot(), imported)
-        replay = workspace.import_receipt(workspace.receipt_path)
-        self.assertEqual(replay["status"], "replay")
-        self.assertEqual(replay["run_id"], first["run_id"])
+                self.assertRefused(lambda: workspace.save(workspace.tampered(mutate)))
+                self.assertEqual(workspace.snapshot(), saved)
+        self.assertTrue(workspace.save(workspace.receipt_path))
         self.assertEqual(Path(workspace.receipt_path).read_bytes(), receipt_bytes)
-        self.assertEqual(workspace.snapshot(), imported)
+        self.assertEqual(workspace.snapshot(), saved)
 
 
 if __name__ == "__main__":

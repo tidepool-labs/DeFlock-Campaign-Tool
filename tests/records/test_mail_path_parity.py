@@ -23,7 +23,6 @@ import contextlib
 import difflib
 from email import message_from_bytes, policy
 import hashlib
-import importlib
 import io
 import json
 from pathlib import Path
@@ -351,15 +350,6 @@ class MailPathParityTests(unittest.TestCase):
                 self.assertEqual([value for value in private if value in printed], [])
                 words = re.findall(r'"([^"]*)"', re.sub(r'"mail-history-[0-9a-f]{32}"', "", printed))
                 self.assertEqual(set(words) - REPORT_WORDS, set())
-
-    def test_the_kept_adoption_tests_load_without_the_old_writer(self):
-        """A later pull request deletes records/runner/. What these two files test stays."""
-        gone = {"campaign_tool.records.runner": None}
-        with mock.patch.dict(sys.modules, gone):
-            for name in [name for name in sys.modules if name.split(".")[0] in ("campaign_tool", "tests") and name not in gone]:
-                del sys.modules[name]
-            for name in ("test_mail_adoption", "test_fa03_receipt_read_binding"):
-                importlib.import_module("tests.records." + name)
 
 
 if __name__ == "__main__":
