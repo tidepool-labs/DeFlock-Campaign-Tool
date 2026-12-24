@@ -1,7 +1,7 @@
 """GET /next-steps: "Drafts and next steps", the suggested posts, website updates and follow-up letters.
 
 Reads the approval queue; its forms post to the approval routes of admin_panel. See docs/RECORDS-NEXT-STEPS.md."""
-from . import approval_queue, console_layout
+from . import approval_queue, ask_ledger, console_layout
 from .outcomes.reading import esc
 
 NEXT_SECTIONS = (("social", "next-social-post", "approved-to-publish"),
@@ -33,6 +33,8 @@ def _load_queue(source):
         return _diag(error.code if error.code in QUEUE_CODES else "queue_invalid")
     except OSError:
         return _diag("queue_io")
+    from . import console_page_approve as approve
+
     drafts = []
     for row in rows:
         if row["kind"] in STEP_TITLES:
@@ -43,7 +45,22 @@ def _load_queue(source):
                 except (approval_queue.ApprovalQueueError, OSError):
                     pass
             drafts.append(row)
-    return {"state": "ok", "drafts": drafts}
+    letters = []
+    mail = [row for row in rows if approve._awaiting(row)]
+    try:
+        if mail and source.ask_history() is None:
+            letters = None  # no readable letter evidence is not the same as no letter ready
+        elif mail:
+            context = ask_ledger.mail_context(source, mail)
+            for row in mail:
+                ident = row["id"]
+                if ident in context["ready_mail"]:
+                    _, office = context["mail_offices"].get(ident, (None, None))
+                    letters.append((ident, office or console_layout.words(row["agency_id"])))
+    except ask_ledger.ERRORS:
+        # Keep unrelated suggestions usable if letter review data is unavailable.
+        letters = None
+    return {"state": "ok", "drafts": drafts, "letters": letters}
 
 
 def approval_fields(row):
@@ -84,11 +101,12 @@ def render_next_steps(model, *, csrf_token=None):
     # records your decision on this draft only. Nothing is posted, ..." above "Nothing needs you". The page says what
     # it is; what approving does is said only when a suggestion is shown (waiting, or decided and read "Approved to
     # post"), and the task box already says "Read each one, then approve it or turn it down".
+    letters = q.get("letters", [])
     purpose = STEPS_PURPOSE + (" " + NEXT_CAVEAT if number else "")
     out = [console_layout.start("Next steps", page_style=STEPS_STYLE, task=True), "<h1>Next steps</h1>",
            '<p class="purpose">%s</p>' % esc(purpose),
            console_layout.sources_banner([] if ok else ["the list of suggested drafts"]),
-           _steps_task(q, waiting, total, csrf_token)]
+           _steps_task(q, waiting, total, csrf_token, letters), _letter_index(letters)]
     # AGE-3184 live 12-15: under "Nothing needs you" the page went on "Social media posts: 0 waiting. No suggested
     # posts." for each of the three kinds. A kind with no suggestions at all (or an unread list, which the box
     # already names) gets no section; one with only decided suggestions keeps its section and folded cards.
@@ -118,11 +136,27 @@ STEP_TITLES = {"next-social-post": "Social media posts", "next-site-update": "We
 STEP_DONE = {"approved-to-publish": "Approved to post", "approved-to-send": "Approved to send"}
 
 
-def _steps_task(q, waiting, total, token):
+def _letter_index(letters):
+    if letters is None:
+        return ('<section id="agency-letters"><h2>Agency letters</h2><p>The list could not be read. '
+                '<a href="/approve">Open Approve</a> to check.</p></section>')
+    if not letters:
+        return ""
+    return ('<section class="task-list" id="agency-letters"><h2>Agency letters: %d waiting</h2><ul>%s</ul></section>' %
+            (len(letters), "".join('<li><a href="/approve?id=%s">Review letter for %s</a></li>' %
+                                   (esc(ident), esc(office)) for ident, office in letters)))
+
+
+def _steps_task(q, waiting, total, token, letters=()):
     """total counts every waiting suggestion, also ones past ROW_LIMIT; waiting holds the shown card numbers."""
     if q["state"] != "ok":
         box = ('<section class="task"><h2>The suggestions could not be read</h2><p>This does not mean there are none. '
                'Try again after the next records update.</p></section>')
+    elif not total and letters:
+        box = ('<section class="task"><h2>Letters wait for you</h2>'
+               '<a class="task-primary" href="#agency-letters">See the letters</a></section>')
+    elif not total and letters is None:
+        box = '<section class="task"><h2>No other suggestions wait</h2></section>'
     elif not total:
         box = '<section class="task"><h2>Nothing needs you</h2><p>No suggestion waits for you.</p></section>'
     else:

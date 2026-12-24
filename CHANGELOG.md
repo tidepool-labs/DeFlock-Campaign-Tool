@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The console's Next steps page lists the agency letters that are ready on `/approve`, one link per letter. A letter on
+  hold or decided is not listed, and the page says so when the letters cannot be checked.
 - A mailbox check that ends while the console export is being built no longer puts every draft on hold
   as "incomplete or out of date".
 - The console's System health and Oversight pages judge the update schedule from the same host
