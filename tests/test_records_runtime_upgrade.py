@@ -348,6 +348,28 @@ class RuntimeUpgrade(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'NO_QUIET_WINDOW'):
                 upgrade.host.quiet(self.op.runtime, allow_pending_arrival=True)
 
+    def test_the_minute_timer_of_the_sender_is_no_reason_to_wait_and_a_running_sender_is(self):
+        timers = {f'records-{name}.timer': 700_000_000 for name in ('run', 'health', 'backup-check', 'console-check')}
+        jobs = b''
+
+        def props(_unit, *names):
+            return {name: {'SubState': 'waiting' if len(names) == 1 else 'dead', 'ActiveState': 'inactive',
+                           'NeedDaemonReload': 'no', 'DropInPaths': ''}[name] for name in names}
+
+        def systemctl(args):
+            if args[2] == 'list-jobs':
+                return jobs
+            return json.dumps([{'unit': unit, 'next': deadline} for unit, deadline in
+                               {**timers, 'records-letter-send.timer': 30_000_000}.items()]).encode()
+
+        with (patch.object(upgrade.host, 'props', props), patch.object(upgrade.host, 'call', systemctl),
+              patch.object(upgrade.host, 'timer_identity', side_effect=lambda unit, deadline: deadline),
+              patch.object(upgrade.host.time, 'time', return_value=0)):
+            self.assertEqual(upgrade.host.quiet(self.op.runtime), timers)
+            jobs = b'119 records-letter-send.service start running\n'
+            with self.assertRaisesRegex(ValueError, 'ACTIVE_RECORDS_JOB'):
+                upgrade.host.quiet(self.op.runtime)
+
     def test_readback_accepts_a_lease_blocked_arrival_still_queuing(self):
         timers = {f'records-{name}.timer': 700_000_000
                   for name in ('run', 'health', 'backup-check', 'console-check')}

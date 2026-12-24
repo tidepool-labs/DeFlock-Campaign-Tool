@@ -28,6 +28,10 @@ and .timer. It needs BACKUP_HOST_DIR (the same folder on the host), ANALYSIS_ROO
 values, and a RECORDS_ROOT that ends in processing-v1. BACKUP_ROOTS (optional, HOST:CONTAINER[,HOST:CONTAINER...]) names
 the folders outside the project that database rows point into.
 
+SEND_SWITCH (always DECISIONS_DIR/SEND-ON) also renders the sender of approved letters, records-letter-send.service and .timer. It
+needs CONSOLE_EXPORT_DIR, WRITER_LEASE and the CONTAINER_* values. Rendering or installing it sends nothing: without that file the
+service does not start.
+
 With --analysis-root ROOT (and the CONTAINER_* values) it also renders run-analysis.sh (0700), records-analysis.service
 and records-analysis.timer; without it the output is exactly as before. With --analysis-findings-only the wrapper
 does not read or import the packet outbox.
@@ -94,6 +98,9 @@ ANALYSIS_TEMPLATES = (("run-analysis.sh.in", "run-analysis.sh", 0o700),
                       ("records-analysis.timer.in", "records-analysis.timer", 0o600))
 ANALYSIS_PACKET_BEGIN = "# ANALYSIS-PACKET-IMPORT-BEGIN\n"
 ANALYSIS_PACKET_END = "# ANALYSIS-PACKET-IMPORT-END\n"
+# Rendered only when SEND_SWITCH, the switch file of campaign_tool/records/letter_send.py, is given.
+SEND_TEMPLATES = (("records-letter-send.service.in", "records-letter-send.service", 0o600),
+                  ("records-letter-send.timer.in", "records-letter-send.timer", 0o600))
 # DFCON17-15: rendered only when console_port and console_export_root are both given (lower-case keys, popped
 # from VALUES before the shell-safe check; console_decisions_dir is optional). The panel is hard-bound to
 # 127.0.0.1 and has no bind option, so no value may add a bind or any other panel flag.
@@ -185,7 +192,7 @@ def split_console(values):
     rest = {key: value for key, value in values.items() if key not in CONSOLE_KEYS}
     for key in rest:
         lower = key.lower()
-        if REFUSED_KEY.search(lower) or (lower.startswith("console_") and key != "CONSOLE_EXPORT_DIR"):
+        if key != "SEND_SWITCH" and REFUSED_KEY.search(lower) or (lower.startswith("console_") and key != "CONSOLE_EXPORT_DIR"):
             raise RenderError(f"{key}: refused; the console is loopback-only with no send config, bind or extra flags "
                               f"(only console_port, console_check_port, console_export_root and console_decisions_dir "
                               f"are accepted)")
@@ -509,6 +516,12 @@ def render(values, targets, out, *, analysis_findings_only=False):
         text = (HERE / template).read_text(encoding="utf-8")
         used.update(PLACEHOLDER.findall(text), ["BACKUP_ROOTS"])
         files.append((output, substitute(text, backup, template), mode))
+    if "SEND_SWITCH" in values and values["SEND_SWITCH"] != values.get("DECISIONS_DIR", "") + "/SEND-ON":
+        raise RenderError("SEND_SWITCH: must be DECISIONS_DIR/SEND-ON, the file that the sender reads")
+    for template, output, mode in SEND_TEMPLATES if "SEND_SWITCH" in values else ():
+        text = (HERE / template).read_text(encoding="utf-8")
+        used.update(PLACEHOLDER.findall(text))
+        files.append((output, substitute(text, values, template), mode))
     for template, output, mode in ANALYSIS_TEMPLATES if "ANALYSIS_ROOT" in values else ():
         text = (HERE / template).read_text(encoding="utf-8")
         if template == "run-analysis.sh.in":
