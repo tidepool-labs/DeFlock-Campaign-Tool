@@ -18,7 +18,6 @@ python3 -B tools/ci_affected.py --self-test
 |---|---|
 | records.yml / offline | All modules not assigned below; full discovery is not repeated in intake, release or shell workflows |
 | records-wp5.yml | no tests: the public-tree scan and the enforced detect-secrets scan |
-| records-queue.yml runner step | mail_delta, runner, runner_wp1_overlay, runner_reliability |
 | records-extraction.yml | extraction_routes, extraction_ledger, extraction_validation, ocr_closed_cas, workbook_policy, extraction_inherited_budget, reconciliation_crash_composition |
 | records-queue.yml detectors step | detectors, detector_persistence |
 | records-imap.yml | imap_config_sources, imap_failure_codes |
@@ -118,8 +117,8 @@ Python 3.12 runs on every merge; the nightly run, a dispatch
 and a re-run are never skipped, and an unreadable remote runs the tests. A break
 only 3.11 or 3.13 shows is therefore found on the last merge of a burst, not on
 the one that caused it: read the notices of the runs before a red one;
-native MSG and runner keep their existing 3.12-only
-specialized environments. Container builds, source-bound records wheel builds and
+native MSG keeps its existing 3.12-only
+specialized environment. Container builds, source-bound records wheel builds and
 installed-wheel composition remain full-tier contracts. Installed-wheel composition deliberately reuses source-test modules
 against an installed artifact outside the checkout: it verifies a distinct import
 and provenance boundary, not another copy of source discovery. Rootless OCR swap

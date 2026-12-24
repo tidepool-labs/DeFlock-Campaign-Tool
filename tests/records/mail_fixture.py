@@ -1,7 +1,6 @@
 """Synthetic saved mail for tests: one message and the export files and receipt that `records adopt-mail` reads.
 
-Imports nothing of the old mail writer (`records/runner/`), so that a test of kept behaviour does not need it just to
-load. No live mailbox, private record or network.
+No live mailbox, private record or network.
 """
 from email.message import EmailMessage
 from email.policy import SMTP
@@ -10,7 +9,10 @@ import json
 import os
 from pathlib import Path
 
+from campaign_tool.records import mail_adoption
 from campaign_tool.records.intake import eml_export, mail_delta
+from campaign_tool.records.original_store import Store
+from campaign_tool.records.run import Pipeline
 
 PDFS = {letter: ("%PDF-1.4\nSynthetic document " + letter + "\n%%EOF\n").encode()
         for letter in "ABCDEFGHI"}
@@ -68,6 +70,14 @@ def synthetic_message(body=None, html=None):
         if part.is_multipart():
             part.set_boundary("synthetic-bridge-boundary-" + str(i))
     return msg, msg.as_bytes(policy=SMTP)
+
+
+def open_store(export, root):
+    """The step that saves mail, with an open run in a new and empty project at ``root``."""
+    Pipeline(root)
+    step = Store(export, root / "intake", root / "ledger.sqlite")
+    step.start_run(mail_adoption._identity(None))
+    return step
 
 
 def private_dirs(root, relative):

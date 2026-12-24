@@ -72,17 +72,6 @@ jobs:
           if result.skipped or not result.wasSuccessful():
               raise SystemExit(1)
           PY
-      - name: 'runner: Required synthetic integration against in-tree or pinned ledger'
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          # Explicit file-based detection: an in-tree ledger is used from this checkout.
-          if [[ -f campaign_tool/records/ledger/store.py ]]; then
-            printf '%s\n' 'WP1 in tree; WP1_OVERLAY left unset.'
-          else
-            export WP1_OVERLAY="$GITHUB_WORKSPACE/.wp1-dependency"
-          fi
-          python -B tests/records/run_runner_composition.py
       - name: 'portal: Synthetic portal and actual ledger contract'
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -98,7 +87,7 @@ jobs:
           import unittest
           # Explicit portal scope, like the WP6/WP7 integration workflows:
           # whole-tree discovery would include opt-in composition suites that
-          # skip by design and spawn-based runner tests that cannot run from stdin.
+          # skip by design.
           suite = unittest.defaultTestLoader.loadTestsFromNames([
               'tests.test_records_portal', 'tests.test_records_portal_https',
               'tests.test_records_portal_repairs',
