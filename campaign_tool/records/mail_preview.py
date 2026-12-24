@@ -282,7 +282,7 @@ def context_html(context):
     target = context.get("target")
     fields = [(TARGET_WORDS.get(k, _words(k).capitalize()), v) for k, v in target.items()] if target else [
         ("To", context.get("recipient") or "Not known yet"),
-        ("Email address", "Found. You still send it yourself." if context.get("send_ready") else "Not ready to email")]
+        ("Email address", "Found." if context.get("send_ready") else "Not ready to email")]
     note, note_code = _note(context.get("reason"))
     why, why_changed = plain_note(context["why"]) if context.get("why") else (None, False)
     fields += [("Subject", context.get("subject") or "Not given")] + ([("Note", note)] if note else [])

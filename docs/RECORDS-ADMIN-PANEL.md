@@ -29,7 +29,7 @@ Old exports without context, or entries whose binding is stale, say **Who it goe
 and its sources show after the next update**. A producer whose recipient cannot be
 resolved shows **To: Not known yet / Email address: Not ready to email**; a missing
 citation list says **Sources not given**, not zero citations. A resolved recipient is
-not send authorization ("Found. You still send it yourself.").
+not send authorization ("Found.").
 
 Home's queue index and `/review?id=...` show every citation and
 its original/tracker type, locator, as-of, verification and supplied caveats outside
@@ -369,8 +369,9 @@ sends it from there himself. `approvals/mail-send.jsonl` holds the attempts of a
 earlier send path of the console, which is gone. The pages still read it, so a letter
 that went out, or may have gone out, says so.
 
-A sender for one approved letter exists beside the console and is switched off
-(deploy/records-runtime/README.md, "Sender of approved letters"). No page can start it.
+The button "Send this letter" is switched off, and no page shows it (OUTBOX.md, "Records console"). Its two posts,
+`/review/send` and `/review/cancel-send`, go through the checks of `/approvals/edit-click-approve` and only write a line into
+the decision journal.
 
 ## Local-only model
 

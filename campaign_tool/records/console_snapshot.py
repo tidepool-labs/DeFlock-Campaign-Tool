@@ -202,6 +202,7 @@ class Pinner:
 class SnapshotSource:
     """What the pages ask, read from <pin.path>/console-model/*.json; one instance serves one request."""
     snapshot = True
+    sending = None  # the word of the switch file, where decisions are taken (letter_send.mode)
 
     def __init__(self, pin, expected=None):
         """``expected``: optional manifest ``files`` map; when given, every model file read must hash to its entry

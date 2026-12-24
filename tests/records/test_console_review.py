@@ -390,7 +390,7 @@ class ReviewTests(ServerCase):
         body = re.search(r'<textarea id="approved-message" rows="12" readonly>\n(.*?)</textarea>', page, re.S)
         assert body is not None
         self.assertEqual(unescape(body[1]), self.row()["body"])
-        self.assertIn("Nothing is sent from this console.", html)
+        self.assertNotIn("Nothing is sent from this console.", html)  # AGE-8477: no longer true once the button is on
         self.assertNotIn("<script", html)
         self.write_mail_rows(md.JOURNAL, md.SCHEMA, [{"state": "placed"}])
         self.assertIsNone(block(self.get()[2]))  # already in Drafts: send that copy, never a second one

@@ -186,6 +186,8 @@ def post(handler):
         handler._fail(400)
         return True
     ident = fields["id"]
+    if handler._old_page(ident):
+        return True
     tap = {name: fields[name] for name in ASSERTION}
     tap["envelope"] = fields["envelope"].replace("\r\n", "\n")  # a form post sends line breaks as CRLF
     try:

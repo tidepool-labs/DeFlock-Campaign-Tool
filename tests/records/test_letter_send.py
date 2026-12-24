@@ -249,7 +249,7 @@ class Switch(Case):
         self.assertTrue(all(world.tap(mode="test", ident=ident) for ident in world.ids))
         for ident in world.ids:
             with clock(1):
-                ls.cancel(world.j, world.pin, ACTOR, ident)
+                ls.cancel(world.j, world.pin, ACTOR, ident, ls.last_line(cj.read(world.j), ident))
         world.switch("live")
         self.assertEqual([world.tap(2, ident=ident) for ident in world.ids], [True] * 10 + [False] * 2)
         world.cancel(3)  # the first one: it does not count any more

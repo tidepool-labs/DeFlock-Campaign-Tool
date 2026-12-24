@@ -176,8 +176,27 @@ canonical key or request scope to escape an unresolved effect. The CLI's ordinar
 
 ## Records console
 
-The records console sends nothing. An approved letter goes to the Drafts folder and G sends it from there himself.
-An earlier send path of the console used this outbox; it is gone. Its attempts stay in `approvals/mail-send.jsonl`, and
-the console still says so when a letter went out or may have gone out. The sender of approved letters
-(deploy/records-runtime/README.md), which is switched off, writes the same file and does not use this outbox. A row that path left in `sending` is settled with
-`reconcile`, as above.
+An approved letter goes to the Drafts folder and G sends it from there himself. The console also has a button, **Send this
+letter**, which is **switched off**: without the file `DECISIONS_DIR/SEND-ON` no page shows it and no tap is taken; only a
+letter that already waits can still be cancelled. It does not use this outbox. Only G decides that it is switched on (deploy/records-runtime/README.md, "Sender of
+approved letters").
+
+How it works when the file says `live`, or `test` for a letter to the test address only:
+
+1. On `/review` or `/approve` G taps "Send this letter". The tap is his approval too. The console writes one line, `letter_send`,
+   into the decision journal; the web process sends nothing.
+2. The letter's page says when it goes out, 30 minutes later, with Cancel. A timer on the host looks every minute
+   (`letter_send.py`) and hands the letter over when it is due, up to 60 minutes after the tap. Cancel works until then.
+3. "Turn down", an edit or "Approve only" from a page opened before the tap cancels the letter and says so.
+4. The same page then says what became of it: sent, not sent and why, or that we cannot tell. One function,
+   `letter_send.views`, gives every page the state, the words and the buttons. A letter that went out, or may have, is never
+   offered again. At most 10 letters go out in 24 hours.
+
+Two ways for an operator to stop a letter that waits:
+
+- One letter: `records approvals edit` with the same text. The new revision is not the one G tapped, so it is not sent. `records
+  approvals reject` does not stop it after the first minute, because the sender has approved it by then.
+- All letters: remove `DECISIONS_DIR/SEND-ON`. If the file comes back within the 60 minutes, a letter that waits goes out.
+
+An earlier send path of the console used this outbox; it is gone. Its attempts stay in `approvals/mail-send.jsonl`, where the
+button's hand-overs are written too. A row that the earlier path left in `sending` is settled with `reconcile`, as above.

@@ -811,6 +811,17 @@ class UnknownCounts(unittest.TestCase):
         self.assertIn('We cannot tell what needs your decision', page)
         self.assertNotIn('All caught up', page)
 
+    def test_a_letter_that_waits_to_go_out_is_listed_and_home_is_not_all_caught_up(self):
+        model = self.model()
+        row = next(r for r in model['queue']['rows'] if r['status'] == 'pending')
+        view = {'state': 'waiting', 'words': 'Goes out at 3:42 PM. If', 'short': 'Goes out at 3:42 PM', 'choices': False}
+        model['public']['lines'] = model['packets']['rows'] = []
+        model['queue']['rows'] = [dict(row, kind='correspondence-draft', letter=view)]
+        page = home.render_home(model, '')
+        self.assertIn('</a>: Goes out at 3:42 PM</li>', page)
+        self.assertIn('<p>Nothing to approve.</p>', page)
+        self.assertNotIn('All caught up', page)
+
     def test_overdue_agencies_group_requests_most_overdue_first_and_escape(self):
         model = self.model()
         row = model['waiting']['rows'][0]

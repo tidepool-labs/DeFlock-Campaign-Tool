@@ -1040,7 +1040,7 @@ retention in a comment.
 every minute. Without it neither is rendered and every other file is unchanged. It needs `CONSOLE_EXPORT_DIR`, `WRITER_LEASE`,
 `CONTAINER_WRITER_LEASE` and the `CONTAINER_*` values.
 
-It is off twice: no page writes the tap that it waits for, and without the file `SEND-ON` the service does not start. The file
+Without the file `SEND-ON` it is off: no page shows the button that writes the tap, and the service does not start. The file
 holds one word. `test`: a letter goes to the test address only. `live`: it goes to the agency. Anything else is off. Removing the
 file stops every letter that waits. Only G decides that it is switched on.
 

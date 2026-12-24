@@ -24,12 +24,13 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import console_layout
+from . import console_layout, letter_send
 from .console_page_runs import ZONE, listed, when
 from .outcomes.reading import esc
 
 DEPLOY_ROOT = Path(__file__).resolve().parents[2] / "deploy"
 UNIT_SUFFIXES = (".timer", ".path")
+SENDER = "records-letter-send.timer"
 UNIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,100}\.(timer|path)")
 SERVICE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,100}\.service")
 PROPS = ("LoadState", "UnitFileState", "ActiveState", "Unit", "LastTriggerUSec", "NextElapseUSecRealtime",
@@ -49,7 +50,7 @@ SHOWN = {"ok": "ok", "failed": "FAILED", "skipped": "SKIPPED (not a pass)", "dis
 NAMES = {"records-run.timer": "Scheduled update", "records-run.service": "Update job",
          "records-arrival.path": "New mail trigger", "records-analysis.timer": "Document analysis",
          "records-health.timer": "System health check", "records-console-check.timer": "Console health check",
-         "records-backup-check.timer": "Records backup", "records-console.service": "This console",
+         "records-backup-check.timer": "Records backup", "records-letter-send.timer": "Sending approved letters", "records-console.service": "This console",
          "deflock-console-hosted.service": "Online console", "deflock-admin-tunnel.service": "Online console connection",
          "deflockslo-daily-mail.timer": "Mail check", "flock-daily.timer": "Daily campaign tasks",
          "inbox-watch.timer": "Inbox watch", "deflock-analysis-cards.timer": "Analysis summaries",
@@ -75,9 +76,14 @@ def discover(deploy_root=DEPLOY_ROOT, extra=()):
                 names.add(name)
     except OSError:
         pass
-    names.discard("records-letter-send.timer")  # off on purpose: no job to look at
+    names.discard(SENDER)  # off on purpose: no job to look at (``sender`` names it while it is on)
     names.update(unit for unit in extra if UNIT_NAME.fullmatch(unit))
     return sorted(names)
+
+
+def sender(handler):
+    """The timer of the sender while the switch file says test or live, so that one that fails or is missing shows."""
+    return (SENDER,) if letter_send.mode(handler.server.decisions_dir) else ()
 
 
 def system_runner(args):
@@ -347,4 +353,4 @@ def serve(handler):
     options = handler.server.options
     runner = hooks.get("runner") or (system_runner if options.get("system", True) else _disabled)
     github = github_runs(hooks.get("environ"), hooks.get("github_fetch", default_fetch))
-    handler._send(200, render(discover(extra=options.get("timers", ())), runner, github, options.get("run_report_path")))
+    handler._send(200, render(discover(extra=(*options.get("timers", ()), *sender(handler))), runner, github, options.get("run_report_path")))

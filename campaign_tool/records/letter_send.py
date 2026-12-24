@@ -10,6 +10,8 @@ letter_end      cancelled (G), or sent, not_sent, unknown (this program, only on
 A line of any other kind on the letter ends the wait. ``letter_sending`` without an end reads "unknown". A letter that may
 have left is never handed over again; after a clean refusal by the mail server G can tap again. The switch is the file SEND-ON beside the journal, with one word, test or live; without
 it nothing goes out. The log has the first 12 characters of a letter's id and fixed words.
+
+The console takes the tap and Cancel (``press``, ``cancel``) and asks ``views`` what each page says and offers.
 """
 import argparse
 import contextlib
@@ -20,8 +22,9 @@ import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
-from . import console_journal
+from . import approval_queue, ask_gate, console_journal
 from .console_snapshot import SnapshotError
 
 SEND, SENDING, END = console_journal.LETTER_ACTIONS
@@ -30,6 +33,14 @@ FRESH, ANSWER = 20, 120  # seconds: how old READY may be at the lock (the contai
 DAILY_LIMIT = 10
 BUSY = ("waiting", "sending", "sent", "unknown")
 CODES = ("changed", "new_mail", "sign_in", "refused", "record", "already", "nocopy")
+PACIFIC = ZoneInfo("America/Los_Angeles")
+AGAIN = ("late", "refused", "sign_in")  # after these G can tap again at once; after any other No with the next update
+REASONS = {"late": "It could not go out by %s.", "new_mail": "New mail came in that may be about this letter. Read it first.",
+           "changed": "This letter was changed or decided after you tapped. This page shows it after the next update.",
+           "refused": "The mail server did not take it.", "sign_in": "The mail server did not accept our sign-in.",
+           "record": "We could not write down that we send it."}
+LIMIT = "The limit of %d letters in 24 hours is reached. Tap again later." % DAILY_LIMIT
+INSTEAD = "This letter was waiting to go out. We cancelled it and did not send it. Your other choice was not saved."
 
 
 def _now():
@@ -43,6 +54,12 @@ def _at(entry):
 def _due(entry):
     due = _at(entry) + DELAY
     return due + timedelta(seconds=-due.second % 60)  # the next full minute: the time a page can name
+
+
+def _until(entry):
+    """The last full minute at which it can still go: the 60 minutes run from the second of the tap."""
+    end = _at(entry) + LATE
+    return end - timedelta(seconds=end.second)
 
 
 def letters(entries, project_id, now):
@@ -72,12 +89,16 @@ def letters(entries, project_id, now):
 
 
 def last_line(entries, ident):
-    """The id of the letter's newest line of any kind, "" for none: an old page never taps, and an old answer never lands."""
-    return next((entry["entry_id"] for entry in reversed(entries) if entry["target_id"] == ident), "")
+    """Which line of the letter is its newest, of any kind, "" for none: an old page never taps, and an old answer never lands.
+    With its number, because two equal lines of one second have the same id; the journal only grows."""
+    lines = [entry["entry_id"] for entry in entries if entry["target_id"] == ident]
+    return "%d-%s" % (len(lines), lines[-1]) if lines else ""
 
 
 def mode(journal):
     """"live", "test" or None (off) from the switch file; anything unexpected in it is off."""
+    if journal is None:  # a console that takes no decisions
+        return None
     try:
         with os.fdopen(os.open(os.path.join(journal, "SEND-ON"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
             word = stream.read(16).removesuffix("\n")  # no strip: it could hide that more follows
@@ -86,21 +107,140 @@ def mode(journal):
     return word if word in ("live", "test") else None
 
 
+def full(known, now):
+    """Whether the letters of 24 hours are used up. Tests, cancelled letters and those not sent do not count."""
+    return DAILY_LIMIT <= sum(x["state"] in BUSY and x["mode"] == "live" and x["at"] > now - timedelta(hours=24) for x in known.values())
+
+
+def limit_reached(journal, pin):
+    return full(letters(console_journal.read(journal), pin.source_project_id, _now()), _now())
+
+
 def press(journal, pin, actor, ident, revision, value, *, seen):
     """G's tap. ``value``: {letter, claims, mode, mail}; ``seen``: the letter's ``last_line`` when his page was made."""
     def check(entries):
         now = _now()
         known = letters(entries, pin.source_project_id, now)
-        busy = [x for x in known.values() if x["state"] in BUSY and x["mode"] == "live" and x["at"] > now - timedelta(hours=24)]
         return (not console_journal.waits(journal, pin, ident) and mode(journal) == value["mode"]
-                and last_line(entries, ident) == seen and known.get(ident, {}).get("state") not in BUSY and len(busy) < DAILY_LIMIT)
+                and last_line(entries, ident) == seen and known.get(ident, {}).get("state") not in BUSY and not full(known, now))
     return console_journal.append(journal, pin, actor, "/review", SEND, ident, revision, console_journal._canon(value), check=check)
 
 
-def cancel(journal, pin, actor, ident):
-    """Taken only while the letter waits: of this line and ``letter_sending`` the second one is refused."""
+def cancel(journal, pin, actor, ident, seen):
+    """Taken only while the tap ``seen`` waits: of this line and ``letter_sending`` the second one is refused."""
     return console_journal.append(journal, pin, actor, "/review", END, ident, None, '{"state":"cancelled"}', check=lambda entries:
-                                  letters(entries, pin.source_project_id, _now()).get(ident, {}).get("state") == "waiting")
+                                  last_line(entries, ident) == seen
+                                  and letters(entries, pin.source_project_id, _now()).get(ident, {}).get("state") == "waiting")
+
+
+def _clock(moment, now):
+    """"3:42 PM", with the day when that is not today."""
+    local = moment.astimezone(PACIFIC)
+    day = "" if local.date() == now.astimezone(PACIFIC).date() else " on %s %d, %d" % (local.strftime("%b"), local.day, local.year)
+    return "%d:%s%s" % (local.hour % 12 or 12, local.strftime("%M %p"), day)
+
+
+def shown(letter, row, results):
+    """The state that counts. The project's own rows of a hand-over come before the lines: they still know a letter that a
+    journal put back from a backup does not. Only a letter that is being sent keeps its words until "sent" is there."""
+    state = letter["state"] if letter else "ready"
+    if results is None:  # nobody knows what went out
+        return "unknown" if state in ("cancelled", "not_sent") else state
+    went = {r.get("state") for r in results if r["queue_id"] == row["id"]} - {"failed", "refused"}
+    return "sent" if "sent" in went else "unknown" if went and state not in ("sending", "sent") else state
+
+
+def _words(state, letter, word, now, sent, again):
+    """Section 5 and 6 of the design, word for word. ``sent``: when it went, for a letter that did."""
+    if state == "sent":
+        return "Sent at %s." % _clock(sent, now) + (
+            " The copy in your Sent folder may be missing." if letter and letter.get("code") == "nocopy" else "")
+    if state == "unknown":
+        return ("We cannot tell if it went out. We do not send it again. Ask the office if they got it. If they did not, copy the "
+                "letter below and send it from your mail app.")
+    if state == "ready":
+        return ""  # today's words
+    test, until = letter["mode"] == "test", _clock(_until(letter["press"]), now)
+    if state == "waiting":
+        if word != letter["mode"]:
+            return ("%s was switched off after you tapped. Nothing goes out while it is off. If it is switched on again before %s, the "
+                    "letter goes." % ("Testing" if test else "Sending", until))
+        if now >= letter["due"] + timedelta(minutes=2):
+            return ("It has not gone out yet. It can still go until %s, for example once our mail is filed. After that nothing is sent."
+                    % until)
+        due = _clock(letter["due"], now)
+        return ("The test goes to your test address at %s. The agency gets nothing." % due if test else
+                "Goes out at %s. If it cannot go then, we keep trying until %s." % (due, until))
+    if state == "sending":
+        return "It is being sent now. It is too late to cancel."
+    if state == "cancelled":
+        return ("Cancelled. We did not send it. You can %scopy the letter below and send it from your mail app."
+                % ("send it again here, or " if again else ""))
+    if state == "tested":
+        return ("We cannot tell if the test reached your test address. It did not go to the agency." if letter["code"] else
+                "Test only: it went to your test address, not to the agency.")
+    reason = REASONS.get(letter.get("code"), "")
+    return ("We did not send it. " + (reason % until if letter.get("code") == "late" else reason)).strip()
+
+
+def views(source, rows):
+    """{queue id: view} of each letter that the button has to do with. A page works out nothing itself: it says ``words`` (or, for
+    "ready", today's) and ``short`` in a list, and shows the buttons ``send`` and ``cancel`` (their hidden fields), the ``copy`` box,
+    and Approve only, edit and "Turn down" while ``choices`` is true. A letter that is not here has today's page."""
+    from .mail_send import MailSendError
+    now, word, project_id = _now(), source.sending, source.pin.source_project_id
+    entries = console_journal.read(source.journal)
+    known = letters(entries, project_id, now)
+    if not (word or known):
+        return {}
+    older = console_journal.pending_edit_ids(source.journal, source.pin, console_journal.QUEUE_ACTIONS)
+    history = source.ask_history() or {}
+    try:
+        results = source.send_results()
+    except MailSendError:
+        results = None  # nobody knows what went out: no button, and no "not sent"
+    try:
+        exported = datetime.fromisoformat(source.pin.exported_at).astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        exported = datetime.min.replace(tzinfo=timezone.utc)
+
+    def tap(row, letter, state, marked, fresh):
+        """The hidden fields of the button, None for no button."""
+        if (not word or results is None or state in BUSY or row["id"] in older or row.get("approval_unverified")
+                or state == "not_sent" and letter["code"] not in AGAIN and not fresh
+                or not (marked or row["status"] == "pending" and ask_gate.eligible(history, row))):
+            return None
+        context = source.review_context(row["id"]) or {}
+        if not (context.get("letter") and context.get("send_ready") and history.get("synced")):
+            return None
+        return {"letter": context["letter"], "mode": word, "seen": last_line(entries, row["id"]), "mail": history["synced"]}
+
+    out = {}
+    for row in rows:
+        if row["kind"] != approval_queue.CORRESPONDENCE:
+            continue
+        letter = known.get(row["id"])
+        state = shown(letter, row, results)
+        newer = letter is not None and exported > letter["at"]
+        marked = row["status"] == "approved" and (row.get("approval_evidence") or {}).get("send")
+        if state not in BUSY and newer and (row["status"] == "rejected" or row["status"] == "approved" and not marked):
+            continue  # decided elsewhere since, for Drafts or against the letter
+        fresh = letter is None or newer or letter["mode"] == "test"  # else the copy may call pending what the sender approved
+        send = tap(row, letter, state, marked, fresh)
+        if state == "ready" and send is None:
+            continue
+        sent = letter["at"] if letter and letter["state"] == "sent" else next(
+            (_at(r) for r in reversed(results or []) if r["queue_id"] == row["id"] and r.get("state") == "sent"), now)
+        words = _words(state, letter, word, now, sent, send)
+        out[row["id"]] = {"state": state, "words": words, "short": words.partition(". ")[0].rstrip("."), "send": send,
+                          "cancel": {"seen": last_line(entries, row["id"])} if state == "waiting" else None, "choices": state not in BUSY and fresh,
+                          "copy": state in ("cancelled", "not_sent", "unknown")}
+    return out
+
+
+def undecided(row):
+    """Whether the page of this row offers a choice at all: not while its letter is under way, and not before the next update."""
+    return (row.get("letter") or {}).get("choices", True)
 
 
 def _ask(child, line):
@@ -117,7 +257,7 @@ def _ask(child, line):
 def deliver(journal, ident, letter, command):
     """One look at one letter and, when it is due, the hand-over. -> fixed words for the log"""
     tap, due = letter["press"], _now() >= letter["due"]
-    line = tap["entry_id"]  # what the answer will answer
+    line = letter["line"]  # what the answer will answer
     pin = SimpleNamespace(source_project_id=tap["source_project_id"], run_id=tap["export_run_id"], name=tap["export_name"])
 
     def write(action, value, check):
@@ -130,9 +270,9 @@ def deliver(journal, ident, letter, command):
         if answer == "READY" and due:
             def still(entries):
                 mine = letters(entries, pin.source_project_id, _now()).get(ident, {})
-                return (mine.get("state") == "waiting" and mine["press"] == tap and _now() >= mine["due"]
+                return (mine.get("state") == "waiting" and last_line(entries, ident) == line and _now() >= mine["due"]
                         and mode(journal) == mine["mode"] and time.clock_gettime(time.CLOCK_BOOTTIME) - ready < FRESH)
-            line = write(SENDING, line, still)
+            line = "%d-%s" % (int(line.partition("-")[0]) + 1, write(SENDING, tap["entry_id"], still))
             answer, code = _ask(child, "GO")
             state = "sent" if answer == "SENT" else "not_sent" if answer == "NO" and code in ("refused", "record") else "unknown"
         elif answer == "NO":
@@ -168,6 +308,7 @@ def run(journal, command):
         if ident is None:
             return
         asked.add(letter["press"]["entry_id"])
+        letter["line"] = last_line(entries, ident)
         print("letter-send: %s %s" % (ident[:12], deliver(journal, ident, letter, command)), flush=True)
 
 

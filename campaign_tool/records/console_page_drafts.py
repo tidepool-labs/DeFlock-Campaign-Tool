@@ -9,7 +9,7 @@ import urllib.parse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, console_layout, draft_templates, mail_send
+from . import approval_queue, console_layout, draft_templates, letter_send, mail_send
 from .outcomes.reading import esc
 
 STATES = ("pending", "approved", "rejected", "superseded", "sent")  # the last two: reserved, shown only when supplied
@@ -50,6 +50,8 @@ SAVED_WORDS = "Approved by you"
 def _said(row):
     """A row's state in words: a letter a later letter replaced says so (Home: "Nothing to do"), never "Not decided";
     so does a letter G approved here that no records update has used yet, and an approved letter already sent."""
+    if row.get("letter"):
+        return row["letter"]
     if row.get("sent"):
         return row["sent"]
     if row.get("replaced"):
@@ -154,7 +156,8 @@ def _project(queue, year=None):
                             "saved" if row["status"] == "pending" and row["kind"] in MAIL_KINDS and not _awaiting(row)
                             else None,
                     "replaced": _awaiting(row) and row["id"] not in ready and held.get(row["id"]) == REPLACED,
-                    "approved_here": _saved(row)})
+                    "approved_here": _saved(row),
+                    "letter": (row.get("letter") or {}).get("short"), "undecided": letter_send.undecided(row)})
     return sorted(out, key=lambda r: (r["changed_at"] is None, -(r["changed_at"] or 0), r["id"]))
 
 
@@ -219,7 +222,7 @@ def _task(rows, found):
     AGE-3184 census of main 12-17 (throwaway copy, GET only): Home said "Nothing needs your decision" and listed 5
     letters on hold, while this box said "5 letters not decided yet. Open each one to read it and decide." Letters on
     hold (the same list Home names, mail_context's held_mail) are said as on hold, so the two pages agree."""
-    pending = [r for r in rows if r["state"] == "pending"]
+    pending = [r for r in rows if r["state"] == "pending" and r.get("undecided", True)]
     if not rows:
         return '<section class="task"><h2>No drafts yet</h2><p>Nothing here waits for you.</p></section>'
     if not pending:
@@ -383,7 +386,7 @@ def _same(shown):
     "alpha_pd"; a not-yet-matched message and an office named "Agency not known yet")."""
     groups, last = [], None
     for r in shown:
-        key = _decided_together(r) or ((r["state"], r.get("replaced"), r.get("approved_here"), r.get("sent"), r["what"],
+        key = _decided_together(r) or ((r["state"], r.get("replaced"), r.get("approved_here"), r.get("sent"), r.get("letter"), r["what"],
                                         r["agency"], r["name"], _when(r))
                                        if r["created"] != "not known" else None)
         if key is not None and key == last:

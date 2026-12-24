@@ -10,7 +10,7 @@ import re
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
-from . import console_board as cb, console_layout, console_page_timeline as events_page
+from . import console_board as cb, console_layout, console_page_timeline as events_page, letter_send
 from .outcomes import timeline as _tl
 from .outcomes.reading import esc
 
@@ -286,7 +286,7 @@ def _step(row, queue, approvable):
         return step
     drafts = [q for q in queue["rows"] if q["kind"] == asked.group(1) and q["agency_id"] == row["agency_key"]
               and q["request_id"] in (row["request_id"], row["ledger_request_id"], _tl.AGENCY_WIDE)]
-    waiting = [q for q in drafts if q["status"] == "pending" and q.get("pending_apply") not in RECORDED]
+    waiting = [q for q in drafts if q["status"] == "pending" and q.get("pending_apply") not in RECORDED and letter_send.undecided(q)]
     if drafts and not waiting:
         return DECIDED
     held = waiting and asked.group(1) in MAIL_KINDS and not any(q["id"] in approvable for q in waiting)

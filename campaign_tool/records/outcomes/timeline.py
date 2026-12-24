@@ -250,7 +250,8 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                     or (d.get("agency_id") == agency and d.get("request_id") == AGENCY_WIDE)):
                 continue
             matched.add(("draft", d.get("id")))
-            draft_rows.append({"draft_id": d.get("id"), "draft_kind": d.get("kind"), "status": d.get("status")})
+            if not (d.get("approval_evidence") or {}).get("send"):  # that one is letter_send.py's: no step says "send it yourself"
+                draft_rows.append({"draft_id": d.get("id"), "draft_kind": d.get("kind"), "status": d.get("status")})
             events.append(_event(_day(d.get("created_at")), "draft", f"{d.get('kind')} draft {d.get('status')}",
                                  {"kind": "approval_journal", "draft_id": d.get("id")},
                                  draft_kind=d.get("kind"), draft_status=d.get("status")))

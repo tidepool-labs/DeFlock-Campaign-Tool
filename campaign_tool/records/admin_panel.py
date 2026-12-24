@@ -19,7 +19,7 @@ from datetime import date, datetime, timezone
 from . import approval_queue, console_findings, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates
 from . import ask_gate, console_origin
 from . import console_access, console_export, console_journal, console_layout, console_review, console_snapshot
-from . import console_data_age, console_pages, console_phone
+from . import console_data_age, console_pages, console_phone, letter_send
 from .outcomes import unmatched
 from .outcomes.reading import esc
 
@@ -153,6 +153,8 @@ ROUTES = {"/approvals/approve": ("approve", ("csrf_token", "id", "signature", "b
           "/approvals/reject": ("reject", ("csrf_token", "id", "reason")),
           "/approvals/edit": ("edit", ("csrf_token", "id", "body", "expected_revision"))}
 RELINK_PATH = "/message-links/relink"
+# The two taps of the button go through the checks of "Approve this letter" and carry its fields; Send has these on top.
+LETTER_TAPS = {"/review/send": ("letter", "mode", "seen", "mail"), "/review/cancel-send": ("seen",)}
 SECURITY = (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin"),
             ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
                                         "base-uri 'none'; frame-ancestors 'none'"))
@@ -283,6 +285,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             try:
                 source = console_journal.JournalSource(self.pin, console_journal.overlay(self.server.decisions_dir, self.pin))
                 source.edit_pending = console_journal.pending_edit_ids(self.server.decisions_dir, self.pin)
+                source.journal, source.sending = self.server.decisions_dir, letter_send.mode(self.server.decisions_dir)
             except (console_journal.JournalError, console_snapshot.SnapshotError, approval_queue.ApprovalQueueError,
                     OSError, ValueError, KeyError, TypeError):
                 self._fail(503, "journal_unavailable")
@@ -380,8 +383,66 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                        "request. A later records update may bring it back to you to choose the right one, or turn "
                        "it down. Nothing has changed yet, and nothing is sent.</p><p><a href=\"/\">Back to Home</a></p>"))
 
+    def _row(self, ident, *, anew=False):
+        """The queue row with what its page says and offers (``letter``); {} for an unknown one. ``anew``: the journal as it is now."""
+        source = self.options["source"]
+        if anew:
+            source.letters = None
+        return next((r for r in source.queue_rows() if r["id"] == ident), {})
+
+    def _old_page(self, ident):
+        """Asked first wherever another choice on a letter arrives. A choice that the letter's page does not offer now comes from
+        a page opened before: it is not taken, and a letter that still waits to go out stays here. True: the answer was sent."""
+        try:
+            row = self._row(ident)
+        except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
+            return False  # the caller reads the rows too, and answers
+        if letter_send.undecided(row):
+            return False
+        said = row["letter"]["words"]
+        if row["letter"]["cancel"]:
+            try:
+                letter_send.cancel(self.server.decisions_dir, self.pin, self.actor, ident, row["letter"]["cancel"]["seen"])
+                said = letter_send.INSTEAD
+            except (console_journal.JournalError, OSError) as error:
+                if str(error) != "stale_revision":
+                    return self._fail(503, "journal_unavailable") or True
+                said = self._row(ident, anew=True)["letter"]["words"]  # the sender was faster
+        return self._fail(409, "Not saved", detail=said) or True
+
+    def _post_letter(self, ident, revision, body, claims, seen):
+        """"Send this letter" or Cancel, after the checks of _post_edit_click. Cancel names the tap that its page showed, Send what the page offers now;
+        only the mail check may be an older one, which makes the sender look further back."""
+        journal, send = self.server.decisions_dir, self.path == "/review/send"
+        try:
+            if send:
+                row = self._row(ident)
+                offer = (row.get("letter") or {}).get("send")
+                if (not offer or (row["revision"], row["body"]) != (revision, body) or {**offer, "mail": seen["mail"]} != seen
+                        or datetime.fromisoformat(seen["mail"]) > datetime.fromisoformat(offer["mail"])):
+                    raise console_journal.JournalError("stale_revision")
+                letter_send.press(journal, self.pin, self.actor, ident, revision, {
+                    "letter": seen["letter"], "claims": claims, "mode": seen["mode"], "mail": seen["mail"]}, seen=seen["seen"])
+            else:
+                letter_send.cancel(journal, self.pin, self.actor, ident, seen["seen"])
+        except console_journal.JournalError as error:
+            if str(error) != "stale_revision":
+                return self._fail(503, "journal_unavailable")
+            letter = self._row(ident, anew=True).get("letter")
+            if letter and letter["words"] and (letter["state"] in letter_send.BUSY or not send):
+                return self._fail(409, "Not saved", detail=letter["words"])
+            if send and letter_send.limit_reached(journal, self.pin):
+                return self._fail(409, "Not saved", detail=letter_send.LIMIT)
+            return self._stale(ident)
+        except (ValueError, TypeError):  # the mail check: missing, no time, or one without its zone
+            return self._fail(400)
+        except (OSError, KeyError, approval_queue.ApprovalQueueError):
+            return self._fail(503, "journal_unavailable")
+        self._send(303, "", location="/review?id=" + ident)  # there it says when it goes, with Cancel right below
+
     def _post_edit_click(self):
-        """Journal one Access-verified click for Drafts placement only; this approval cannot be sent by letter_send.py."""
+        """Journal one Access-verified click: "Approve this letter", which is for Drafts placement only and cannot be sent by
+        letter_send.py, or one of the two taps of the button."""
         if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
             return self._fail(403, ACCESS_REFUSED)
         try:
@@ -394,6 +455,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         fields = self._body()
         if isinstance(fields, int):
             return self._fail(fields)
+        seen = {name: fields.pop(name, None) for name in LETTER_TAPS.get(self.path, ())}
         if set(fields) != {"csrf_token", "id", "body", "expected_revision"}:
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
@@ -403,6 +465,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         ident, body, revision = fields["id"], fields["body"].replace("\r\n", "\n"), fields["expected_revision"]
         if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
             return self._fail(400)
+        if self.path in LETTER_TAPS:
+            return self._post_letter(ident, int(revision), body, claims, seen)
+        if self._old_page(ident):
+            return
         try:
             row = next((r for r in self.options["source"].queue_rows() if r["id"] == ident), None)
             if row is None:
@@ -435,7 +501,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(503, "read_only_export")  # no journal: nothing runs before this
         if not self._begin():
             return
-        if self.path == "/approvals/edit-click-approve":
+        if self.path == "/approvals/edit-click-approve" or self.path in LETTER_TAPS:
             return self._post_edit_click()
         if console_phone.post(self):  # one phone tap (A6): journaled only, verified at decisions-apply
             return
@@ -485,6 +551,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         ident = fields["id"]
         if not DRAFT_ID.fullmatch(ident):
             return self._fail(400)
+        if self._old_page(ident):
+            return
         value = fields[names[2]].replace("\r\n", "\n")
         if not value.strip():
             if back == "review":
