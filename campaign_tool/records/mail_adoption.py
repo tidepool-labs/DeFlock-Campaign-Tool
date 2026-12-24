@@ -697,11 +697,19 @@ def _identity(config_sha256):
             "runtime": code_fingerprint("local:" + sys.platform)}
 
 
-def _back_up(root, name):
-    """Back up ledger and intake catalog as ``backups/<name>``; the byte count, or a refusal before anything is written."""
+def _back_up(root, name, note):
+    """Back up ledger and intake catalog as ``backups/<name>``; the byte count, or a refusal before anything is written.
+
+    The file ``note`` is there from the first step until the backup is whole, so it outlives a process that is killed.
+    """
     from . import run_stages
     try:
-        return run_stages.backup_adoption_dbs(root, name)
+        if note:
+            Path(note).touch()
+        size = run_stages.backup_adoption_dbs(root, name)
+        if note:
+            os.unlink(note)
+        return size
     except (run_stages.BackupFailure, OSError, sqlite3.Error):
         raise AdoptionError("adoption_backup_failed") from None
 
@@ -732,7 +740,7 @@ def _recover_runs(backend, unfinalized):
     return dict(sorted(recovered.items()))
 
 
-def adopt(root, mail_root, *, config_path=None, apply=False, run_id=None, backend_factory=None):
+def adopt(root, mail_root, *, config_path=None, apply=False, run_id=None, note=None, backend_factory=None):
     """Dry-run (default) or apply. Returns a count-only report.
 
     ``run_id`` names the backup of an apply; without one it has the id of the ledger run that the apply starts.
@@ -765,14 +773,14 @@ def adopt(root, mail_root, *, config_path=None, apply=False, run_id=None, backen
         if locked_sha != config_sha or not gate(root, locked_config)["open"]:
             raise AdoptionError("adoption_gate_changed")
         # Settling what a stopped writer left writes into the files, so the backup comes first.
-        backup_bytes = _back_up(root, name) if _left_open(ledger_path) or _left_open(intake_path) else 0
+        backup_bytes = _back_up(root, name, note) if _left_open(ledger_path) or _left_open(intake_path) else 0
         settled = _settle_ledger(ledger_path)
         _settle_intake(intake_path)
         receipts, gaps = discover(mail_root, root / "intake")
         unfinalized = _look(root, mail_root, receipts)
         report, pending = _count(receipts, gaps, unfinalized)
         if (pending or unfinalized) and not backup_bytes:
-            backup_bytes = _back_up(root, name)
+            backup_bytes = _back_up(root, name, note)
         report.update(mode="apply", gate=decision, adopted_messages=0, resumed_messages=0,
                       adopted_attachments=0, failures={}, backup_bytes=backup_bytes)
         if settled:
@@ -849,10 +857,11 @@ def main():
     parser.add_argument("--config", help="owner-only mail-history-adoption-v1/v2 config (required for --apply)")
     parser.add_argument("--apply", action="store_true", help="write to the canonical ledger, after a backup of it (default: dry-run)")
     parser.add_argument("--run-id", help="with --apply: name of the backup folder (default: the id of the ledger run)")
+    parser.add_argument("--backup-note", help=argparse.SUPPRESS)  # for the stage: a file that is there while a backup is made
     args = parser.parse_args()
     from .run import RunError
     try:
-        report = adopt(args.root, args.mail_history, config_path=args.config, apply=args.apply, run_id=args.run_id)
+        report = adopt(args.root, args.mail_history, config_path=args.config, apply=args.apply, run_id=args.run_id, note=args.backup_note)
     except (AdoptionError, RunError) as error:  # RunError: another writer holds the root
         print(json.dumps({"source": SOURCE, "status": "refused", "code": str(error)}, sort_keys=True))
         return 2

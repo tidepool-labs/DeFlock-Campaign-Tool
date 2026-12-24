@@ -95,6 +95,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -320,12 +321,12 @@ def stage_sync(args):
 
 # --- delta / adoption -------------------------------------------------------
 
-def adopt_mail(args, apply):
+def adopt_mail(args, apply, note=None):
     mail, processing, _ = paths(args.project)
     argv = [sys.executable, "-B", "-m", "campaign_tool.records", "adopt-mail",
             "--root", str(processing), "--mail-history", str(mail)]
     if apply:
-        argv += ["--config", args.config, "--apply", "--run-id", args.run_id]
+        argv += ["--config", args.config, "--apply", "--run-id", args.run_id, "--backup-note", str(note)]
     code, out = run_child(argv, args.child_timeout)
     return code, last_json(out)
 
@@ -583,18 +584,12 @@ def backup_adoption_dbs(processing, run_id):
 
 
 def _drop_half_backup(processing, run_id):
-    """True when the backup of this run was cut off before it was whole; what is there of it is removed.
-
-    The child that made it is dead, and its lock went with it. If another writer
-    has the root by now, the next backup removes it.
-    """
+    """Remove what a cut-off backup of this run left. If another writer has the root by now, the next backup does it."""
     from .run import RunError, root_lock
     half = processing / BACKUP_DIR_NAME / (HALF_BACKUP + run_id)
-    if not os.path.lexists(half):
-        return False
     with contextlib.suppress(RunError, OSError), root_lock(processing):
-        _remove_backup_dir(half, half.parent)
-    return True
+        if os.path.lexists(half):
+            _remove_backup_dir(half, half.parent)
 
 
 MARK_SEEN_SECONDS = 60
@@ -632,13 +627,17 @@ def stage_adoption(args):
                       needs_g=needs(("ADOPTION_NOT_CONFIGURED", "action", 1))), 0
     _, processing, _ = paths(args.project)
     late = None
-    try:
-        code, report = adopt_mail(args, apply=True)
-    except StageTimeout as error:
-        code, report, late = None, None, error
+    with tempfile.TemporaryDirectory() as folder:
+        note = Path(folder) / "backup"  # there while the child makes its backup; a killed child cannot say it otherwise
+        try:
+            code, report = adopt_mail(args, apply=True, note=note)
+        except StageTimeout as error:
+            code, report, late = None, None, error
+        cut_off = report is None and note.exists()
+    if cut_off:
+        _drop_half_backup(processing, args.run_id)
     refusal = report.get("code") if report and report.get("status") == "refused" else None
-    if (refusal in ("adoption_backup_failed", "root_locked")
-            or report is None and _drop_half_backup(processing, args.run_id)):
+    if cut_off or refusal in ("adoption_backup_failed", "root_locked"):
         return result("fail", {"failed": 1}, "ADOPT_BACKUP_FAILED"), 1
     if late:
         raise late

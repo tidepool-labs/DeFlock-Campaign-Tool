@@ -218,6 +218,28 @@ class BackupTests(Case):
                 self.assertEqual(self.stage(project)[0]["status"], "ok")  # the lock is free
                 self.assertWhole(project.root / "backups/run-1")
 
+    def test_a_cut_off_backup_is_said_by_the_attempt_itself(self):
+        """Also when nothing of it is on the disk yet, or another run has cleared it away before this stage looks."""
+        for late in (True, False):
+            with self.subTest("before its folder is made", late=late):
+                project = self.project("new")
+                before = self.files(project)
+                self.assertEqual(self.stage(project, child=killed_child((run_stages, "_prepare_backups_dir"), late=late))[0], FAILED)
+                self.assertEqual(self.files(project), before)
+            for retry in ("run-1", "run-2"):
+                with self.subTest("another run was faster", late=late, retry=retry):
+                    project = self.project("new")
+                    dies = killed_child((run_stages, "_backup_database"), 2, late=late)
+
+                    def child(argv, timeout):
+                        try:
+                            return dies(argv, timeout)
+                        finally:
+                            self.assertEqual(self.stage(project, retry)[0]["status"], "ok")
+                    self.assertEqual(self.stage(project, child=child)[0], FAILED)
+                    self.assertEqual([path.name for path in (project.root / "backups").iterdir()], [retry])
+                    self.assertWhole(project.root / "backups" / retry)
+
     def test_a_transaction_of_the_intake_that_was_cut_off_is_no_dead_end(self):
         """Its journal keeps every reader out. The backup rolls it back, as it always did, and the run goes on."""
         project = self.project("new")
