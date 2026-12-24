@@ -209,16 +209,34 @@ def quiet(runtime, *, allow_pending_arrival=False):
     return identities
 
 
+# Pipeline rows a release took out of the catalogue. The engine before it still prints them: check them against its
+# summary line and leave them out, so that both sides of the switch are bound over the rows they share.
+RETIRED_ROWS = ('8',)  # "Digest gates", AGE-8517
+
+
 def golive_tables(page):
-    """Bind the complete ordered tables, ignoring only the two renderers' attributes."""
+    """Bind the complete ordered tables, ignoring only the two renderers' attributes and retired rows."""
     from campaign_tool.records import golive_catalog, golive_parity
 
     need(len(page) <= 1000000, 'GOLIVE_SHAPE')
     text = page.decode('utf-8')
+    retired = retired_live = 0
+    for stage in RETIRED_ROWS:
+        if stage in golive_catalog.STAGES:
+            continue
+        row = (r'<tr(?: role="row")?><td(?: role="cell")?>' + re.escape(stage) + r'</td>'
+               r'((?:<td[^<>]*>[^<>]+</td>){6})</tr>')
+        found = re.findall(row, text)
+        need(len(found) <= 1, 'GOLIVE_SHAPE')
+        if found:
+            retired += 1
+            retired_live += re.findall(r'>([^<>]+)</td>', found[0])[4] == 'LIVE'
+            text = re.sub(row, '', text)
     parsed = golive_parity.parse_page(text)
     need(set(parsed['rows']) == set(golive_catalog.STAGES), 'GOLIVE_SHAPE')
     printed, total = golive_parity._summary_counts(parsed['summary'])
-    need(printed == golive_parity._live(parsed['rows'].items()) and total == golive_parity._pipeline_total(), 'GOLIVE_SHAPE')
+    need(printed - retired_live == golive_parity._live(parsed['rows'].items())
+         and total - retired == golive_parity._pipeline_total(), 'GOLIVE_SHAPE')
     sections = re.findall(r'<table\b[^>]*>.*?</table>', text, re.S)
     need(len(sections) == 2 and text.count('<table') == 2 and text.count('</table>') == 2, 'GOLIVE_SHAPE')
     normalized = []
