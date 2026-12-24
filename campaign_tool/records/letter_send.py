@@ -124,10 +124,11 @@ def press(journal, pin, actor, ident, revision, value, *, seen):
     return console_journal.append(journal, pin, actor, "/review", SEND, ident, revision, console_journal._canon(value), check=check)
 
 
-def cancel(journal, pin, actor, ident):
-    """Taken only while the letter waits: of this line and ``letter_sending`` the second one is refused."""
+def cancel(journal, pin, actor, ident, seen):
+    """Taken only while the tap ``seen`` waits: of this line and ``letter_sending`` the second one is refused."""
     return console_journal.append(journal, pin, actor, "/review", END, ident, None, '{"state":"cancelled"}', check=lambda entries:
-                                  letters(entries, pin.source_project_id, _now()).get(ident, {}).get("state") == "waiting")
+                                  last_line(entries, ident) == seen
+                                  and letters(entries, pin.source_project_id, _now()).get(ident, {}).get("state") == "waiting")
 
 
 def _clock(moment, now):
@@ -182,7 +183,7 @@ def _words(state, letter, word, now, sent, again):
 
 def views(source, rows):
     """{queue id: view} of each letter that the button has to do with. A page works out nothing itself: it says ``words`` (or, for
-    "ready", today's) and ``short`` in a list, and shows the buttons ``send`` (its hidden fields) and ``cancel``, the ``copy`` box,
+    "ready", today's) and ``short`` in a list, and shows the buttons ``send`` and ``cancel`` (their hidden fields), the ``copy`` box,
     and Approve only, edit and "Turn down" while ``choices`` is true. A letter that is not here has today's page."""
     from .mail_send import MailSendError
     now, word, project_id = _now(), source.sending, source.pin.source_project_id
@@ -230,7 +231,7 @@ def views(source, rows):
             (_at(r) for r in reversed(results or []) if r["queue_id"] == row["id"] and r.get("state") == "sent"), now)
         words = _words(state, letter, word, now, sent, send)
         out[row["id"]] = {"state": state, "words": words, "short": words.partition(". ")[0].rstrip("."), "send": send,
-                          "cancel": state == "waiting", "choices": state not in BUSY and fresh,
+                          "cancel": {"seen": last_line(entries, row["id"])} if state == "waiting" else None, "choices": state not in BUSY and fresh,
                           "copy": state in ("cancelled", "not_sent", "unknown")}
     return out
 

@@ -123,7 +123,7 @@ class World:
 
     def cancel(self, minute):
         with clock(minute):
-            return self.taken(ls.cancel, self.j, self.pin, ACTOR, self.ident)
+            return self.taken(ls.cancel, self.j, self.pin, ACTOR, self.ident, ls.last_line(cj.read(self.j), self.ident))
 
     def choose(self, action, minute, check=None):
         """Another choice on the letter as the console, or a program, writes it."""

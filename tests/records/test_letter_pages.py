@@ -405,6 +405,30 @@ class Posts(Console):
         self.assertEqual(set(self.apply()), {"LETTER_SENDER_ONLY"})  # the hourly run passes them by
         self.assertEqual(self.queue(), before)
 
+    def test_a_late_cancel_of_an_older_tap_leaves_the_newer_one(self):
+        self.write(TAP)
+        first = self.fields("/review/cancel-send", self.page("/review?id=ID", 1))
+        self.assertEqual(self.post("/review/cancel-send", 1, **first)[0], 303)
+        self.assertEqual(self.post("/review/send", 2, **self.fields("/review/send", self.page("/review?id=ID", 2)))[0], 303)
+        self.refused("the other copy of the page", lambda: self.post("/review/cancel-send", 3, **first), 409, "Goes out at")
+        self.refused("no tap named", lambda: self.post("/review/cancel-send", 3, **{k: v for k, v in first.items() if k != "seen"}), 409, "Goes out at")
+        self.assertEqual(self.post("/review/cancel-send", 3, **self.fields("/review/cancel-send", self.page("/review?id=ID", 3)))[0], 303)
+
+    def test_a_newer_tap_between_the_look_and_the_cancel_stays(self):
+        for path, more in (("/approvals/reject", {"reason": "not now"}), ("/review/cancel-send", None)):
+            with self.subTest(path):
+                self.write(TAP)
+                fields = more or self.fields(path, self.page("/review?id=ID", 1))
+                cancel = ls.cancel
+
+                def slow(*args):
+                    self.add(end(2, "cancelled"), (3, "tap", None))
+                    return cancel(*args)
+                with mock.patch.object(ls, "cancel", slow):
+                    code, _, page = self.post(path, 4, **{"id": self.ident, **fields})
+                self.assertEqual((code, "Goes out at" in page), (409, True))
+                self.assertEqual([line["action"] for line in self.lines()], [ls.SEND, ls.END, ls.SEND])
+
     def test_the_eleventh_letter_of_a_day(self):
         self.write()
         for number in range(10):

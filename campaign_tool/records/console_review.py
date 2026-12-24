@@ -861,7 +861,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (
         esc(title), status if letter.get("words") else saved_status(row, status)) + saved_tech(row)]
     if click_available and letter.get("cancel"):
-        out.append(letter_form(token, row, "/review/cancel-send", "Cancel"))
+        out.append(letter_form(token, row, "/review/cancel-send", "Cancel", seen=letter["cancel"]))
     # AGE-3184 one journey (G 12-14: "The email i need to read ... and a big save and approve button"; census 12-16:
     # on a phone the Approve button sat 1,363 px below the letter's end, past the office's history and the message
     # dates). Who it goes to, any warning and the button are built once here; for a letter shown beside its history

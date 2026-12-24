@@ -154,7 +154,7 @@ ROUTES = {"/approvals/approve": ("approve", ("csrf_token", "id", "signature", "b
           "/approvals/edit": ("edit", ("csrf_token", "id", "body", "expected_revision"))}
 RELINK_PATH = "/message-links/relink"
 # The two taps of the button go through the checks of "Approve this letter" and carry its fields; Send has these on top.
-LETTER_TAPS = {"/review/send": ("letter", "mode", "seen", "mail"), "/review/cancel-send": ()}
+LETTER_TAPS = {"/review/send": ("letter", "mode", "seen", "mail"), "/review/cancel-send": ("seen",)}
 SECURITY = (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "same-origin"),
             ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; "
                                         "base-uri 'none'; frame-ancestors 'none'"))
@@ -402,7 +402,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         said = row["letter"]["words"]
         if row["letter"]["cancel"]:
             try:
-                letter_send.cancel(self.server.decisions_dir, self.pin, self.actor, ident)
+                letter_send.cancel(self.server.decisions_dir, self.pin, self.actor, ident, row["letter"]["cancel"]["seen"])
                 said = letter_send.INSTEAD
             except (console_journal.JournalError, OSError) as error:
                 if str(error) != "stale_revision":
@@ -411,11 +411,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return self._fail(409, "Not saved", detail=said) or True
 
     def _post_letter(self, ident, revision, body, claims, seen):
-        """"Send this letter" or Cancel, after the checks of _post_edit_click. Send must name what the letter's page offers now;
+        """"Send this letter" or Cancel, after the checks of _post_edit_click. Cancel names the tap that its page showed, Send what the page offers now;
         only the mail check may be an older one, which makes the sender look further back."""
-        journal = self.server.decisions_dir
+        journal, send = self.server.decisions_dir, self.path == "/review/send"
         try:
-            if seen:
+            if send:
                 row = self._row(ident)
                 offer = (row.get("letter") or {}).get("send")
                 if (not offer or (row["revision"], row["body"]) != (revision, body) or {**offer, "mail": seen["mail"]} != seen
@@ -424,14 +424,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 letter_send.press(journal, self.pin, self.actor, ident, revision, {
                     "letter": seen["letter"], "claims": claims, "mode": seen["mode"], "mail": seen["mail"]}, seen=seen["seen"])
             else:
-                letter_send.cancel(journal, self.pin, self.actor, ident)
+                letter_send.cancel(journal, self.pin, self.actor, ident, seen["seen"])
         except console_journal.JournalError as error:
             if str(error) != "stale_revision":
                 return self._fail(503, "journal_unavailable")
             letter = self._row(ident, anew=True).get("letter")
-            if letter and letter["words"] and (letter["state"] in letter_send.BUSY or not seen):
+            if letter and letter["words"] and (letter["state"] in letter_send.BUSY or not send):
                 return self._fail(409, "Not saved", detail=letter["words"])
-            if seen and letter_send.limit_reached(journal, self.pin):
+            if send and letter_send.limit_reached(journal, self.pin):
                 return self._fail(409, "Not saved", detail=letter_send.LIMIT)
             return self._stale(ident)
         except (ValueError, TypeError):  # the mail check: missing, no time, or one without its zone
