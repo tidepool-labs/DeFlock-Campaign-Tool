@@ -39,6 +39,7 @@ FAKE_IMAGE = "sha256:" + "0" * 64
 STUB_TEMPLATE = RUNTIME / "targets" / "stub.json.in"
 SYNTHETIC_FIXTURE = ROOT / "examples" / "run-report" / "stub-stages.synthetic.json"
 STAGES = run_report.STAGE_ORDER
+EXITS = {"sync": 10, "adoption": 12, "portal": 13, "extract": 14, "outputs": 16}  # a number never moves to another stage
 
 
 def as_live(stages):
@@ -50,10 +51,10 @@ def as_live(stages):
 # plans) must not change them. Update only with an intentional, reviewed edit.
 PHASE1_TEMPLATE_SHA256 = {
     # pragma comments: SHA-256 of public committed templates, not credentials.
-    "live-container.json.in":  # re-pinned on purpose by DOC-1 (LIVE carries the tesseract OCR extract)
-        "555cd77121b13bbe1c8ad0572a455fe00147f8427be4366670a97a4b77759354",  # pragma: allowlist secret
-    "test-container.json.in":  # re-pinned on purpose by AUD-DF1 (own _TEST placeholders)
-        "bdee382e7ebd4c400dd4731f7f19b43c17096c75c2ce3a4381a757bb01c53aa8",  # pragma: allowlist secret
+    "live-container.json.in":  # re-pinned on purpose by AGE-8517 (no delta, no digest_gates)
+        "fb8e52de0b70ab8b2142da01c4cc3bf75c84726c6303fc1799e8c670996d5a49",  # pragma: allowlist secret
+    "test-container.json.in":  # re-pinned on purpose by AGE-8517
+        "81d1aea4e0b803fe2c4596070390e9e3d8a4bb524a34339f679ba84aa9d7c02d",  # pragma: allowlist secret
 }
 
 FAKE_DOCKER = r"""#!/bin/sh
@@ -359,11 +360,11 @@ class ConsoleExportStepTests(RuntimeHarness):
     def test_run_that_reaches_the_deadline_skips_the_post_step(self):
         self.render(RUN_BUDGET_SECONDS="24", DOCKER_WAIT_DEADLINE="2",
                     CONSOLE_EXPORT_DIR=str(self.tmp / "export"), **self.CE)
-        self.stage_spec("delta").update(sleep_seconds=60)
+        self.stage_spec("adoption").update(sleep_seconds=60)
         self.write_fixture()
         result = self.run_script()
-        self.assertEqual(result.returncode, 11, result.stderr)
-        self.assertEqual(self.stage(self.report(), "delta")["error_code"], "RUN_DEADLINE_REACHED")
+        self.assertEqual(result.returncode, 12, result.stderr)
+        self.assertEqual(self.stage(self.report(), "adoption")["error_code"], "RUN_DEADLINE_REACHED")
         self.assertRegex(self.log(), r"console export SKIPPED: -?[0-9]+s left before the invocation deadline; "
                                      r"previous export kept; run status unchanged")
         self.assertFalse(any("console-export" in call for call in self.calls()))
@@ -389,9 +390,9 @@ class OrchestratedRunTests(RuntimeHarness):
         result = self.run_script("--target", "TEST", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         for index, name in enumerate(STAGES, start=1):
-            self.assertRegex(result.stdout, rf"stage {index}/8 {name}:")
-        for index, name in enumerate(STAGES[:-1]):
-            self.assertIn(f"stage {index + 1}/8 {name}: exit-on-fail={10 + index}", result.stdout)
+            self.assertRegex(result.stdout, rf"stage {index}/6 {name}:")
+        for index, (name, code) in enumerate(EXITS.items(), start=1):
+            self.assertIn(f"stage {index}/6 {name}: exit-on-fail={code}", result.stdout)
         self.assertIn("preflight 1 lock", result.stdout)
         self.assertIn("preflight 2 disk", result.stdout)
         self.assertIn("preflight 3 docker", result.stdout)
@@ -410,8 +411,7 @@ class OrchestratedRunTests(RuntimeHarness):
         self.assertEqual(report["overall_status"], "warn")
         self.assertFalse(report["notify_failed"])
         statuses = {stage["name"]: stage["status"] for stage in report["stages"]}
-        self.assertEqual(statuses, {"sync": "ok", "delta": "ok", "adoption": "ok",
-                                    "portal": "warn", "extract": "ok", "digest_gates": "warn",
+        self.assertEqual(statuses, {"sync": "ok", "adoption": "ok", "portal": "warn", "extract": "ok",
                                     "outputs": "ok", "notify": "ok"})
         for stage in report["stages"]:
             self.assertIsNotNone(stage["duration_seconds"], stage["name"])
@@ -451,7 +451,7 @@ class OrchestratedRunTests(RuntimeHarness):
         report = self.report()
         adoption = self.stage(report, "adoption")
         self.assertEqual((adoption["status"], adoption["error_code"]), ("fail", "STAGE_EXIT_4"))
-        for name in ("portal", "extract", "digest_gates", "outputs"):
+        for name in ("portal", "extract", "outputs"):
             stage = self.stage(report, name)
             self.assertEqual((stage["status"], stage["error_code"], stage["duration_seconds"]),
                              ("skipped", "UPSTREAM_FAILED", None))
@@ -473,23 +473,30 @@ class OrchestratedRunTests(RuntimeHarness):
         self.assertEqual(self.stage(report, "outputs")["status"], "ok")
 
     def test_each_work_stage_maps_to_its_exit_code(self):
-        for index, name in enumerate(STAGES[:-1]):
+        for text in (RUNTIME / "run-records.sh.in", RUNTIME / "README.md"):  # what the operator reads is the same table
+            listed = text.read_text(encoding="utf-8").split("first failed work stage", 1)[1].split(")", 1)[0]
+            self.assertEqual({name: int(code) for code, name in re.findall(r"\b(1\d) ([a-z]+)\b(?! are)", listed) if name in STAGES},
+                             EXITS, text.name)
+        self.assertEqual(tuple(EXITS), STAGES[:-1])
+        for name, code in EXITS.items():
             with self.subTest(stage=name):
                 shutil.rmtree(self.target_dir, ignore_errors=True)
+                FakeTelegram.calls.clear()
                 self.fixture = json.loads(SYNTHETIC_FIXTURE.read_text())
                 self.stage_spec(name).update(emit="invalid")
                 self.write_fixture()
                 result = self.run_script()
-                self.assertEqual(result.returncode, 10 + index, result.stderr)
+                self.assertEqual(result.returncode, code, result.stderr)
                 stage = self.stage(self.report(), name)
                 self.assertEqual(stage["error_code"], "STAGE_RESULT_INVALID")
+                self.assertIn(f"failed at stage {name} (STAGE_RESULT_INVALID, exit {code})", sent_text(FakeTelegram.calls[0]))
 
     def test_stage_timeout_is_bounded_and_reported(self):
         self.stage_spec("extract").update(sleep_seconds=30)
         self.write_fixture()
         config_path = self.runtime / "targets" / "TEST.json"
         config = json.loads(config_path.read_text())
-        config["stages"][4]["timeout_seconds"] = 1
+        config["stages"][3]["timeout_seconds"] = 1
         config_path.write_text(json.dumps(config))
         started = time.monotonic()
         result = self.run_script()
@@ -499,15 +506,15 @@ class OrchestratedRunTests(RuntimeHarness):
 
     def test_run_budget_deadline_stops_work(self):
         self.render(RUN_BUDGET_SECONDS="40", DOCKER_WAIT_DEADLINE="2")
-        self.stage_spec("delta").update(sleep_seconds=60)
+        self.stage_spec("adoption").update(sleep_seconds=60)
         self.write_fixture()
         started = time.monotonic()
         result = self.run_script()
         self.assertLess(time.monotonic() - started, 60)
-        self.assertEqual(result.returncode, 11, result.stderr)
+        self.assertEqual(result.returncode, 12, result.stderr)
         report = self.report()
-        self.assertEqual(self.stage(report, "delta")["error_code"], "RUN_DEADLINE_REACHED")
-        self.assertEqual(self.stage(report, "adoption")["status"], "skipped")
+        self.assertEqual(self.stage(report, "adoption")["error_code"], "RUN_DEADLINE_REACHED")
+        self.assertEqual(self.stage(report, "portal")["status"], "skipped")
 
     # --- overlap lock --------------------------------------------------------
     def test_lock_held_skips_slot_without_any_work(self):
@@ -733,7 +740,7 @@ class OrchestratorSignalTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         fixture = tmp / "fixture.json"
         fixture.write_text(json.dumps({"stub_fixture_version": 1,
-                                       "stages": {"delta": {"sleep_seconds": 60}}}))
+                                       "stages": {"adoption": {"sleep_seconds": 60}}}))
         template = STUB_TEMPLATE.read_text()
         config = template.replace("@TARGET_NAME@", "TEST").replace(
             "@HOST_PYTHON@", sys.executable).replace("@STUB_FIXTURE@", str(fixture))
@@ -750,11 +757,11 @@ class OrchestratorSignalTests(unittest.TestCase):
             env={**os.environ, "PYTHONPATH": str(ROOT)})
         time.sleep(2.5)
         proc.send_signal(signal.SIGTERM)
-        self.assertEqual(proc.wait(timeout=20), 11)
+        self.assertEqual(proc.wait(timeout=20), 12)
         report = json.loads(report_path.read_text())
         run_report.validate_run_report(report)
-        delta = next(stage for stage in report["stages"] if stage["name"] == "delta")
-        self.assertEqual(delta["error_code"], "RUN_INTERRUPTED")
+        adoption = next(stage for stage in report["stages"] if stage["name"] == "adoption")
+        self.assertEqual(adoption["error_code"], "RUN_INTERRUPTED")
         self.assertEqual(report["stages"][-1]["error_code"], "NOTIFY_PENDING")
 
 
@@ -862,14 +869,14 @@ class StageProcessGroupTests(unittest.TestCase):
         deadline = time.monotonic() + 20
         while self.child_pid() is None and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertIsNotNone(self.child_pid(), "delta stage never started")
+        self.assertIsNotNone(self.child_pid(), "adoption stage never started")
         proc.send_signal(signal.SIGTERM)
-        self.assertEqual(proc.wait(timeout=20), 11)
+        self.assertEqual(proc.wait(timeout=20), 12)
         self.assert_no_survivor_and_no_late_write()
         report = json.loads(report_path.read_text())
         run_report.validate_run_report(report)
-        delta = next(stage for stage in report["stages"] if stage["name"] == "delta")
-        self.assertEqual(delta["error_code"], "RUN_INTERRUPTED")
+        adoption = next(stage for stage in report["stages"] if stage["name"] == "adoption")
+        self.assertEqual(adoption["error_code"], "RUN_INTERRUPTED")
         self.assertEqual(report["stages"][-1]["error_code"], "NOTIFY_PENDING")
 
 
@@ -1225,12 +1232,12 @@ class RendererTests(unittest.TestCase):
     def as_live_ocr(self, test_stages):
         """DOC-1: a rendered TEST plan mapped to LIVE, with exactly the tesseract OCR extract tail."""
         stages = as_live(test_stages)
-        extract = stages[4]
+        extract = stages[3]
         head = extract["argv"][:extract["argv"].index("--timeout")]
         self.assertEqual(head[-3:], ["extract", "--project", "/srv/flock-live"])
         self.assertEqual(extract, {"name": "extract", "timeout_seconds": 600, "on_fail": "stop", "argv": head + [
             "--timeout", "590", "--run-id", "{run_id}", "--max-documents", "200", "--document-timeout", "120"]})
-        stages[4] = {"name": "extract", "timeout_seconds": 1500, "on_fail": "stop", "argv": head + [
+        stages[3] = {"name": "extract", "timeout_seconds": 1500, "on_fail": "stop", "argv": head + [
             "--timeout", "1490", "--run-id", "{run_id}", "--max-documents", "20", "--document-timeout", "1200",
             "--ocr-page-timeout", "180", "--ocr"]}
         return stages
@@ -1837,6 +1844,8 @@ class StageContractTests(unittest.TestCase):
     def test_target_config_rejections(self):
         self.assert_invalid(lambda c: c["stages"].reverse(), "in order")
         self.assert_invalid(lambda c: c["stages"].pop(), "in order")
+        # The plan that an engine before AGE-8517 takes: refused by name before a stage runs.
+        self.assert_invalid(lambda c: c["stages"].insert(1, dict(c["stages"][0], name="delta")), "got ['sync', 'delta', 'adoption',")
         self.assert_invalid(lambda c: c["stages"][0].update(argv=["python3"]), "absolute")
         self.assert_invalid(lambda c: c["stages"][0].update(timeout_seconds=0), "timeout")
         self.assert_invalid(lambda c: c["stages"][0].update(timeout_seconds=True), "timeout")
@@ -1865,7 +1874,7 @@ class StageContractTests(unittest.TestCase):
 
     def test_disabled_stage_needs_no_argv(self):
         config = json.loads(json.dumps(self.config))
-        config["stages"][3] = {"name": "portal", "enabled": False}
+        config["stages"][2] = {"name": "portal", "enabled": False}
         self.orch.validate_target_config(config)
 
     def test_stage_result_parsing(self):

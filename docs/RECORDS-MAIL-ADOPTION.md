@@ -16,7 +16,7 @@ reads the export folder: it never connects to a mailbox, runs an exporter, sends
 - `--apply` needs a config that opens the gate.
 - The export root must not be inside the records root, and neither path may be a symlink.
 
-The daily run starts the dry run in its `delta` stage and the apply, once, in its `adoption` stage.
+The daily run starts the apply, once, in its `adoption` stage. The dry run is for a person at the command line.
 
 ## One apply
 

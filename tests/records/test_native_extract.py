@@ -280,9 +280,8 @@ class NativeExtractionTests(ExtractStageCase):
         # Writer settled: the next count-only stage can read the ledger.
         wal = self.processing / "ledger.sqlite-wal"
         self.assertFalse(wal.exists() and wal.stat().st_size)
-        gcode, gates, graw = run_main(["digest_gates", "--project", str(self.project), "--timeout", "60"])
-        self.assertIsNotNone(gates, graw)
-        self.assertNotEqual(gates["error_code"], "GATES_LEDGER_BUSY")
+        with run_stages.ledger_ro(self.processing) as db:
+            self.assertIn("extract", run_stages.stage_counts(db))
 
     def test_rerun_counts_held_documents_without_reparsing(self):
         self.stage()
@@ -994,13 +993,13 @@ class OutcomeContractTests(unittest.TestCase):
 
     def test_run_report_rejects_unbalanced_outcomes(self):
         stages = [run_orchestrator.stage_entry(name, "ok", seconds=0) for name in run_orchestrator.WORK_STAGES]
-        stages[4]["counts"] = {"input": 2, "output": 2, "failed": 0, "skipped": 0}
-        stages[4]["outcomes"] = [{"code": "EXTRACTED", "count": 2}]
+        stages[3]["counts"] = {"input": 2, "output": 2, "failed": 0, "skipped": 0}
+        stages[3]["outcomes"] = [{"code": "EXTRACTED", "count": 2}]
         stages.append(run_orchestrator.pending_notify())
         report = run_orchestrator.build_report("run_20261019T120000Z_0123abcd", "test",
                                                run_orchestrator.utc_now(), stages, {}, 0, [])
-        self.assertEqual(report["stages"][4]["outcomes"], [{"code": "EXTRACTED", "count": 2}])
-        report["stages"][4]["outcomes"] = [{"code": "EXTRACTED", "count": 1}]
+        self.assertEqual(report["stages"][3]["outcomes"], [{"code": "EXTRACTED", "count": 2}])
+        report["stages"][3]["outcomes"] = [{"code": "EXTRACTED", "count": 1}]
         with self.assertRaises(ValueError):
             run_report.validate_run_report(report)
 

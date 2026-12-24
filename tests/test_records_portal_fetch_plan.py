@@ -2,8 +2,6 @@
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-import fcntl
-import hashlib
 import http.server
 import io
 import json
@@ -23,7 +21,7 @@ from urllib.parse import urlsplit
 import uuid
 
 from campaign_tool.records.portal import engine, policy
-from campaign_tool.records.portal.download import run_download, processing_lock, validate_queue
+from campaign_tool.records.portal.download import run_download, processing_lock
 from campaign_tool.records.portal.https_transport import StdlibHTTPS, EgressApproval, load_egress, public_addresses
 from campaign_tool.records.portal.ledger_adapter import WP1LedgerAdapter, verify_cas
 from campaign_tool.records.portal.store import Queue, digest_bytes
@@ -477,7 +475,7 @@ class PortalTests(unittest.TestCase):
             original(adapter,*args)
             raise PowerLoss()
         with world() as w:
-            key=w.item()
+            w.item()
             with mock.patch.object(WP1LedgerAdapter,'record_original',crash):
                 with self.assertRaises(PowerLoss): w.fetch()
             before=w.canonical_counts(); calls=len(w.fixture.calls)
@@ -532,7 +530,7 @@ class PortalTests(unittest.TestCase):
     def test_19_malformed_queue_preflight_and_missing_provenance(self):
         for variant in ('unknown_state','missing_source','null_url','bad_current','bad_generation'):
             with self.subTest(variant=variant), world() as w:
-                key=w.item()
+                w.item()
                 with w.queue.db:
                     if variant=='unknown_state':
                         w.queue.db.execute("UPDATE portal_items SET state='mystery'")
@@ -774,7 +772,7 @@ class PortalTests(unittest.TestCase):
                 self.assertEqual(changed['portal']['fetch']['max_items'],126)
         with self.assertRaisesRegex(ValueError,'reviewed_release_required'):
             portal_plan(base,release_path='/not-reviewed',apply=True)
-        base['stages'].append(base['stages'][3])
+        base['stages'].append(base['stages'][2])
         with self.assertRaisesRegex(ValueError,'portal_stage_identity'):
             portal_plan(base,release_path='/synthetic/portal-fixture/engine-portal-'+'a'*64)
 
@@ -903,7 +901,7 @@ class PortalTests(unittest.TestCase):
                 self.assertEqual(module.stage_argv(plan,entry),old['argv'])
         enabled=portal_plan(base,apply=True,max_items=126,release_path='/synthetic/portal-fixture/engine-portal-'+'a'*64)
         module.validate_target_config(enabled)
-        entry=enabled['stages'][3]
+        entry=enabled['stages'][2]
         argv=module.stage_argv(enabled,entry)
         self.assertEqual(argv[-5:],['--portal-download','--portal-max-items','126','--portal-total-bytes','524288000'])
         with world() as w:
@@ -918,14 +916,13 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(w.fixture.calls,[])
         for flag in ('--portal-download','--portal-download=true','--portal-max-items','--portal-total-bytes=1',
                      '--portal-down','--portal-max-i=100','--portal-total=100'):
-            bad=deepcopy(base); bad['stages'][3]['argv'].append(flag)
+            bad=deepcopy(base); bad['stages'][2]['argv'].append(flag)
             with self.assertRaisesRegex(module.TargetConfigError,'must come from plan'):
                 module.validate_target_config(bad)
-        bad=deepcopy(enabled); bad['stages'][3]['argv'].remove('--portal-egress-file')
+        bad=deepcopy(enabled); bad['stages'][2]['argv'].remove('--portal-egress-file')
         with self.assertRaises(module.TargetConfigError): module.validate_target_config(bad)
 
     def test_38_baseline_and_false_plan_stdout_byte_identical(self):
-        import importlib
         from contextlib import redirect_stdout
         module=orchestrator()
         base=json.loads((FIXTURES/'plan.json').read_text())
@@ -935,7 +932,7 @@ class PortalTests(unittest.TestCase):
             with world() as w:
                 w.item()
                 oldstate=w.queue.status()
-                argv=module.stage_argv(plan,plan['stages'][3])
+                argv=module.stage_argv(plan,plan['stages'][2])
                 self.assertNotIn('--portal-download',argv)
                 stream=io.StringIO()
                 with mock.patch.object(pol,'load_approval',side_effect=lambda path:approval()),redirect_stdout(stream):
@@ -958,7 +955,7 @@ class PortalTests(unittest.TestCase):
             if entry['name']!='portal': entry['enabled']=False
         with world() as w:
             w.item('/documents/a'); w.item('/documents/b')
-            stage=plan['stages'][3]
+            stage=plan['stages'][2]
             stage['argv'][stage['argv'].index('--project')+1]=str(w.root)
             module.validate_target_config(plan)
             seen=[]
@@ -1001,7 +998,7 @@ class PortalTests(unittest.TestCase):
         base=json.loads((FIXTURES/'plan.json').read_text())
         original=policy.fetch_settings
         def wrong(plan): return replace(original(plan),apply=True)
-        entry=dict(base['stages'][3]); entry['argv']=entry['argv']+['--portal-egress-file','synthetic']
+        entry=dict(base['stages'][2]); entry['argv']=entry['argv']+['--portal-egress-file','synthetic']
         with mock.patch.object(policy,'fetch_settings',wrong):
             argv=module.stage_argv(base,entry)
         with self.assertRaises(AssertionError): self.assertNotIn('--portal-download',argv)
@@ -1035,7 +1032,7 @@ class PortalTests(unittest.TestCase):
                 plan=deepcopy(base); plan.update(bad)
                 with self.assertRaises(module.TargetConfigError): module.validate_target_config(plan)
                 with self.assertRaisesRegex(policy.PortalError,'^fetch_plan_invalid$'):
-                    module.stage_argv(plan,plan['stages'][3])
+                    module.stage_argv(plan,plan['stages'][2])
                 path=w.root/'bad-plan.json'; path.write_text(json.dumps(plan))
                 with self.assertRaises(module.TargetConfigError): module.load_target_config(path)
             switches=['portal','--project',str(w.root),'--approval-file','synthetic',

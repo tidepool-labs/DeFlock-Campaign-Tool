@@ -1,9 +1,9 @@
-"""Stage 2: rehearse the email intake (sync) stage in a sandbox, from a fetched mail export to delta.
+"""Stage 2: rehearse the email intake (sync) stage in a sandbox, from a fetched mail export to adoption.
 
 The real ``sync`` stage adapter runs with ``--sync-script`` pointing at a fixed in-sandbox stand-in for the authorized mail-sync
 script: the stand-in copies a synthetic mail-store export (e2e_proof's fictional account and folder) into the project, the way
 the authorized script fills ``mail-history`` from the mailbox, and writes ``SYNC-STATUS.json``. The driver checks the stage
-counts the fetched receipts as a live (not offline) sync, that the real ``delta`` stage then sees the fetched message as new,
+counts the fetched receipts as a live (not offline) sync, that the real ``adoption`` stage then saves the fetched message,
 and three controls: a failing fetch, an empty fetch and an unreadable sync status are never an ``ok`` sync.
 
 The mailbox side of the authorized script (its IMAP login and fetch) is outside this repository and is not rehearsed here.
@@ -35,7 +35,7 @@ from .rehearse_adoption import (
 )
 
 STAGES = ("2",)
-TITLE = "Email intake: the sync stage counts a fetched export as live and delta sees the new message"
+TITLE = "Email intake: the sync stage counts a fetched export as live and adoption saves the new message"
 
 # The stand-in for the authorized mail-sync script. It reads no setting and opens no socket: it copies the sandbox's
 # synthetic mailbox export (``../mailbox``) into ``../project/mail-history`` and writes the sync status, then exits
@@ -140,13 +140,13 @@ def _unreadable_status_warns(c):
     return [status_file]
 
 
-def _delta_sees_new_message(c):
+def _adoption_saves_new_message(c):
     e2e_proof._adoption_guard(c.project)
-    status, code, detail = e2e_proof._adapter("delta", c.project, _RUN)
+    status, code, detail = e2e_proof._adapter("adoption", c.project, _RUN, "--config", str(c.project / e2e_proof.ADOPTION_CONFIG))
     counts = detail["counts"] or {}
     if status != "ok" or counts.get("input") != len(c.expected) or counts.get("output") != len(c.expected) \
             or counts.get("failed") or counts.get("skipped"):
-        raise _StepFailed(code or "DELTA_DID_NOT_SEE_FETCH")
+        raise _StepFailed(code or "ADOPTION_DID_NOT_SAVE_FETCH")
     return []
 
 
@@ -160,14 +160,14 @@ def _no_sends(c):
     adopters = [argv for argv in starts if argv[:2] == ["-B", "-m"] and len(argv) > 3 and argv[2] in CHILD_MODULES
                 and argv[3] == "adopt-mail"]
     if len(fetches) != 2 or not adopters:
-        raise _StepFailed("CHILD_NOT_AUDITED")  # both stand-in fetches and delta's adopt-mail must have been observed
+        raise _StepFailed("CHILD_NOT_AUDITED")  # both stand-in fetches and adoption's adopt-mail must have been observed
     if len(fetches) + len(adopters) != len(starts):
         raise _StepFailed("CHILD_UNEXPECTED")
     return [c.sandbox / CHILD_LOG]
 
 
 _STEPS = (_prepare_mailbox, _failed_fetch_is_not_ok, _empty_fetch_is_not_ok, _sync_fetches_receipts,
-          _unreadable_status_warns, _delta_sees_new_message, _no_sends)
+          _unreadable_status_warns, _adoption_saves_new_message, _no_sends)
 STEP_NAMES = tuple(step.__name__.lstrip("_") for step in _STEPS)
 
 

@@ -19,7 +19,7 @@ from unittest.mock import patch
 from campaign_tool.records import e2e_proof, rehearsal_receipt, rehearse, rehearse_adoption as driver
 from campaign_tool.records import run_orchestrator, run_stages
 
-STEPS = ["prepare_export", "delta", "adoption", "message_held", "tampered_export_refused", "no_sends"]
+STEPS = ["prepare_export", "adoption", "message_held", "tampered_export_refused", "no_sends"]
 
 
 def canned(status="ok", code=None, **counts):
@@ -118,7 +118,7 @@ class Controls(Base):
                 result = self.replacing(label, lambda name, project, c=counts: canned(**c) if name == "adoption" else None)
                 self.assertEqual((last(result), result["codes"]),
                                  (("adoption", "ADOPTION_COUNTS_UNEXPECTED"), ["ADOPTION_COUNTS_UNEXPECTED"]))
-                self.assertEqual([s["name"] for s in result["steps"]], STEPS[:3])  # a failed step stops later steps
+                self.assertEqual([s["name"] for s in result["steps"]], STEPS[:2])  # a failed step stops later steps
 
     def test_c2_message_held_compares_the_ledger_by_sha(self):
         """C2: another message, an extra original or none is MESSAGE_NOT_HELD. Bug: counting rows only."""
@@ -192,13 +192,13 @@ class Fences(Base):
                     sock.connect(address)
             return attempt
         # Bug: a fence that waves loopback or local-socket relays through would let a stage send mail and still pass no_sends.
-        attempts = {"loopback smtp": (lambda: smtplib.SMTP("127.0.0.1", 25), "delta"),
-                    "loopback ipv6": (loopback(("::1", 25), socket.AF_INET6), "delta"),
-                    "unix relay": (loopback("/nonexistent/relay.sock", socket.AF_UNIX), "delta"),
+        attempts = {"loopback smtp": (lambda: smtplib.SMTP("127.0.0.1", 25), "adoption"),
+                    "loopback ipv6": (loopback(("::1", 25), socket.AF_INET6), "adoption"),
+                    "unix relay": (loopback("/nonexistent/relay.sock", socket.AF_UNIX), "adoption"),
                     "swallowed loopback": (lambda: swallowed("127.0.0.1"), "adoption"),
-                    "smtp": (lambda: smtplib.SMTP("mail.example.invalid", 25), "delta"),
-                    "name lookup": (lambda: socket.create_connection(("remote.example.invalid", 80), timeout=1), "delta"),
-                    "raw connect": (raw, "delta"), "notify": (lambda: run_orchestrator.cmd_notify_fallback(None), "delta"),
+                    "smtp": (lambda: smtplib.SMTP("mail.example.invalid", 25), "adoption"),
+                    "name lookup": (lambda: socket.create_connection(("remote.example.invalid", 80), timeout=1), "adoption"),
+                    "raw connect": (raw, "adoption"), "notify": (lambda: run_orchestrator.cmd_notify_fallback(None), "adoption"),
                     "swallowed": (swallowed, "adoption")}
         for label, (attempt, stage) in attempts.items():
             with self.subTest(label):
@@ -220,7 +220,7 @@ class Children(Base):
         self.assertEqual(result["codes"], [])
         events = [json.loads(line) for line in (sandbox / driver.CHILD_LOG).read_text().splitlines()]
         starts = [value for kind, value in events if kind == "start"]
-        self.assertGreaterEqual(len(starts), 3)  # delta, adoption and the control's adoption
+        self.assertGreaterEqual(len(starts), 2)  # adoption and the control's adoption
         self.assertTrue(all(argv[:3] == ["-B", "-m", "campaign_tool.records"] and "adopt-mail" in argv for argv in starts), starts)
         self.assertEqual([kind for kind, _ in events if kind != "start"], [])
         self.assertEqual(result["steps"][-1]["outputs"][0]["path"], driver.CHILD_LOG)

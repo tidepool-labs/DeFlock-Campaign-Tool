@@ -13,9 +13,8 @@ import sys
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from campaign_tool.records.run_report import load_schema, validate_run_report  # noqa: E402
+from campaign_tool.records.run_report import STAGE_ORDER, load_schema, validate_run_report  # noqa: E402
 
-STAGES = ("sync", "delta", "adoption", "portal", "extract", "digest_gates", "outputs")
 MAX_SILENT_HOURS = 36  # frozen; no flag changes it
 STUB_CODE, MAX_FILES, MAX_BYTES = "STUB_STAGE_BACKEND", 500, 1 << 20
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
@@ -65,7 +64,7 @@ def read_reports(directory):  # [(bytes, parsed-or-None)]; a missing directory g
 
 def classify(report, name):
     stage = next((s for s in report["stages"] if s["name"] == name), None)
-    if stage is None:  # a report of six stages has no delta and no digest_gates: nothing stopped there
+    if stage is None:  # only an earlier report has delta and digest_gates: nothing stopped there
         return "absent"
     if stage["status"] == "fail":
         return "failed"
@@ -126,11 +125,13 @@ def check(loaded, now, runs):
                                 ("invalid", "invalid-report", info), ("future", "report-from-future", info)):
         if tally[name]:
             add(target, ident, count=tally[name])
+    names = [s["name"] for s in scheduled[-1]["stages"]] if scheduled else STAGE_ORDER  # the newest report's own list
+    tally["stages"] = len(names) - 1  # without notify
     if len(scheduled) < runs:
         add(info, "insufficient-history")
     else:
         window = scheduled[-runs:]
-        for name in STAGES:
+        for name in names[:-1]:
             kinds = [classify(r, name) for r in window]
             if any(k in ("produced", "idle", "absent") for k in kinds):
                 continue
@@ -146,7 +147,7 @@ def render(alerts, info, tally, runs):
     return [f"stale | {a['id']} | {a['stage']} | kind={a['kind']} | runs={runs} | "
             f"last_produced {a['last_produced_run'] or 'never'} | action: {ACTIONS[a['kind']]}"
             for a in alerts + info] + [
-        f"stale | stages={len(STAGES)} alerts={len(alerts)} info={len(info)} runs_considered={runs} "
+        f"stale | stages={tally['stages']} alerts={len(alerts)} info={len(info)} runs_considered={runs} "
         f"excluded_manual={tally['manual']} excluded_test={tally['test']} invalid={tally['invalid']}"
         " | alerts are not a legal status; recorded counts only"]
 

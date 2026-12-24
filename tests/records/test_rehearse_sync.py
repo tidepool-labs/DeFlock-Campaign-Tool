@@ -86,9 +86,9 @@ class RehearseSyncTests(unittest.TestCase):
         empty_ok = sync_returning(lambda line, args: dict(line, status="ok", error_code=None)
                                   if line.get("error_code") == "SYNC_EXPORT_MISSING" else line)
 
-        def blind_delta(name, *args):
+        def blind_adoption(name, *args):
             status, code, detail = REAL_ADAPTER(name, *args)
-            return (status, code, dict(detail, counts=dict(detail["counts"], output=0))) if name == "delta" \
+            return (status, code, dict(detail, counts=dict(detail["counts"], output=0))) if name == "adoption" \
                 else (status, code, detail)
 
         cases = (
@@ -104,8 +104,8 @@ class RehearseSyncTests(unittest.TestCase):
              ["SYNC_COUNTS_UNEXPECTED"], "sync_fetches_receipts"),
             ("corrupt status hidden", patch.dict(run_stages.HANDLERS, sync=hides_status),
              ["UNREADABLE_STATUS_NOT_FLAGGED"], "unreadable_status_warns"),
-            ("delta does not see the fetched message", patch.object(e2e_proof, "_adapter", blind_delta),
-             ["DELTA_DID_NOT_SEE_FETCH"], "delta_sees_new_message"),
+            ("adoption does not save the fetched message", patch.object(e2e_proof, "_adapter", blind_adoption),
+             ["ADOPTION_DID_NOT_SAVE_FETCH"], "adoption_saves_new_message"),
         )
         for label, change, codes, step in cases:
             with self.subTest(label), change:

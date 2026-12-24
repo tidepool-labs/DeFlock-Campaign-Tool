@@ -632,10 +632,9 @@ class ComprehensionContractTests(unittest.TestCase):
         source = REPO / 'campaign_tool/records/run_stages.py'
         tree = ast.parse(source.read_text())
         stages = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'STAGES' for t in n.targets))
-        self.assertEqual(stages, ('sync', 'delta', 'adoption', 'portal', 'extract', 'digest_gates', 'outputs'))
+        self.assertEqual(stages, ('sync', 'adoption', 'portal', 'extract', 'outputs'))
         functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
         self.assertIn('stage_outputs', functions)
-        self.assertIn('stage_digest_gates', functions)
         self.assertNotIn('stage_comprehension', functions)
         self.assertEqual([a.arg for a in functions['stage_outputs'].args.args], ['args'])
 

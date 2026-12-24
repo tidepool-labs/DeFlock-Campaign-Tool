@@ -76,7 +76,7 @@ STAGES = {
     "5": Stage("Save + extract text", "extract", DOCUMENT_WARNINGS),
     "6": Stage("OCR", "extract", DOCUMENT_WARNINGS),
     "7": Stage("Catalogue / adoption", "adoption"),
-    "8": Stage("Digest gates", "digest_gates", ("GATE_REVIEW_REQUIRED",)),
+    # 8 was "Digest gates", a stage of the run until AGE-8517. Reports and evidence that name it still load.
     "9": Stage("Facts", "outputs", OUTPUT_WARNINGS + OVERWRITE),
     "10": Stage("Policy comparison", "outputs", OUTPUT_WARNINGS + OVERWRITE),
     "11": Stage("Gap proposals", "outputs", after("OUTPUTS_GAP_PROPOSALS_UNAVAILABLE"),

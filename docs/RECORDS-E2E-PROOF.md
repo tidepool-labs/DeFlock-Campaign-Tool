@@ -11,7 +11,7 @@ campaign_tool records e2e-proof --mail-store <dir of .eml> --nth 1 ...      # ne
 
 `--ocr` runs extract with local OCR (needs tesseract and poppler): stage timeout 600 s, page timeout 120 s, document
 budget 300 s, so one scanned page is not cut by the stage or document timeout. The report records `ocr: true`.
-`--with-adoption` also rehearses the real delta and adoption stages on a synthetic export (see below).
+`--with-adoption` also rehearses the real adoption stage on a synthetic export (see below).
 
 Exit 0 only when every stage passed and `manual_steps` is empty. `--out/<label>` must not exist yet.
 
@@ -79,9 +79,9 @@ credential-scan false positives without scanner exceptions. Nothing is sent, app
 
 ## Adoption rehearsal (`--with-adoption`)
 
-By default the replay starts after the live mailbox-side stages (sync, delta, adoption, portal), so the real adoption
+By default the replay starts after the live mailbox-side stages (sync, adoption, portal), so the real adoption
 path is never exercised. `--with-adoption` (sandbox only, as `--seed`; there is no config, account, mailbox or receipt
-argument) rehearses the two stages that need no mailbox:
+argument) rehearses the one of them that needs no mailbox:
 
 1. `adoption_setup` builds, under the replay's own `project/`, a synthetic mail-history export of the replayed
    message (`mail-history/objects/`, `mail-history/receipts/`: the exact EML bytes, its decoded attachments and their
@@ -91,26 +91,26 @@ argument) rehearses the two stages that need no mailbox:
    (account `owner@adoption.example.invalid`, folder `Sandbox.example.invalid/INBOX`, uidvalidity 1, uid 1); it is never
    taken from the message headers, a live mailbox, a setting or the environment. The config schema has no account or
    folder key, so those live only in the synthetic receipt. Everything is 0600 files in 0700 directories.
-2. `delta` then `adoption` run the real adapters unchanged (`--require-sandbox`; adoption with the generated config
-   and its normal pre-adoption backup). Their real status, code, counts and seconds appear in the stage table and in
-   the run report in place of the two `REPLAY_STARTS_AFTER_MAILBOX_SYNC` skips; `sync` and `portal` stay skipped.
+2. `adoption` runs the real adapter unchanged (`--require-sandbox`, with the generated config and its normal
+   pre-adoption backup). Its real status, code, counts and seconds appear in the stage table and in the run report in
+   place of the `REPLAY_STARTS_AFTER_MAILBOX_SYNC` skip; `sync` and `portal` stay skipped.
 3. `save_mail` becomes a checkpoint: it does not run `ingest_inbox`, it checks that the ledger now holds exactly the
    replayed message (else `SAVE_MAIL_NOT_ADOPTED`, for example when the real adopter set it aside as a coded gap) and
    opens the empty portal queue. A `seed`, if given, then runs against the genuinely adopted originals.
 
-Stage order: `arrival_trigger, adoption_setup, delta, adoption, save_mail, [seed], extract, ...`. The report gains
+Stage order: `arrival_trigger, adoption_setup, adoption, save_mail, [seed], extract, ...`. The report gains
 `"with_adoption": true` and a Markdown note that sync, portal transport, live credentials and owner approval were NOT
-rehearsed. A failing setup, delta or adoption leaves every later stage `not_run` and the proof FAIL with that stage's own
+rehearsed. A failing setup or adoption leaves every later stage `not_run` and the proof FAIL with that stage's own
 code as the manual step (a malformed generated config gives `ADOPTION_REFUSED`; `ADOPTION_BLOCKED` and the rest pass
 through unchanged). Without the flag nothing changes: no new stage, key, file or report byte.
 
 Refusals: the rehearsal writes only if the project is the replay's own `project` directory (not a symlink) holding an
 owner-only regular `.t12-sandbox-v1` marker with the exact text `e2e-proof sandbox` (otherwise `ADOPTION_NOT_SANDBOX`,
-checked again before each adapter, before anything is written). Existing generated files are reused only when
+checked again before the adapter, before anything is written). Existing generated files are reused only when
 byte-identical; a different, linked or non-owner-only file or directory, or an existing adoption disable marker, is
 refused (`ADOPTION_SETUP_REFUSED`) and never modified, repaired or pinned.
 
-Idempotence is the adapters' own: running delta and adoption again on the same sandbox with a new run id reports
+Idempotence is the adapter's own: running adoption again on the same sandbox with a new run id reports
 output 0 and skipped 1 and leaves one canonical message. The same `--label` still fails `OUT_EXISTS`; two fresh labels
 each adopt their own message.
 
@@ -123,11 +123,9 @@ owner approval or the wrapper deployment, reads no live config, and does not mak
 | --- | --- | --- |
 | arrival_trigger | an arrival stamp is seen and claimed as one batch | `runtime/arrival` |
 | adoption_setup (`--with-adoption`) | synthetic export and owner config written in the sandbox | `project/mail-history/objects`, `project/mail-history/receipts`, `project/.e2e-adoption-config.json` |
-| delta (`--with-adoption`) | the real delta adapter classifies the synthetic receipt | none |
 | adoption (`--with-adoption`) | the real adoption adapter adopts it once | `project/processing-v1/ledger.sqlite` |
 | save_mail | message and attachments saved to the ledger (with `--with-adoption`: verified as adopted) | `project/processing-v1/ledger.sqlite` |
 | extract | OCR/extract of every attachment | `project/processing-v1/extract` |
-| digest_gates | digest gates run | none |
 | outputs | inventory, classification, policy comparison, gap proposals, follow-up drafts, next steps | `project/run-outputs/<run>/outcomes/*.json`, `project/approvals` |
 | next_steps | social post, website diff and follow-up probe are queued (warns, not fails, if the message has no gap) | `project/approvals` |
 | telegram_text | summary text written to a file, never sent | `telegram-summary.txt`, `project/run-report.json`, `runtime/run-report.json`, `runtime/reports/<run>.json` |

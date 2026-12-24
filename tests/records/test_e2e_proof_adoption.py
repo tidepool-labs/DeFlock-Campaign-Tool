@@ -91,18 +91,17 @@ class AdoptionBase(unittest.TestCase):
 
 class RehearsalTests(AdoptionBase):
     @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
-    def test_fictional_reply_rehearses_real_delta_and_adoption(self):
+    def test_fictional_reply_rehearses_real_adoption(self):
         with mock.patch.object(records_run.Pipeline, "ingest_inbox", side_effect=AssertionError("ingest shortcut")):
             report = self.replay("one")
         self.assertEqual((report["result"], report["manual_steps"], report["unread"]), ("PASS", [], []), report["stages"])
         self.assertIs(report["with_adoption"], True)
         self.assertEqual([s["stage"] for s in report["stages"]], [
-            "arrival_trigger", "adoption_setup", "delta", "adoption", "save_mail", "extract", "digest_gates",
+            "arrival_trigger", "adoption_setup", "adoption", "save_mail", "extract",
             "outputs", "next_steps", "telegram_text", "console"])
-        for name in ("delta", "adoption"):
-            counts = stage(report, name)["detail"]["counts"]
-            self.assertEqual((stage(report, name)["status"], counts["input"], counts["output"], counts["failed"]),
-                             ("ok", 1, 1, 0), name)
+        counts = stage(report, "adoption")["detail"]["counts"]
+        self.assertEqual((stage(report, "adoption")["status"], counts["input"], counts["output"], counts["failed"]),
+                         ("ok", 1, 1, 0))
         self.assertEqual(stage(report, "save_mail")["detail"], {"failures": 0, "messages": 1})
         project = self.project("one")
         self.assertEqual((count(project, "mail_messages"), count(project, "originals"), count(project, "occurrences")),
@@ -122,11 +121,10 @@ class RehearsalTests(AdoptionBase):
         project = self.project("one")
         before = (count(project, "mail_messages"), count(project, "originals"), count(project, "occurrences"))
         timeline = e2e_proof.Timeline(self.sandbox("one"))
-        delta, adoption = e2e_proof._rehearse_adoption(project, SECOND_RUN, project / e2e_proof.ADOPTION_CONFIG, timeline)
-        for entry in (delta, adoption):
-            counts = entry["detail"]["counts"]
-            self.assertEqual((entry["status"], counts["input"], counts["output"], counts["skipped"], counts["failed"]),
-                             ("ok", 1, 0, 1, 0), entry["stage"])
+        entry = e2e_proof._rehearse_adoption(project, SECOND_RUN, project / e2e_proof.ADOPTION_CONFIG, timeline)
+        counts = entry["detail"]["counts"]
+        self.assertEqual((entry["status"], counts["input"], counts["output"], counts["skipped"], counts["failed"]),
+                         ("ok", 1, 0, 1, 0))
         self.assertEqual((count(project, "mail_messages"), count(project, "originals"), count(project, "occurrences")),
                          before)
         files = snapshot(self.sandbox("one") / "project" / "mail-history")
@@ -153,10 +151,10 @@ class RehearsalTests(AdoptionBase):
             with self.subTest(case=name), mock.patch.object(e2e_proof, "_adoption_config_bytes", return_value=body):
                 report = self.replay("bad-" + name, message=self.tmp / "m.eml")
                 self.assertEqual(report["result"], "FAIL")
-                self.assertEqual((stage(report, "delta")["status"], stage(report, "adoption")["status"],
-                                  stage(report, "adoption")["code"]), ("ok", "fail", "ADOPTION_REFUSED"))
+                self.assertEqual((stage(report, "adoption")["status"], stage(report, "adoption")["code"]),
+                                 ("fail", "ADOPTION_REFUSED"))
                 self.assertIn({"stage": "adoption", "why": "ADOPTION_REFUSED"}, report["manual_steps"])
-                for later in ("save_mail", "extract", "digest_gates", "outputs", "console"):
+                for later in ("save_mail", "extract", "outputs", "console"):
                     self.assertEqual(stage(report, later)["status"], "not_run", later)
                 self.assertEqual(count(self.project("bad-" + name), "mail_messages"), 0)
                 for name_ in ("proof-report.json", "proof-report.md"):
@@ -261,10 +259,8 @@ class SetupSafetyTests(AdoptionBase):
                 self.assertEqual(caught.exception.code, "ADOPTION_NOT_SANDBOX")
                 self.assertEqual(snapshot(root), before)
                 timeline = e2e_proof.Timeline(root)
-                delta, adoption = e2e_proof._rehearse_adoption(project, SECOND_RUN, project / e2e_proof.ADOPTION_CONFIG,
-                                                               timeline)
-                self.assertEqual((delta["status"], delta["code"], adoption["status"]),
-                                 ("fail", "ADOPTION_NOT_SANDBOX", "not_run"))
+                adoption = e2e_proof._rehearse_adoption(project, SECOND_RUN, project / e2e_proof.ADOPTION_CONFIG, timeline)
+                self.assertEqual((adoption["status"], adoption["code"]), ("fail", "ADOPTION_NOT_SANDBOX"))
                 self.assertEqual(snapshot(root), before)
         with self.subTest(case="wrong_owner"):
             root = self.tmp / "owner"
@@ -369,14 +365,14 @@ class ReportTests(AdoptionBase):
             out[label] = {p: self.normalise((base / p).read_text(), base) for p in paths}
             self.assertNotIn("with_adoption", report)
             self.assertEqual([s["stage"] for s in report["stages"]], [
-                "arrival_trigger", "save_mail", "extract", "digest_gates", "outputs", "next_steps", "telegram_text",
+                "arrival_trigger", "save_mail", "extract", "outputs", "next_steps", "telegram_text",
                 "console"])
             self.assertFalse((base / "project" / "mail-history").exists())
             self.assertFalse((base / "project" / e2e_proof.ADOPTION_CONFIG).exists())
             self.assertNotIn("adoption", out[label]["proof-report.md"].replace("not_run", ""))
             skipped = json.loads((base / "project" / "run-report.json").read_text())["stages"]
-            self.assertEqual([(s["name"], s["status"]) for s in skipped[:4]], [
-                ("sync", "skipped"), ("delta", "skipped"), ("adoption", "skipped"), ("portal", "skipped")])
+            self.assertEqual([(s["name"], s["status"]) for s in skipped[:3]], [
+                ("sync", "skipped"), ("adoption", "skipped"), ("portal", "skipped")])
         self.assertEqual(out["omitted"], out["false"])
 
     @staticmethod
@@ -411,15 +407,13 @@ class ReportTests(AdoptionBase):
                 self.assertNotIn(secret, text, (name, secret))
         stages = json.loads(shown["project/run-report.json"])["stages"]
         names = [s["name"] for s in stages]
-        self.assertEqual(names.count("delta"), 1)
         self.assertEqual(names.count("adoption"), 1)
         by_name = {s["name"]: s for s in stages}
         self.assertEqual([(by_name[n]["status"], by_name[n]["error_code"]) for n in ("sync", "portal")],
                          [("skipped", "REPLAY_STARTS_AFTER_MAILBOX_SYNC")] * 2)
-        self.assertEqual((by_name["delta"]["status"], by_name["delta"]["counts"]["output"]), ("ok", 1))
         self.assertEqual((by_name["adoption"]["status"], by_name["adoption"]["counts"]["output"]), ("ok", 1))
-        self.assertEqual(names[:4], ["sync", "delta", "adoption", "portal"])
-        self.assertIn("delta ok 1/1, adoption ok 1/1", shown["telegram-summary.txt"])
+        self.assertEqual(names[:3], ["sync", "adoption", "portal"])
+        self.assertIn("adoption ok 1/1", shown["telegram-summary.txt"])
         for entry in report["stages"]:
             for output in entry["outputs"]:
                 self.assertFalse(output.startswith("/"), output)
@@ -461,8 +455,8 @@ class SeedAndOcrTests(AdoptionBase):
             "@POLICY_PDF_SHA256@", hashlib.sha256(text_pdf()).hexdigest()))
         report = self.replay("seeded", seed=seed)
         self.assertEqual((report["result"], report["manual_steps"]), ("PASS", []), report["stages"])
-        self.assertEqual([s["stage"] for s in report["stages"]][:7], [
-            "arrival_trigger", "adoption_setup", "delta", "adoption", "save_mail", "seed", "extract"])
+        self.assertEqual([s["stage"] for s in report["stages"]][:6], [
+            "arrival_trigger", "adoption_setup", "adoption", "save_mail", "seed", "extract"])
         project = self.project("seeded")
         self.assertEqual(stage(report, "seed")["detail"]["joins"], count(project, "originals"))
         self.assertEqual(count(project, "joins"), count(project, "originals"))
@@ -474,7 +468,7 @@ class SeedAndOcrTests(AdoptionBase):
 
         def stage_(argv):
             seen.append(argv)
-            if argv[0] in ("delta", "adoption"):
+            if argv[0] == "adoption":
                 return real(argv)
             if argv[0] == "extract":
                 project, run_id = Path(argv[argv.index("--project") + 1]), argv[argv.index("--run-id") + 1]
@@ -484,13 +478,13 @@ class SeedAndOcrTests(AdoptionBase):
         with mock.patch.object(e2e_proof, "_stage", stage_):
             report = self.replay("ocr", message=self.tmp / "m.eml", ocr=True)
         self.assertTrue(report["ocr"])
-        self.assertEqual([a[0] for a in seen][:3], ["delta", "adoption", "extract"])
+        self.assertEqual([a[0] for a in seen][:2], ["adoption", "extract"])
         extract = next(a for a in seen if a[0] == "extract")
         self.assertEqual(extract[extract.index("--timeout") + 1], "600")
         self.assertEqual(extract[extract.index("--ocr-page-timeout") + 1], "120")
         self.assertEqual(extract[extract.index("--document-timeout") + 1], "300")
         self.assertIn("--ocr", extract)
-        # a setup that fails leaves seed, extract and every later stage not run, and runs neither adapter
+        # a setup that fails leaves seed, extract and every later stage not run, and runs no adapter
         seen.clear()
         with mock.patch.object(e2e_proof, "_stage", stage_), \
                 mock.patch.object(e2e_proof, "_prepare_adoption", side_effect=e2e_proof.ProofError("ADOPTION_SETUP_REFUSED")):
@@ -498,8 +492,8 @@ class SeedAndOcrTests(AdoptionBase):
         self.assertEqual(seen, [])
         self.assertEqual(report["result"], "FAIL")
         self.assertEqual([(s["stage"], s["status"]) for s in report["stages"]][1:], [
-            ("adoption_setup", "fail"), ("delta", "not_run"), ("adoption", "not_run"), ("save_mail", "not_run"),
-            ("seed", "not_run"), ("extract", "not_run"), ("digest_gates", "not_run"), ("outputs", "not_run"),
+            ("adoption_setup", "fail"), ("adoption", "not_run"), ("save_mail", "not_run"),
+            ("seed", "not_run"), ("extract", "not_run"), ("outputs", "not_run"),
             ("next_steps", "not_run"), ("telegram_text", "not_run"), ("console", "not_run")])
         self.assertIn({"stage": "adoption_setup", "why": "ADOPTION_SETUP_REFUSED"}, report["manual_steps"])
 

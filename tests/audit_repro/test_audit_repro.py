@@ -7,7 +7,6 @@ remain opt-in. Run all with:
 
     AUDIT_REPRO=1 python3 -B -m unittest tests.audit_repro.test_audit_repro -v
 """
-import argparse
 import io
 import os
 import sqlite3
@@ -126,27 +125,6 @@ class InboxSymlinkAbortsRun(unittest.TestCase):
             runs = pipeline._query("SELECT status, ended_at FROM runs WHERE run_id=?", ("mail-" + pipeline.run_id,))
             self.assertEqual([row["status"] for row in runs], ["completed_with_gaps"])
             self.assertIsNotNone(runs[0]["ended_at"])
-
-
-@unittest.skipUnless(ENABLED, "set AUDIT_REPRO=1 to run audit reproductions")
-class DigestGatesDropsInProgress(unittest.TestCase):
-    """Medium: in_progress gated slots vanish from the denominator and the stage says ok."""
-
-    def test_in_progress_is_not_ok(self):
-        from campaign_tool.records import run_stages as S
-        with tempfile.TemporaryDirectory() as tmp:
-            proc = Path(tmp) / "processing-v1"; proc.mkdir()
-            con = sqlite3.connect(proc / "ledger.sqlite")
-            con.execute("CREATE TABLE stage_state(original_sha256 TEXT, stage TEXT, status TEXT)")
-            con.execute("CREATE TABLE proposals(id TEXT)")
-            for i in range(3):
-                for st in ("catalog", "detect", "review", "compare", "privacy"):
-                    con.execute("INSERT INTO stage_state VALUES(?,?,?)",
-                                ("%064x" % i, st, "in_progress" if i == 2 else "done"))
-            con.commit(); con.close()
-            line, code = S.stage_digest_gates(argparse.Namespace(project=tmp))
-            self.assertEqual(line["counts"]["input"], 15)
-            self.assertNotEqual(line["status"], "ok")
 
 
 if __name__ == "__main__":

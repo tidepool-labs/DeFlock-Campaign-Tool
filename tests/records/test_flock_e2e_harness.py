@@ -152,7 +152,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(extract["status"], "warn")
         self.assertEqual(extract["error_code"], "EXTRACT_CORRUPT_PDF")
         self.assertEqual(extract["counts"], {"input": 3, "output": 2, "failed": 1, "skipped": 0})
-        self.assertEqual(self.stage(report, "digest_gates")["status"], "ok")
+        self.assertEqual(self.stage(report, "outputs")["status"], "ok")
         self.assertEqual(self.stage(report, "notify")["status"], "ok")
         self.assertEqual(report["new_data"]["pages"], 4)
         self.assertEqual(report["new_data"]["extracted_units"], 4)

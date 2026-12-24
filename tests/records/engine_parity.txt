@@ -646,18 +646,16 @@ run 1 report review_required_count 2
 run 1 report run_id "run_20260105T120000Z_00000001"
 run 1 report schema_version 1
 run 1 report stages 0 {"counts": {"failed": 0, "input": 2, "output": 2, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "sync", "status": "ok"}
-run 1 report stages 1 {"counts": {"failed": 0, "input": 2, "output": 2, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "delta", "outcomes": [{"code": "GAP_NONE", "count": 2}], "status": "ok"}
-run 1 report stages 2 {"counts": {"failed": 0, "input": 2, "output": 2, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "adoption", "outcomes": [{"code": "GAP_NONE", "count": 2}], "status": "ok"}
-run 1 report stages 3 {"counts": {"failed": 0, "input": 2, "output": 1, "skipped": 1}, "duration_seconds": "<duration_seconds>", "error_code": "PORTAL_HOST_REFUSED", "name": "portal", "status": "warn"}
-run 1 report stages 4 counts {"failed": 1, "input": 6, "output": 4, "skipped": 1}
-run 1 report stages 4 duration_seconds "<duration_seconds>"
-run 1 report stages 4 error_code "EXTRACT_DOCUMENT_FAILURES"
-run 1 report stages 4 name "extract"
-run 1 report stages 4 outcomes [{"code": "EXTRACTED", "count": 4}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
-run 1 report stages 4 status "warn"
-run 1 report stages 5 {"counts": {"failed": 0, "input": 30, "output": 0, "skipped": 30}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "status": "ok"}
-run 1 report stages 6 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
-run 1 report stages 7 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
+run 1 report stages 1 {"counts": {"failed": 0, "input": 2, "output": 2, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "adoption", "outcomes": [{"code": "GAP_NONE", "count": 2}], "status": "ok"}
+run 1 report stages 2 {"counts": {"failed": 0, "input": 2, "output": 1, "skipped": 1}, "duration_seconds": "<duration_seconds>", "error_code": "PORTAL_HOST_REFUSED", "name": "portal", "status": "warn"}
+run 1 report stages 3 counts {"failed": 1, "input": 6, "output": 4, "skipped": 1}
+run 1 report stages 3 duration_seconds "<duration_seconds>"
+run 1 report stages 3 error_code "EXTRACT_DOCUMENT_FAILURES"
+run 1 report stages 3 name "extract"
+run 1 report stages 3 outcomes [{"code": "EXTRACTED", "count": 4}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
+run 1 report stages 3 status "warn"
+run 1 report stages 4 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
+run 1 report stages 5 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
 run 1 report started_at "2026-01-05T12:00:00Z"
 run 1 rows agencies 0
 run 1 rows alerts 2
@@ -718,18 +716,16 @@ run 2 report review_required_count 2
 run 2 report run_id "run_20260106T120000Z_00000002"
 run 2 report schema_version 1
 run 2 report stages 0 {"counts": {"failed": 0, "input": 3, "output": 3, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "sync", "status": "ok"}
-run 2 report stages 1 {"counts": {"failed": 0, "input": 3, "output": 1, "skipped": 2}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "delta", "outcomes": [{"code": "GAP_NONE", "count": 3}], "status": "ok"}
-run 2 report stages 2 {"counts": {"failed": 0, "input": 3, "output": 1, "skipped": 2}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "adoption", "outcomes": [{"code": "GAP_NONE", "count": 3}], "status": "ok"}
-run 2 report stages 3 {"counts": {"failed": 0, "input": 2, "output": 0, "skipped": 1}, "duration_seconds": "<duration_seconds>", "error_code": "PORTAL_HOST_REFUSED", "name": "portal", "status": "warn"}
-run 2 report stages 4 counts {"failed": 1, "input": 3, "output": 1, "skipped": 1}
-run 2 report stages 4 duration_seconds "<duration_seconds>"
-run 2 report stages 4 error_code "EXTRACT_DOCUMENT_FAILURES"
-run 2 report stages 4 name "extract"
-run 2 report stages 4 outcomes [{"code": "EXTRACTED", "count": 1}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
-run 2 report stages 4 status "warn"
-run 2 report stages 5 {"counts": {"failed": 0, "input": 35, "output": 0, "skipped": 35}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "digest_gates", "status": "ok"}
-run 2 report stages 6 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
-run 2 report stages 7 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
+run 2 report stages 1 {"counts": {"failed": 0, "input": 3, "output": 1, "skipped": 2}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "adoption", "outcomes": [{"code": "GAP_NONE", "count": 3}], "status": "ok"}
+run 2 report stages 2 {"counts": {"failed": 0, "input": 2, "output": 0, "skipped": 1}, "duration_seconds": "<duration_seconds>", "error_code": "PORTAL_HOST_REFUSED", "name": "portal", "status": "warn"}
+run 2 report stages 3 counts {"failed": 1, "input": 3, "output": 1, "skipped": 1}
+run 2 report stages 3 duration_seconds "<duration_seconds>"
+run 2 report stages 3 error_code "EXTRACT_DOCUMENT_FAILURES"
+run 2 report stages 3 name "extract"
+run 2 report stages 3 outcomes [{"code": "EXTRACTED", "count": 1}, {"code": "AWAITING_OCR", "count": 1}, {"code": "CORRUPT_DOCUMENT", "count": 1}]
+run 2 report stages 3 status "warn"
+run 2 report stages 4 {"counts": {"failed": 0, "input": 1, "output": 1, "skipped": 0}, "duration_seconds": "<duration_seconds>", "error_code": null, "name": "outputs", "status": "ok"}
+run 2 report stages 5 {"counts": {"failed": 0, "input": 0, "output": 0, "skipped": 0}, "duration_seconds": null, "error_code": "NOTIFY_PENDING", "name": "notify", "status": "skipped"}
 run 2 report started_at "2026-01-05T12:00:00Z"
 run 2 rows agencies 0
 run 2 rows alerts 2

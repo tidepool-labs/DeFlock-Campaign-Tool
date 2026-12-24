@@ -61,7 +61,7 @@ EXIT_DOCKER_UNAVAILABLE = 75
 EXIT_COMPLETED = 0
 EXIT_COMPLETED_WITH_GAPS = 3
 
-STAGES = tuple(run_report.STAGE_ORDER)  # sync, delta, adoption, portal, extract, digest_gates, outputs, notify
+STAGES = tuple(run_report.STAGE_ORDER)  # sync, adoption, portal, extract, outputs, notify
 
 DEFAULT_SCENARIO = {
     "documents": ["doc-1", "doc-2", "doc-3"],
@@ -441,9 +441,6 @@ class Orchestrator:
                 skipped += 1
         return StageOutcome("sync", "ok", input=len(self.documents), output=new, skipped=skipped)
 
-    def _stage_delta(self, new_docs):
-        return StageOutcome("delta", "ok", input=new_docs, output=new_docs)
-
     def _stage_adoption(self):
         adopted = skipped = 0
         for receipt in self.receipts:
@@ -500,12 +497,8 @@ class Orchestrator:
                             error_code="EXTRACT_CORRUPT_PDF" if failed else None,
                             ), {"pages": pages, "units": units, "awaiting_ocr": skipped}
 
-    def _stage_digest_gates(self, extracted):
-        review_required = extracted  # every extracted unit still awaits independent review
-        return StageOutcome("digest_gates", "ok", input=extracted, output=extracted), review_required
-
-    def _stage_outputs(self, gated):
-        return StageOutcome("outputs", "ok", input=gated, output=gated)
+    def _stage_outputs(self, extracted):
+        return StageOutcome("outputs", "ok", input=extracted, output=extracted)
 
     # -- full run ---------------------------------------------------------- #
     def run(self) -> RunOutcome:
@@ -525,9 +518,6 @@ class Orchestrator:
         outcomes.append(sync)
         new_data["documents"] = sync.output
 
-        delta = self._stage_delta(sync.output)
-        outcomes.append(delta)
-
         adoption = self._stage_adoption()
         outcomes.append(adoption)
         new_data["request_status_changes"] = adoption.output
@@ -541,10 +531,9 @@ class Orchestrator:
         new_data["pages"] = extraction["pages"]
         new_data["extracted_units"] = extraction["units"]
 
-        gates, review_required = self._stage_digest_gates(extract.output)
-        outcomes.append(gates)
+        review_required = extract.output  # every extracted unit still awaits independent review
 
-        outputs = self._stage_outputs(gates.output)
+        outputs = self._stage_outputs(extract.output)
         outcomes.append(outputs)
 
         # Build a provisional, schema-valid report (notify optimistically "ok")

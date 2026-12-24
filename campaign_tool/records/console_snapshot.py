@@ -199,6 +199,73 @@ class Pinner:
         _need(found == files, "export_hash_mismatch")
 
 
+COPIED = ("placed", "found_existing")  # the copy lies in Drafts
+
+
+class Delivery:
+    """Was this letter sent, and is it in Drafts? The pages' one reader of both mail histories. A history that cannot be read
+    raises when it is asked: it never means "not sent". The letters of a list share ``seen``, so each is gone through once."""
+
+    def __init__(self, source, row, seen=None):
+        self._source, self._row, self._seen = source, row, {} if seen is None else seen
+
+    def _rows(self, history):
+        if history not in self._seen:
+            letters = {}
+            for entry in getattr(self._source, history)():
+                letters.setdefault(str(entry["queue_id"]), []).append(entry)
+                letters.setdefault(None, set()).update({"revision"} - set(entry))  # what some letter's row lacks
+            self._seen[history] = letters  # only when all of it was read
+        return self._seen[history].get(self._row["id"], [])
+
+    @property
+    def sent(self):  # "here", "mail" (from G's own mail program) or None, over all revisions
+        if any(r["state"] == "sent" for r in self._rows("send_results")):
+            return "here"
+        return "mail" if any(r.get("sent_from_mail") for r in self._rows("mail_drafts")) else None
+
+    @property
+    def doubt(self):  # "send" or "copy": an attempt with an unknown end, over all revisions; None once it was sent from here
+        sends = self._rows("send_results")
+        if any(r["state"] == "sent" for r in sends):
+            return None
+        if any(r["state"] not in ("failed", "refused") for r in sends):
+            return "send"
+        return "copy" if any(r.get("state") not in (*mail_drafts.STATES, "refused") for r in self._rows("mail_drafts")) else None
+
+    @property
+    def any_copy(self):
+        return any(r["state"] in COPIED for r in self._rows("mail_drafts"))
+
+    @property
+    def result(self):  # the last row about sending this very revision
+        return next((r for r in reversed(self._rows("send_results")) if r.get("revision") == self._row["revision"]), {})
+
+    @property
+    def copy(self):  # the last row about this very revision's copy; one without a revision or a state raises
+        rows = [(r["state"], r) for r in self._rows("mail_drafts") if r["revision"] == self._row["revision"]]
+        return rows[-1][1] if rows else {}
+
+    @property
+    def sure_copy(self):  # ``copy``, unless the row of any letter lacks its revision: then this history is broken, and it raises
+        self._rows("mail_drafts")
+        if self._seen["mail_drafts"].get(None):
+            raise KeyError("revision")
+        return self.copy
+
+
+def deliveries(source, rows):
+    """One Delivery per row; raises unless both histories can be read and say nothing odd about these letters."""
+    seen, _ = {}, (source.send_results(), source.mail_drafts())
+    found = [Delivery(source, row, seen) for row in rows]
+    for mail in found:
+        # A refusal logged before the letter was read has no revision. It cannot establish delivery, nor resolve an attempt.
+        sends = [r for r in mail._rows("send_results") if "revision" in r or r.get("state") != "refused"]
+        if any(type(r.get("revision")) is not int or not isinstance(r.get("state"), str) for r in sends + mail._rows("mail_drafts")):
+            raise ValueError("delivery_context_invalid")
+    return found
+
+
 class SnapshotSource:
     """What the pages ask, read from <pin.path>/console-model/*.json; one instance serves one request."""
     snapshot = True

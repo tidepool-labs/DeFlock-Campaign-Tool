@@ -29,31 +29,6 @@
    "on_fail": "stop"
   },
   {
-   "name": "delta",
-   "argv": [
-    "@DOCKER@",
-    "exec",
-    "-u",
-    "@CONTAINER_USER@",
-    "@CONTAINER@",
-    "env",
-    "PYTHONPATH=@CONTAINER_ENGINE_DIR@",
-    "@CONTAINER_PYTHON@",
-    "-B",
-    "-m",
-    "campaign_tool.records.run_stages",
-    "delta",
-    "--project",
-    "@CONTAINER_PROJECT_DIR_TEST@",
-    "--timeout",
-    "590",
-    "--run-id",
-    "{run_id}"
-   ],
-   "timeout_seconds": 600,
-   "on_fail": "stop"
-  },
-  {
    "name": "adoption",
    "argv": [
     "@DOCKER@",
@@ -134,31 +109,6 @@
     "120"
    ],
    "timeout_seconds": 600,
-   "on_fail": "stop"
-  },
-  {
-   "name": "digest_gates",
-   "argv": [
-    "@DOCKER@",
-    "exec",
-    "-u",
-    "@CONTAINER_USER@",
-    "@CONTAINER@",
-    "env",
-    "PYTHONPATH=@CONTAINER_ENGINE_DIR@",
-    "@CONTAINER_PYTHON@",
-    "-B",
-    "-m",
-    "campaign_tool.records.run_stages",
-    "digest_gates",
-    "--project",
-    "@CONTAINER_PROJECT_DIR_TEST@",
-    "--timeout",
-    "110",
-    "--run-id",
-    "{run_id}"
-   ],
-   "timeout_seconds": 120,
    "on_fail": "stop"
   },
   {

@@ -15,10 +15,10 @@ from campaign_tool import law
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = REPO_ROOT / "schemas" / "records-run-report-v1.json"
-STAGE_ORDER = ("sync", "delta", "adoption", "portal", "extract",
-               "digest_gates", "outputs", "notify")
-# A stored report has the stages the run writes, or the six without delta and digest_gates (AGE-8220). No other list.
-STAGE_ORDERS = (STAGE_ORDER, ("sync", "adoption", "portal", "extract", "outputs", "notify"))
+STAGE_ORDER = ("sync", "adoption", "portal", "extract", "outputs", "notify")
+# A stored report has the stages the run writes, or the eight it wrote until AGE-8517. No other list.
+EARLIER_ORDER = ("sync", "delta", "adoption", "portal", "extract", "digest_gates", "outputs", "notify")
+STAGE_ORDERS = (EARLIER_ORDER, STAGE_ORDER)
 
 
 def load_schema(path=None):
@@ -39,7 +39,7 @@ def check_outcomes(outcomes, counts, where="outcomes"):
         raise ValueError(f"{where}: outcome counts sum to {total}, counts.input is {counts['input']}")
 
 
-# DF1117L-05: delta/adoption stages record which coded adoption gaps held messages back in
+# DF1117L-05: adoption (and delta, in earlier reports) records which coded adoption gaps held messages back in
 # ``outcomes`` (report v1 shape unchanged). Rows are GA_<CODE> (accepted gap), GB_<CODE>
 # (blocking gap), GA_OTHER/GB_OTHER (overflow beyond MAX_GAP_CODES) and GAP_NONE (receipts
 # without a coded gap). A recorded [] is a measured zero-input stage; absent means unavailable.
@@ -209,9 +209,9 @@ def validate_run_report(report, schema=None):
 
     names = tuple(stage["name"] for stage in report["stages"])
     if names not in STAGE_ORDERS:
-        if len(names) < len(STAGE_ORDER):
-            raise ValueError(f"$.stages: fewer than minItems {len(STAGE_ORDER)} entries")
-        raise ValueError(f"$.stages: expected stage order {list(STAGE_ORDER)}, got {list(names)}")
+        if len(names) < len(EARLIER_ORDER):
+            raise ValueError(f"$.stages: fewer than minItems {len(EARLIER_ORDER)} entries")
+        raise ValueError(f"$.stages: expected stage order {list(EARLIER_ORDER)}, got {list(names)}")
     stages = dict(zip(names, report["stages"]))
     if "ocr" in report:
         check_ocr(report["ocr"])

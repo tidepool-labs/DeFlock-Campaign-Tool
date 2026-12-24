@@ -326,7 +326,7 @@ class MailSeenTests(unittest.TestCase):
             self.assertNotIn(private, text)
         report = run_report.validate_run_report(json.loads(text))
         self.assertFalse([s["name"] for s in report["stages"] if "mail_seen" in s and s["name"] != "adoption"])
-        return report["stages"][2]
+        return report["stages"][1]
 
     def test_the_run_report_lists_the_flagged_ids_and_names_their_undo_list(self):
         self.run_cli(FakeIMAP({41, 42}), "mark", "--apply")  # the backfill
