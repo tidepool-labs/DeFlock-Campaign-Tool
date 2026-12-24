@@ -3,6 +3,7 @@ import argparse
 import json
 import re
 import sys
+from operator import call
 
 from . import item_tiers, playbook
 from .outcomes import received_items, response_items, timeline
@@ -132,20 +133,20 @@ def _index(rows):
     return result
 
 
-def classify_run(project, run_id):
+def classify_run(project, run_id, ask=call):
     """Read only the selected run's timeline, ratings and original register scope."""
     if not isinstance(run_id, str) or timeline._RUN_ID.fullmatch(run_id) is None:
         raise ValueError("followup_state_run_id")
     root = received_items._safe_dir(project) / "run-outputs" / run_id
     outcomes = received_items._safe_dir(root / "outcomes")
-    report = _read(outcomes / "timeline.json")
+    report = ask(_read, outcomes / "timeline.json")
     if report.get("schema") != timeline.SCHEMA or report.get("run_id") != run_id:
         raise ValueError("followup_state_timeline")
     report_day = timeline._day(report.get("as_of"))
     if not isinstance(report.get("requests"), list) or report_day is None:
         raise ValueError("followup_state_timeline")
     try:
-        ratings = _read(outcomes / "response-items.json")
+        ratings = ask(_read, outcomes / "response-items.json")
     except FileNotFoundError:
         ratings = {"schema": response_items.SCHEMA, "run_id": run_id, "requests": []}
     if ratings.get("schema") != response_items.SCHEMA or ratings.get("run_id") != run_id:
@@ -153,7 +154,7 @@ def classify_run(project, run_id):
     by_items = _index(ratings["requests"])
     # Timeline omits asked/status on main; the register is their authoritative same-run source.
     try:
-        register = _read(root / "CURRENT-REQUEST-REGISTER.json")
+        register = response_items._parse(ask(response_items._read_bytes, root / "CURRENT-REQUEST-REGISTER.json"))
     except FileNotFoundError:
         register = {"requests": []}
     # Dated registers must declare the same canonical ISO day; legacy ones may omit it.

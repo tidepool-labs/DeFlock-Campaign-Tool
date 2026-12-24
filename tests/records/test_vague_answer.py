@@ -4,6 +4,7 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -81,6 +82,26 @@ class Journey(Base):
         self.assertEqual(fe.run(self.project, "r1", apply=True)["duplicate"], 1)  # replay: no second row
         self.assertEqual(len(self.queued()), 1)
         self.assertEqual(self.fake.calls, [])  # nothing placed or sent
+
+    def test_every_input_and_the_queue_are_read_once_before_the_first_letter(self):
+        """This letter asks every place: classifier, router, denial log (twice), case and engine."""
+        self.build()
+        fe.aq.add_draft(self.project, item_id="other", kind="first-request", agency_id="beta-pd", request_id="B-1",
+                        body="Draft", evidence={}, source_run_id="r1")
+        names = ("timeline.json", "response-items.json", "received-items.json", "CURRENT-REQUEST-REGISTER.json",
+                 "followup-settings.json", "queue.jsonl")
+        real, add, reads, first = os.open, fe.aq.add_draft, [], []
+
+        def opened(path, *args, **kwargs):
+            reads.append(os.path.basename(path))
+            return real(path, *args, **kwargs)
+
+        def letter(*args, **kwargs):
+            first.append({name: reads.count(name) for name in names})
+            return add(*args, **kwargs)
+        with mock.patch.object(os, "open", opened), mock.patch.object(fe.aq, "add_draft", letter):
+            self.assertEqual(fe.run(self.project, "r1", apply=True)["queued"], 1)
+        self.assertEqual(first, [dict.fromkeys(names, 1)])
 
     def test_denial_log_lifecycle_links_only_the_exact_same_run_draft(self):
         self.build()

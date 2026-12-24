@@ -354,19 +354,7 @@ def write_run_gap_proposals(project, run_id, *, jurisdiction="us-ca", scorer=Non
                     and target.read_bytes() == encoded):
                 raise OSError("gap_proposals_run_already_exists")
             return report
-        temporary = outcomes / ".gap-proposals.json.tmp"
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(encoded)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, target)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+        ri.put_outcome(target, encoded)
         return report
     except (ValueError, sqlite3.Error, LedgerBusy) as error:
         raise OSError("GAP_PROPOSALS_UNAVAILABLE") from error

@@ -265,9 +265,11 @@ RECHECKABLE = frozenset({"ocr_receipt_unverified", "source_acceptance_limit", "i
 # stage plan loads the policy (--workbook-policy), resolving its alert lets the next run parse it under the policy.
 RESOLVABLE = (ne.NOT_ACCEPTED, ne.WORKBOOK_HELD)
 # A hold named by one exact issue code, released by resolving its alert after an engine change to a workbook limit
-# or to the native reader (a large audit workbook the old reader failed on). A repeat failure holds it again.
+# or to the native reader (a large audit workbook the old reader failed on) or its libraries (``extraction_error``:
+# an AES PDF the reader raised on for want of a crypto library). A repeat failure holds it again.
 CODE_RECHECKABLE = {"workbook_package_bound": ne.WORKBOOK_HELD, "workbook_row_bound": ne.WORKBOOK_HELD,
-                    "workbook_output_bound": ne.WORKBOOK_HELD, "decoder_unavailable_or_failed": ne.CORRUPT}
+                    "workbook_output_bound": ne.WORKBOOK_HELD, "decoder_unavailable_or_failed": ne.CORRUPT,
+                    "extraction_error": ne.CORRUPT}
 MAX_PER_CALL = 25
 REPORT_MAX_AGE, REPORT_SKEW = 24 * 3600, 600  # a release with no run after it retries nothing
 
@@ -501,7 +503,8 @@ def release_main(argv):
                              "unsupported_complete_parser, "
                              "aggregate_evidence_bound or unlisted only); workbook_package_bound, "
                              "workbook_row_bound or workbook_output_bound after a workbook limit changes; "
-                             "decoder_unavailable_or_failed after the native reader changes")
+                             "decoder_unavailable_or_failed or extraction_error after the native reader or its "
+                             "libraries change")
     parser.add_argument("--apply", action="store_true",
                         help="write; needs --max, --receipt, --report and one runtime source")
     parser.add_argument("--max", type=int, help=f"release at most N documents (1..{MAX_PER_CALL})")

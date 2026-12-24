@@ -69,7 +69,7 @@ _MODULES = {
         records.ledger.reconcile records.ledger.store
         records.legacy_adoption records.original_store records.mail_arrival records.mail_poll records.mail_seen records.model_advice
         records.native_extract records.ocr_closure records.ocr_model_check records.ocr_review records.ocr_stage
-        records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.response_items records.outcomes.factsheets records.outcomes.gap_proposals records.outcomes.reading records.outcomes.register records.outcomes.timeline
+        records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.factsheets records.outcomes.reading records.outcomes.register records.outcomes.timeline
         records.outcomes.textstate records.outcomes.unmatched records.pipeline_health records.project_init records.portal.download records.portal.engine records.portal.ledger_adapter
         records.portal.store records.console_apply records.console_journal records.console_manual_events records.console_phone records.public_packets records.packet_changes records.packet_staging records.public_updates records.publish records.recovery.backup
         records.recovery.backup_v2 records.quiescence_audit records.records_backup records.daily_backup records.rehearsal_receipt
@@ -191,7 +191,7 @@ MODULE_FUNCTIONS = {
         '_write_private', 'main', 'transcribe_png_main'
     ),
     'records.outcomes.comparison': ('_publish_pair', '_stage_file',),
-    'records.outcomes.received_items': ('write_run_received_items',),
+    'records.outcomes.received_items': ('put_outcome',),  # private 0600 outcome files of this module, response_items and gap_proposals, which write only through it
     'records.outcomes.unmatched': ('append_link', 'write_run_unmatched',),  # private link audit (including actor) and unmatched metadata; listed unknown at runtime
     'records.outcomes.release_links': ('write_run_release_links',),
     'records.outcomes.link_evidence': ('main', 'write_new'),  # C1: one new 0600 --out report (O_EXCL, no follow); reads the queue and ledger snapshot read-only
@@ -202,9 +202,7 @@ MODULE_FUNCTIONS = {
     'records.analysis_packets': ('main',),  # appends one 0600 receipt line per packet and calls only public_packets.propose (a pending packet needs G's signed approval); sends nothing
     'records.finding_review': ('_locked_append', 'main',),  # one append-only hash-chained 0600 line per signed approve or reject in .analysis/finding-reviews.jsonl under the operator analysis root; sends and publishes nothing
     'records.outcomes.timeline': ('write_run_timeline',),
-    'records.outcomes.response_items': ('write_run_response_items',),
     'records.outcomes.factsheets': ('write_run_factsheets',),
-    'records.outcomes.gap_proposals': ('write_run_gap_proposals',),
     'records.outcomes.reading': ('main',),
     'records.outcomes.register': ('write_for_run',),
     'records.outcomes.textstate': ('write_run_textstate',),

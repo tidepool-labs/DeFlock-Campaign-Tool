@@ -6,6 +6,8 @@ import hashlib
 import json
 import re
 import sys
+from functools import cache
+from operator import call
 
 from . import approval_queue as aq, campaign_config, case_builder, followup_advisories, followup_clock, followup_drafter
 from . import ask_gate, followup_findings
@@ -76,30 +78,31 @@ def _identity(route, state, ratings, thread_id, vague=None):
 
 
 def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
-    # One load per invocation: the same descriptors serve the route and the case (never a second, different read).
+    # One load per invocation: the same inputs serve the route and the case (never a second, different read).
+    ask = cache(call)
     findings = None
     if analysis_root is not None:
-        findings = followup_findings.load_reviewed_contradictions(project, run_id, analysis_root)
-    routes = followup_route.route_run(project, run_id, findings=findings)
-    states = fs.classify_run(project, run_id)
+        findings = followup_findings.load_reviewed_contradictions(project, run_id, analysis_root, ask)
+    routes = followup_route.route_run(project, run_id, findings=findings, ask=ask)
+    states = ask(fs.classify_run, project, run_id, ask)
     if as_of is not None and as_of != states["as_of"]:
         raise ValueError("followup_engine_as_of_stale")
     project = received_items._safe_dir(project)
     root = project / "run-outputs" / run_id / "outcomes"
-    requests = fs._index(fs._read(root / "timeline.json")["requests"])
-    ratings = fs._read(root / "response-items.json")
+    requests = fs._index(ask(fs._read, root / "timeline.json")["requests"])
+    ratings = ask(fs._read, root / "response-items.json")
     if ratings.get("schema") != fs.response_items.SCHEMA or ratings.get("run_id") != run_id:
         raise ValueError("followup_engine_ratings_stale")
     by_items, by_state = fs._index(ratings["requests"]), fs._index(states["requests"])
     try:
-        received = fs._read(root / "received-items.json")
+        received = ask(fs._read, root / "received-items.json")
     except FileNotFoundError:
         received = {"schema": received_items.SCHEMA, "run_id": run_id, "items": []}
     if received.get("schema") != received_items.SCHEMA or received.get("run_id") != run_id:
         raise ValueError("followup_engine_received_stale")
-    settings = followup_clock.load_settings(project)
+    settings = ask(followup_clock.load_settings, project)
     signoff = None  # read only when a letter is drafted; an invalid campaign.json then refuses, never defaults
-    existing = {r["id"] for r in aq.load_queue(project)}
+    existing = {r["id"] for r in ask(aq.load_queue, project)}
     summary = dict(queued=0, would_queue=0, autonomy_off=0, duplicate=0, no_open_asks=0,
                    provenance_unresolved=0, by_pattern=Counter(), by_handled_by=Counter(),
                    manual_reasons=Counter(), manual=[])
@@ -126,7 +129,7 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
             summary["manual"].append(dict(agency_id=key[0], request_id=key[1], reason=reason, unreconciled=[]))
             continue
         state, items = by_state[key], by_items[key]
-        vague = case_builder.vague_context(project, run_id, route) if route["pattern"] == "vague_answer" else None
+        vague = case_builder.vague_context(project, run_id, route, ask) if route["pattern"] == "vague_answer" else None
         ident = _identity(route, state, items, thread_id, vague)
         qid = aq.draft_id(ident, KIND)
         if qid in existing:
@@ -176,8 +179,8 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
         existing.add(qid)
     for draft in planned:
         if apply:
-            aq.add_draft(project, **draft)
-            summary["queued"] += 1
+            added = aq.add_draft(project, **draft, new_only=True)  # another run may have queued it since we read
+            summary["queued" if added else "duplicate"] += 1
         else:
             summary["would_queue"] += 1
     return summary
