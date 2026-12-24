@@ -6,7 +6,7 @@ second, independent regression suite written against the documented command
 interface (module function ``adopt`` plus the ``records adopt-mail`` CLI entry).
 They share no fixture code or assertions with the implementation worker's
 ``test_mail_adoption.py``; the only shared surface is the engine's public
-adapters (``mail_delta``, ``eml_export``, ``CanonicalMailBackend`` via the
+adapters (``mail_delta``, ``eml_export``, ``original_store.Store`` via the
 command) and the synthetic legacy export shape those adapters already define.
 
 Everything here is synthetic: no live mailbox, no private records, no

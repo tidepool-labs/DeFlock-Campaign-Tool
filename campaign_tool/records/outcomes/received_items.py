@@ -163,7 +163,7 @@ def _receipt_internaldate(processing, evidence):
 
 def _mail_key(source_ref):
     """The mailbox occurrence (account, folder, uidvalidity, uid) a verified mail occurrence's source_ref names, or
-    None. canonical_mail writes the same four values into the occurrence and its mail_messages row."""
+    None. original_store writes the same four values into the occurrence and its mail_messages row."""
     try:
         ref = json.loads(source_ref)
         key = (ref["account"], ref["folder"], ref["uidvalidity"], ref["uid"])

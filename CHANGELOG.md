@@ -5,6 +5,10 @@
 - The console has a button "Send this letter", which sends an approved letter 30 minutes after the tap, with Cancel until then.
   It is switched off: without the file `SEND-ON` no page shows it and no tap is taken. Changed for everybody: after
   "Turn down" the letter's page says so and offers no approval; the sentences that said the console never sends anything are gone.
+- The older programs that saved mail leave: `python -m campaign_tool.records.runner` and
+  `python -m campaign_tool.records.intake.mail_delta` end. `records adopt-mail` saves an export, one receipt or many;
+  `campaign_tool.records.run_orchestrator`, started by `run-records.sh`, does the daily run. Saved mail stays as it is.
+  A `runner.sqlite` that the first one left is read by nothing.
 - Mail and dropped documents are saved by one step (`records.original_store.Store`). New mail gets no rows in
   `intake/intake.sqlite`, which keeps the quarantine list, and the folders `native-items` and `native-streams` are not
   made any more. Rows, ids, receipts and stored files in the ledger and in `intake/blobs/` are the same as before.
