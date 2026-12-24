@@ -68,6 +68,11 @@ class LetterDelivery(unittest.TestCase):
         refused = {"queue_id": "q", "state": "refused"}  # refused before the letter was read: no version, and nothing went out
         self.assertEqual(home(source([refused], [entry("placed")])), 1)
 
+    def test_a_copy_with_an_unknown_end_is_not_offered(self):
+        histories = source([], [entry("moved", 1), entry("placed")])
+        self.assertEqual((console_review.delivery_context(histories, LETTER), home(histories)), (
+            (False, "We cannot tell what happened to the copy in your mailbox. Check it before you change this draft."), 0))
+
     def test_a_history_that_broke_off_is_not_taken_for_a_whole_one(self):
         mail = console_snapshot.Delivery(source([entry("sent"), {}]), LETTER)
         for _ in range(2):
