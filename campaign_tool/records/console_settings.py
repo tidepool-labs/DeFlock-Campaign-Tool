@@ -69,7 +69,8 @@ def _drafts_text(source):
     # settings can fail after a copy went there, so a later failed try is said too.
     try:
         rows = source.mail_drafts()
-        placed = [row["at"] for row in rows if row.get("state") in ("placed", "found_existing")]
+        placed = [row["at"] for row in rows if row.get("state") in ("placed", "found_existing")
+                  and row.get("folder") != "Sent"]  # there lies the copy of a letter that letter_send.py sent
         failed = [row.get("at") for row in rows if row.get("state") == "failed"]
     except (mail_drafts.MailDraftError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return ("Approved letters are not put in your email Drafts right after you approve. We could not read "
@@ -107,8 +108,9 @@ def render(source):
     switch_rows, switch_tech = _switches(source)
     out = [console_layout.start('Settings', 'Settings', task=True, page_style=STYLE),
            '<h1>Settings</h1><p class="purpose">%s</p>' % esc(PURPOSE),
-           '<section class="task"><h2>Right now</h2><p role="status">Sending is not set up. Nothing can be sent from '
-           'here.</p></section>',
+           '<section class="task"><h2>Right now</h2><p role="status">%s</p></section>' % (
+               {"live": "Sending: on", "test": "Sending: test"}.get(source.sending)
+               or "Sending is not set up. Nothing can be sent from here."),
            '<section class="task-list settings"><h2>Sending</h2>%s</section>' % _tech(
                'Send settings file: not given to the console.'),
            '<section class="task-list settings"><h2>Your approvals</h2><p>%s</p></section>' % esc(

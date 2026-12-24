@@ -3,7 +3,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, quote as urlquote
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, ask_ledger, console_board, console_layout, console_review, mail_drafts, mail_send
+from . import approval_queue, ask_ledger, console_board, console_layout, console_review, letter_send, mail_drafts, mail_send
 from .ask_gate import MAIL as MAIL_KINDS
 from .outcomes.reading import esc
 
@@ -20,20 +20,19 @@ GUIDE = ('<div class="approve-guide" id="approve-guide"><p><strong>How to send t
          '<li>Later, once the system has checked your approval, reopen this same letter (Draft history lists it). '
          'If it is in your mail app’s Drafts, send that copy. If not, copy the approved letter from that page. '
          'Press Send in your mail app once.</li></ol>'
-         '<p>Nothing is ever sent from this console.</p>'
          '<p><a href="#draft-editor">Read and edit</a> <a href="#phone-approval">Approve</a></p></div>')
 def send_yourself():
     """Manual handoff only: do not start a new thread or copy addressing into a compose link."""
     return ('<section class="draft" id="send-yourself"><h2>Send it from your mail app</h2>'
             '<p>Copy the approved letter exactly. In your mail app, check who it goes to, the subject, the email '
-            'thread and any attachments. If anything is missing, find it out before you send. Then press Send once. '
-            'Nothing is sent from this console.</p>'
+            'thread and any attachments. If anything is missing, find it out before you send. Then press Send once.</p>'
             '<p><a class="send-yourself" href="#approved-message">Go to the approved letter</a></p></section>')
 
 
 def _awaiting(row):
     return (row['kind'] in MAIL_KINDS and row['status'] == 'pending'
-            and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED)
+            and not row.get('approval_unverified') and row.get('pending_apply') not in RECORDED
+            and letter_send.undecided(row))
 
 
 REPLACED_ONLY = 'held-letters replaced-only'  # held_note's box when later letters replaced every draft that waits
@@ -130,6 +129,15 @@ def saved_note(rows, held=None, offices=None, skip=None):
             '<ul class="named">%s</ul></section>' % (esc(SAVED_HEAD), esc(head), ''.join(items)))
 
 
+def letters_note(rows, offices=None, skip=None):
+    """The letters on their way after "Send this letter", and those of them that need a look, each with its first sentence."""
+    items = ['<li><a href="/review?id=%s">%s</a>: %s</li>' % (
+        esc(r['id']), esc((offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])), esc(r['letter']['short']))
+        for r in rows if r['id'] != skip and r.get('letter') and r['letter']['state'] in ('waiting', 'sending', 'not_sent', 'unknown')]
+    return ('<section class="approved-waiting" role="status"><h2>Sending</h2><ul class="named">%s</ul></section>' % ''.join(items)
+            if items else '')
+
+
 def pending(rows, model, today):
     """Exact agency/request match; unknown deadlines do not outrank known overdue ones."""
     from . import console_home
@@ -175,6 +183,8 @@ def inbound(row, model, *, source=None):
 
 
 def receipt(source, row, office=None):
+    if row.get('letter') and row['letter']['words']:
+        return row['letter']['words']
     if row.get('approval_unverified') == 'untrusted':  # its check ran and failed, so never call it G's approval
         return 'An approval is on record, but we could not confirm it came from you, so it was not used.'
     if row.get('approval_unverified'):  # not verified at all: its origin is unknown
@@ -232,8 +242,10 @@ def serve(handler):
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))
             # The page below shows the next letter, so the guide's "this same letter" is not the one just approved.
-            note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter you just '
-                    'approved</a></p>' % (esc(receipt(source, rows[ident], office)), esc(ident)))
+            letter = rows[ident].get('letter')
+            note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter%s</a></p>' % (
+                esc(receipt(source, rows[ident], office)), esc(ident), '' if letter else ' you just approved'))
+        note += letters_note(rows.values(), model['mail_offices'], ident if field == 'done' else None)
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
         blocked = held_note(rows.values(), queue, model.get('held_mail'), model.get('mail_offices'))
         saved = saved_note(rows.values(), model.get('held_mail'), model.get('mail_offices'),

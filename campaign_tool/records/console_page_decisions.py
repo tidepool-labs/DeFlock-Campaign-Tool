@@ -10,7 +10,7 @@ from datetime import datetime
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from . import approval_queue as aq, console_export, console_journal, console_layout, console_snapshot
+from . import approval_queue as aq, console_export, console_journal, console_layout, console_snapshot, letter_send
 from .console_layout import esc
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -49,6 +49,8 @@ ACTIONS = {
     "ocr_confirm": ("Confirm a scanned page", "Scanned page", "/ocr-review"),
     "ocr_reject": ("Reject a scanned page", "Scanned page", "/ocr-review"),
     "ocr_correct": ("Correct a scanned page", "Scanned page", "/ocr-review"),
+    letter_send.SEND: ("Send a letter", "Letter", "/review"),
+    letter_send.END: ("Cancel sending", "Letter", "/review"),
     console_journal.REDACTION_ACTION: ("Sign off on hidden text", "Hidden text", "/redactions"),
 }
 # An action this page has no words for yet: never shown by its code (the journal's action is not echoed).
@@ -61,7 +63,7 @@ MODEL_WORDS = {"LINK": "The computer suggested a request for an email",
                "NONE": "The computer found no request for an email"}
 MATCHED = "The computer matched an email to a request"
 # AGE-3184: a row that stands for several decisions (see _grouped) names its items in the plural and drops "a".
-PLURAL = {"Draft": "drafts", "Packet": "packets", "Finding review": "finding reviews", "Public update": "public updates",
+PLURAL = {"Draft": "drafts", "Letter": "letters", "Packet": "packets", "Finding review": "finding reviews", "Public update": "public updates",
           "Email": "emails", "Scanned page": "scanned pages"}
 GROUP_WHAT = {"The computer confirmed a scanned page": "The computer confirmed scanned pages",
               "The computer corrected a scanned page": "The computer corrected scanned pages",
@@ -237,6 +239,14 @@ def _closed_drafts(pin):
         return {}
 
 
+def _letters(source):
+    """{queue id: what became of the letter} in the words of its own page."""
+    try:
+        return {row["id"]: row["letter"]["short"] or APPLIED for row in source.queue_rows() if row.get("letter")}
+    except (OSError, ValueError, KeyError, TypeError, aq.ApprovalQueueError):
+        return {}
+
+
 def _task(lines, evidence):
     """The one box: refused decisions first (one button to the first one), else what is waiting or not known.
     "All done" only when every decision took effect. A refusal G later made again, and which then took effect
@@ -281,6 +291,8 @@ def _task(lines, evidence):
                 "1 decision was" if len(closed) == 1 else "%d decisions were" % len(closed),
                 "the draft was" if len(closed) == 1 else "those drafts were", words))
         return '<section class="task"><h2>All done</h2><p>%s</p></section>' % esc(" ".join(text))
+    if any(line[0] == ACTIONS[letter_send.SEND][0] and line[2] != APPLIED for line in lines):
+        return '<section class="task"><h2>Letters</h2><p>The list says what became of each letter you tapped to send.</p></section>'
     return '<section class="task"><h2>All done</h2><p>Every decision you made here has taken effect.</p></section>'
 
 
@@ -305,7 +317,8 @@ def serve(handler):
     try:
         records = []
         for position, entry in enumerate(console_journal.read(directory)):  # oldest first: the append order
-            if entry["source_project_id"] == pin.source_project_id:
+            if entry["source_project_id"] == pin.source_project_id and not (
+                    entry.get("action") in console_journal.LETTER_ACTIONS and entry["actor"] == "sender"):  # not a decision of his
                 at = _timestamp(entry.get("at"))
                 records.append((at, position, entry["entry_id"], at.astimezone(PACIFIC), entry))
         records.sort(key=lambda record: record[:2], reverse=True)
@@ -319,6 +332,7 @@ def serve(handler):
         cutoff = None
     evidence = _read_outcomes(pin) if cutoff is not None else None
     closed = _closed_drafts(pin)
+    letters = _letters(handler.options["source"])
     technical = "Outcomes unavailable. This export does not have readable decision results." if evidence is None else ""
     if not records:
         return send(200, _page('<section class="task"><h2>Nothing yet</h2><p>You have not made any decisions here yet.'
@@ -328,7 +342,8 @@ def serve(handler):
         # newest first: `done` holds (item, action) -> the latest time a decision carried it out. Only a decision
         # recorded at a later second settles a refusal: times are kept to the second, so a tie proves nothing.
         what, item, link, detail, kind = _item(entry)
-        status = _status(at, cutoff, ident, evidence)
+        status = (_status(at, cutoff, ident, evidence) if entry.get("action") not in console_journal.LETTER_ACTIONS else
+                  letters.pop(entry["target_id"], APPLIED) if entry["action"] == letter_send.SEND else APPLIED)  # the newest tap
         if status == APPLIED and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
             what, status = MATCHED, "Matched automatically"
         target = entry.get("target_id") if isinstance(entry.get("target_id"), str) and entry.get("target_id") else None

@@ -4,7 +4,7 @@ import urllib.parse
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, console_followups, console_journal, console_layout, console_phone, draft_templates, mail_drafts, mail_preview, mail_send
+from . import approval_queue, console_followups, console_journal, console_layout, console_phone, draft_templates, letter_send, mail_drafts, mail_preview, mail_send
 from .outcomes.reading import esc
 from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clock
 
@@ -210,13 +210,13 @@ NOT_SENT = "Sending is not set up on this console."
 UNRESOLVED = "We cannot tell if it went out. Do not send it again or change it until someone checks what happened."
 
 
-def approval_label(row):
+def approval_label(row, sending=None):
     if row["kind"] in draft_templates.REVIEW_COPY_KINDS:
         return "Approve this copy. Nothing is posted, sent or published."
     if row["kind"] in draft_templates.NEXT_STEP_KINDS:
         return "Approve. Nothing is posted or sent."
     # AGE-3184: the button says what happens and why it is not sent, in words.
-    return "Approve. It is not sent. " + NOT_SENT
+    return "Approve. It is not sent." + ("" if sending else " " + NOT_SENT)
 
 
 def approval_status(row, source, delivery_block=None):
@@ -243,7 +243,7 @@ def approval_status(row, source, delivery_block=None):
             placement.get("code") or placement.get("state") or "not placed").lower())
     # AGE-3184 census 12-16: "Approved, not sent. Sending is off: Sending is not set up on this console." said
     # sending twice and left out the one thing G can use: the copy is in his Drafts folder.
-    return esc("Approved, not sent. A copy went to your Drafts folder. " + NOT_SENT)
+    return esc("Approved, not sent. A copy went to your Drafts folder." + ("" if getattr(source, "sending", None) else " " + NOT_SENT))
 
 
 def _tech(pairs):
@@ -495,6 +495,8 @@ def saved_status(row, status):
         return status
     if note.startswith("not applied"):
         return status + esc(" " + console_layout.not_used(note))
+    if note == "pending apply: reject" and row["kind"] in ask_gate.MAIL:
+        return esc("You turned this letter down. " + SAVED_WAITING)
     from .console_page_approve import _saved
     if _saved(row):
         return esc(APPROVED_WAITING)
@@ -775,6 +777,26 @@ def approval_queue_line(row, choice):
         return None
 
 
+def letter_form(token, row, action, button, line="", seen=()):
+    """One tap on a letter: "Approve this letter" and, with the same fields, the two taps of the button."""
+    from . import admin_panel as ap
+
+    return ('<form class="correspondence-editor" method="post" action="%s">'
+            '<input type="hidden" name="csrf_token" value="%s">'
+            '<input type="hidden" name="id" value="%s">%s'
+            '<input type="hidden" name="body" value="%s">%s'
+            '<button type="submit"%s>%s</button>%s</form>' % (
+                action, esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"]),
+                "".join('<input type="hidden" name="%s" value="%s">' % (name, esc(seen[name])) for name in seen),
+                ' style="width:100%"' if row.get("letter") else "", button, "<p>%s</p>" % line if line else ""))
+
+
+def copy_box(row):
+    """The text to copy. It never shares the editable field, which may contain an unsigned change."""
+    return ('<p><label for="approved-message">Approved message body</label>'
+            '<textarea id="approved-message" rows="12" readonly>\n%s</textarea></p>' % esc(row["body"]))
+
+
 def render(project, row, history, preview, token, payload, *, run_id, source, refusal=None,
            journal=False, context=None, pending_rows=(), phone="", queue_header=None,
            review_model=None, today=None, click_available=False):
@@ -803,7 +825,9 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         # AGE-3184 census 12-16: the heading was the email subject, which the To/Subject lines under the letter say
         # again word for word. The heading says what the page is (a letter, to whom); the subject is said once.
         title = ("Follow-up to " if kind else "Letter to ") + agency
-    pending = row["status"] == "pending"
+    letter = row.get("letter") or {}  # what the button says and offers here (letter_send.views)
+    free = letter_send.undecided(row)
+    pending = row["status"] == "pending" and free
     unverified = row.get("approval_unverified")
     decisions = pending and not unverified and ask_gate.eligible(prior, row) and payload is not None
     unsent, delivery = delivery_context(source, row) if row["status"] == "approved" or unverified else (True, "")
@@ -821,17 +845,23 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         status = esc(delivery)
     if unverified:
         status = esc("An approval is on record, but it cannot be checked now. This is not a new draft.")
+    if letter.get("words"):
+        status, delivery = esc(letter["words"]), ""
     message, field_name, typed = refusal or (None, None, None)
     # AGE-3184 live census 12-18 (390 px): "Waiting for you." stood over the letter; the one button G presses is under
     # it. When that button is on the page, the status line says what to do.
-    one_tap = simple and decisions and journal and click_available and not row.get("edit_pending")
+    one_tap = (simple and decisions and journal and click_available and not row.get("edit_pending")
+               and not str(row.get("pending_apply")).startswith("pending"))  # a saved choice comes first
     if one_tap and status == esc("Waiting for you."):
         status = esc(READ_THEN_APPROVE)
-    revise = row["status"] == "approved" and unsent
+    revise = row["status"] == "approved" and unsent and free
     editable = journal and unsent and (pending or revise)  # a read-only export (no journal) renders no form
     edit_link = ('<a class="draft-editor-link" href="#draft-editor">%s</a>' % (
         "Revise draft" if revise else "Edit draft")) if editable else ""
-    out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (esc(title), saved_status(row, status)) + saved_tech(row)]
+    out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (
+        esc(title), status if letter.get("words") else saved_status(row, status)) + saved_tech(row)]
+    if click_available and letter.get("cancel"):
+        out.append(letter_form(token, row, "/review/cancel-send", "Cancel"))
     # AGE-3184 one journey (G 12-14: "The email i need to read ... and a big save and approve button"; census 12-16:
     # on a phone the Approve button sat 1,363 px below the letter's end, past the office's history and the message
     # dates). Who it goes to, any warning and the button are built once here; for a letter shown beside its history
@@ -845,19 +875,20 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
             visible_warnings.append('The body contains header lines; check the actual headers shown above.')
         if visible_warnings:
             act += '<p role="alert">%s</p>' % esc('; '.join(visible_warnings))
+        if click_available and letter.get("send"):
+            act += letter_form(token, row, "/review/send", *(
+                ("Send a test", "It goes only to your test address. The agency gets nothing.") if letter["send"]["mode"] == "test" else
+                ("Send this letter", "It goes out 30 minutes after you tap. You can cancel until then.")), letter["send"])
+        if letter.get("copy"):  # after "we cannot tell" the box alone: the words above say when to use it
+            act += ("" if letter["state"] == "unknown" else send_yourself()) + copy_box(row)
         if one_tap:
             # AGE-3184 census of main 6678b5a6 (12-18, throwaway copy, GET only): on the Approve page itself the line
             # under the button said "The Approve page then says whether it got there." The click comes back to Approve
             # (admin_panel.after_approve), so there it says "This page".
             back = "This page" if queue_header is not None else "The Approve page"
-            act += ('<form class="correspondence-editor" method="post" action="/approvals/edit-click-approve">'
-                    '<input type="hidden" name="csrf_token" value="%s">'
-                    '<input type="hidden" name="id" value="%s">%s'
-                    '<input type="hidden" name="body" value="%s">'
-                    '<button type="submit">Approve this letter</button>'
-                    '<p>Approving is for your mail Drafts only. Nothing is sent. %s then says '
-                    'whether it got there.</p></form>' %
-                    (esc(token), esc(row["id"]), ap.revision_field(row), esc(row["body"]), back))
+            act += letter_form(token, row, "/approvals/edit-click-approve",
+                               "Approve only, I send it myself" if letter.get("send") else "Approve this letter",
+                               "Approving is for your mail Drafts only. Nothing is sent. %s then says whether it got there." % back)
         elif decisions and not click_available:
             act += '<p>Sign in first to approve with one tap.</p>'
     beside_shown = False  # the letter is already on the page, beside the office's history
@@ -928,7 +959,8 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         proof = row.get("approval_evidence") or {}
         tech = [("Project", source.pin.source_project_id), ("Records update", source.pin.exported_at)]
         if proof.get("click"):
-            out.append("<p>Approved for Drafts placement, not sent. Send it yourself from Drafts.</p>")
+            if unsent and not proof.get("send"):
+                out.append("<p>Approved for Drafts placement, not sent. Send it yourself from Drafts.</p>")
             tech = []
         elif proof.get("payload_sha256"):  # AGE-746: a letter approved for Drafts on G's chat approval
             out.append("<p>Approved for the Drafts folder by %s on G's chat approval, with no separate signature. "
@@ -945,15 +977,13 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         if tech:
             out.append(_tech(tech))
     # The journal can know about a revision before the served export does.
-    manual_handoff = (row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
+    manual_handoff = (not letter and row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
                       and not row.get("edit_pending")
                       and not any(r["queue_id"] == row["id"] and r["state"] in ("placed", "found_existing")
                                   for r in source.mail_drafts()))
     if manual_handoff:
         out.append(send_yourself())
-        # This copy never shares the editable field, which may contain an unsigned change.
-        out.append('<p><label for="approved-message">Approved message body</label>'
-                   '<textarea id="approved-message" rows="12" readonly>\n%s</textarea></p>' % esc(row["body"]))
+        out.append(copy_box(row))
     copies = [r for r in source.mail_drafts() if (r["queue_id"], r["revision"]) == (row["id"], row["revision"])
               ] if revise else []
     if copies and copies[-1]["state"] in ("placed", "found_existing") and copies[-1].get("message_id"):
@@ -1104,7 +1134,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
             out.append("<p>%s</p>" % esc(console_journal.NOTE))
         out.append("<p>Approving does not send or publish anything.%s</p>" % (
             " It decides this copy only." if copy else " Check Drafts after you approve." if in_queue else ""))
-        approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row)
+        approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row, source.sending)
         out.append('<label for="signature">Your signature over the words in "Text to sign"</label>'
                    '<textarea id="signature" name="signature">%s</textarea>'
                    '<button type="submit" formaction="/approvals/approve">%s</button></form>' %
@@ -1129,7 +1159,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
 def queue_return_link(row):
     from .console_page_approve import MAIL_KINDS, RECORDED
 
-    if row["kind"] in MAIL_KINDS and (row["status"] == "approved" or row.get("pending_apply") in RECORDED):
+    if row["kind"] in MAIL_KINDS and not row.get("letter") and (row["status"] == "approved" or row.get("pending_apply") in RECORDED):
         return '<p><a href="/approve?done=%s">Check Drafts and continue</a></p>' % esc(row["id"])
     return ""
 
