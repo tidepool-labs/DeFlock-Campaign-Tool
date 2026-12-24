@@ -251,7 +251,7 @@ MODULE_FUNCTIONS = {
     'records.pipeline_health': ('_put', 'main', 'write_alerts'),
     'records.console_check': ('_record_alerts',),
     'records.rehearse_console': ('_build_export', '_get'),
-    'records.original_store': ('Store._keep_receipt', 'Store._writer_lock', 'Store.save',),
+    'records.original_store': ('Store._keep_receipt', 'Store._writer_lock', 'Store.save', 'Store.save_document',),
     'records.runner.canonical_mail': ('CanonicalMailBackend._capture_verification',),
     'records.runner.core': ('journal', 'run', 'writer_lock',),
     'records.runtime': ('check',),
