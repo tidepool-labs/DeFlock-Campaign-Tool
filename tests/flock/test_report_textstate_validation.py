@@ -5,7 +5,7 @@ from unittest import mock
 
 from tests.flock import test_report as base
 from tests.flock import test_report_region as reg
-from tests.flock.test_report import HAPPY, OCR, TS  # not FlockReportTest: bound here it would run its tests again
+from tests.flock.test_report import HAPPY, OCR, OWN, TS  # not FlockReportTest: bound here it would run its tests again
 from tests.flock.test_review import ROOT
 
 sys.path.insert(0, str(ROOT / "tools"))
@@ -89,10 +89,10 @@ class HelperTest(unittest.TestCase):
             self.refused(text, NESTED)
 
     def test_compatible_metadata_and_labels(self):
-        own = rec("d" * 64).replace('"w"', '"w", "own_text": true')  # the new mark is accepted; its own label is AGE-7997
+        own = rec("d" * 64).replace('"w"', '"w", "own_text": true')  # never OCR, whatever its words say
         got = self.read(doc(rec(GOOD, "text_reviewed"), rec("b" * 64, "ocr_flagged"), rec("c" * 64, "waiting", "Still waiting."), own,
                             extra='"run_id": "r", "counts": {"x": 1}, "future": [1, null, 2.5], '))
-        self.assertEqual(got, {GOOD: "", "b" * 64: OCR, "c" * 64: "text state: Still waiting.", "d" * 64: OCR})
+        self.assertEqual(got, {GOOD: "", "b" * 64: OCR, "c" * 64: "text state: Still waiting.", "d" * 64: OWN})
 
 
 class CliTest(unittest.TestCase):

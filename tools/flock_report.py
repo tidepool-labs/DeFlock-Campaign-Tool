@@ -91,6 +91,7 @@ def context(config, out, expected_derived=None):
     return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out, "derived": derived,
             "deny": [s for d in deny for s in d or ()], "ts": text_state(rv["text_state_file"]) if "text_state_file" in rv else None}
 TEXT_STATES, TS_MAX = ("text_reviewed", "ocr_flagged", "ocr_unreviewed", "awaiting_ocr", "could_not_be_read", "waiting", "unknown_state"), 64 << 20
+OWN_TEXT = "text state: Text came from the file itself and has not been visually checked yet."  # own_text: OCR read no page of it
 def _ts_pairs(pairs):  # receipt-local: a repeated member name at any depth is ambiguous JSON (never echoed)
     if len({k for k, _ in pairs}) != len(pairs):
         raise ValueError("duplicate member")
@@ -162,8 +163,8 @@ def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" whe
                                              and isinstance(r.get("words"), str)
                                              and r.get("state") in TEXT_STATES for r in recs) or len({r["sha256"] for r in recs}) != len(recs):
         raise Fail(why % "is not a records-text-state-v1 file (schema; records of unique lowercase 64-hex sha256 with state and words)")
-    return {r["sha256"]: "" if r["state"] == "text_reviewed" else "OCR text, not visually reviewed" if r["state"] in ("ocr_unreviewed", "ocr_flagged")
-            else "text state: " + (clean(r["words"]) or r["state"].replace("_", " ")) for r in recs}
+    return {r["sha256"]: "" if r["state"] == "text_reviewed" else (OWN_TEXT if r.get("own_text") is True else "OCR text, not visually reviewed")
+            if r["state"] in ("ocr_unreviewed", "ocr_flagged") else "text state: " + (clean(r["words"]) or r["state"].replace("_", " ")) for r in recs}
 def load(c):
     raw = (c["CO"] / "FINDINGS.csv").read_bytes()
     plan = json.loads((c["CO"] / "VERIFY-PLAN.json").read_text(encoding="utf-8"))
