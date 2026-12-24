@@ -5,6 +5,7 @@ What a save leaves when all goes well is compared with a stored result in test_m
 """
 import contextlib
 import errno
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -111,6 +112,19 @@ class Case(unittest.TestCase):
                 finish()
                 self.assertEqual(saved(root), whole)
 
+    def documents(self, name):
+        root, drop = self.base / name, self.base / (name + " drop")
+        drop.mkdir(mode=0o700)
+        (drop / "table.csv").write_bytes(b"Item,Count\nExample,3\n")
+        (drop / "table.csv").chmod(0o600)
+        Pipeline(root)
+        manifest = document_drop.snapshot(str(drop))
+
+        def import_it():
+            with mock.patch.object(document_drop.os, "fstatvfs", return_value=SimpleNamespace(f_flag=os.ST_RDONLY)):
+                return document_import.run_import(str(root), str(drop), manifest["sha256"])
+        return root, manifest["entries"][0], import_it
+
 
 class KilledTests(Case):
     def test_a_killed_mail_run_is_finished_by_the_next(self):
@@ -126,19 +140,6 @@ class KilledTests(Case):
             self.assertEqual(adopt(project, apply=True)["pending_messages"], 0)
             self.assertEqual(project.state(), before)
         self.each_moment(project.root, MAIL_MOMENTS, lambda: adopt(project, apply=True), finish)
-
-    def documents(self, name):
-        root, drop = self.base / name, self.base / (name + " drop")
-        drop.mkdir(mode=0o700)
-        (drop / "table.csv").write_bytes(b"Item,Count\nExample,3\n")
-        (drop / "table.csv").chmod(0o600)
-        Pipeline(root)
-        manifest = document_drop.snapshot(str(drop))
-
-        def import_it():
-            with mock.patch.object(document_drop.os, "fstatvfs", return_value=SimpleNamespace(f_flag=os.ST_RDONLY)):
-                return document_import.run_import(str(root), str(drop), manifest["sha256"])
-        return root, manifest["entries"][0], import_it
 
     def test_a_killed_document_import_is_finished_by_the_next(self):
         root, _, import_it = self.documents("records")
@@ -279,6 +280,76 @@ class RefusedTests(Case):
             step.save(self.item("one"))
         with store.ledger(self.project.root / "ledger.sqlite", readonly=True) as con:
             self.assertEqual(con.execute("SELECT count(*) FROM originals").fetchone()[0], 0)
+
+
+class QuarantinedDocumentTests(Case):
+    """A dropped document on the quarantine list: no file, no receipt and no row, as for mail."""
+
+    def make(self, name):
+        self.root, self.entry, self.import_it = self.documents(name)
+        self.source, self.lock = self.base / (name + " drop") / "table.csv", self.root / "intake/writer.lock"
+        self.lock.touch(0o600)
+
+    def list_it(self, path="", sha=""):
+        with contextlib.closing(sqlite3.connect(self.root / "intake/intake.sqlite")) as con, con:
+            con.execute("INSERT INTO scope_exclusions VALUES(?,?,'unrelated_personal_record','2026-01-01T00:00:00+00:00')", (str(path), sha))
+
+    def state(self):
+        with store.ledger(self.root / "ledger.sqlite", readonly=True) as con:
+            rows = [con.execute("SELECT count(*) FROM " + table).fetchone()[0] for table in ("originals", "occurrences", "stage_state")]
+        return rows, {str(path): path.read_bytes() for path in (self.root / "intake").rglob("*") if path.is_file() and ".sqlite" not in path.name}
+
+    def refused(self):
+        before = self.state()
+        report = self.import_it()
+        self.assertEqual((report["status"], len(report["failures"]), report["preserved"], report["replayed"], report["cursor_next"]), ("incomplete", 1, [], [], 0))
+        self.assertEqual(self.state(), before)
+
+    def test_by_hash_and_by_path(self):
+        self.make("another one is listed")
+        self.list_it(self.source.with_name("other.csv"), "0" * 64)
+        self.assertEqual(self.import_it()["status"], "completed")
+        for name in ("hash", "path"):
+            with self.subTest(name), mock.patch.object(document_drop, "capture", wraps=document_drop.capture) as capture:
+                self.make(name)
+                self.list_it(**({"sha": self.entry["sha256"]} if name == "hash" else {"path": self.source}))
+                self.refused()
+                capture.assert_not_called()
+
+    def test_a_saved_document_that_was_quarantined_does_not_come_back(self):
+        self.make("saved")
+        self.assertEqual(self.import_it()["status"], "completed")
+        (self.root / "intake/blobs" / self.entry["sha256"]).unlink()  # the quarantine command has moved it away
+        self.list_it(sha=self.entry["sha256"])
+        self.refused()
+
+    def test_no_quarantine_fits_between_the_question_and_the_rows(self):
+        """The list is asked under the lock of the quarantine command, and the lock is held until the rows are there."""
+        real_lock, real_add, seen = fcntl.flock, Store._add, []
+
+        def lock_just_after_a_quarantine(fd, how):
+            real_lock(fd, how)
+            if isinstance(fd, int) and os.readlink("/proc/self/fd/%d" % fd) == str(self.lock):
+                self.list_it(sha=self.entry["sha256"])
+
+        def add(*args, **kwargs):
+            with self.lock.open("a") as other:
+                try:
+                    real_lock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append("free")
+                except BlockingIOError:
+                    seen.append("held")
+            return real_add(*args, **kwargs)
+        self.make("listed a moment before")
+        with mock.patch.object(fcntl, "flock", lock_just_after_a_quarantine):
+            self.refused()
+        self.make("a quarantine is running")
+        with self.lock.open("a") as other:
+            real_lock(other, fcntl.LOCK_EX)
+            self.refused()
+        with mock.patch.object(Store, "_add", add):
+            self.assertEqual(self.import_it()["status"], "completed")
+        self.assertEqual(seen, ["held"])
 
 
 class SharedFileTests(Case):
