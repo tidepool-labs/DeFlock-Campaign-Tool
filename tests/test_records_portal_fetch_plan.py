@@ -2,8 +2,6 @@
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-import fcntl
-import hashlib
 import http.server
 import io
 import json
@@ -23,7 +21,7 @@ from urllib.parse import urlsplit
 import uuid
 
 from campaign_tool.records.portal import engine, policy
-from campaign_tool.records.portal.download import run_download, processing_lock, validate_queue
+from campaign_tool.records.portal.download import run_download, processing_lock
 from campaign_tool.records.portal.https_transport import StdlibHTTPS, EgressApproval, load_egress, public_addresses
 from campaign_tool.records.portal.ledger_adapter import WP1LedgerAdapter, verify_cas
 from campaign_tool.records.portal.store import Queue, digest_bytes
@@ -477,7 +475,7 @@ class PortalTests(unittest.TestCase):
             original(adapter,*args)
             raise PowerLoss()
         with world() as w:
-            key=w.item()
+            w.item()
             with mock.patch.object(WP1LedgerAdapter,'record_original',crash):
                 with self.assertRaises(PowerLoss): w.fetch()
             before=w.canonical_counts(); calls=len(w.fixture.calls)
@@ -532,7 +530,7 @@ class PortalTests(unittest.TestCase):
     def test_19_malformed_queue_preflight_and_missing_provenance(self):
         for variant in ('unknown_state','missing_source','null_url','bad_current','bad_generation'):
             with self.subTest(variant=variant), world() as w:
-                key=w.item()
+                w.item()
                 with w.queue.db:
                     if variant=='unknown_state':
                         w.queue.db.execute("UPDATE portal_items SET state='mystery'")
@@ -925,7 +923,6 @@ class PortalTests(unittest.TestCase):
         with self.assertRaises(module.TargetConfigError): module.validate_target_config(bad)
 
     def test_38_baseline_and_false_plan_stdout_byte_identical(self):
-        import importlib
         from contextlib import redirect_stdout
         module=orchestrator()
         base=json.loads((FIXTURES/'plan.json').read_text())

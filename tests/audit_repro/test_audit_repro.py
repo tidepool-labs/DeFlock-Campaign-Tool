@@ -7,7 +7,6 @@ remain opt-in. Run all with:
 
     AUDIT_REPRO=1 python3 -B -m unittest tests.audit_repro.test_audit_repro -v
 """
-import argparse
 import io
 import os
 import sqlite3
