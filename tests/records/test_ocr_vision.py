@@ -713,7 +713,10 @@ class DocumentBudgetRouteTests(unittest.TestCase):
         self.assertEqual(self.timeout_issue(result)[0]["ocr_pages_done"], 0)
         self.assertEqual(self.timeout_issue(result)[0]["ocr_pages_pending"], [2, 3, 4])
         self.assertEqual(runner.calls.count("qwen-vision"), 0)
-        result = self.extract(runner, 650)  # 650 -> 550 -> 450: room for one vision child each time
+        result = self.extract(runner, 300)  # room for one vision child; its page counts as progress
+        self.assertEqual(self.timeout_issue(result)[0]["ocr_pages_done"], 1)
+        self.assertEqual(self.timeout_issue(result)[0]["ocr_pages_pending"], [3, 4])
+        result = self.extract(runner, 650)  # 650 -> 550: room for one vision child each time
         self.assertEqual(result["status"], "partial")
         self.assertEqual(runner.calls.count("qwen-vision"), 3)
         self.assertEqual(runner.timeouts[-3:], [300, 300, 300])
