@@ -29,6 +29,22 @@ class SwitchTablesTest(unittest.TestCase):
         old, new = pages()
         self.assertEqual(golive_tables(old), golive_tables(new))
 
+    def test_older_engine_row_8_is_left_out(self):
+        old, new = pages()
+        live, total = map(int, re.search(rb'(\d+) of (\d+) pipeline', old).groups())
+        for state, counted in ((b'LIVE', 1), (b'GATED', 0)):
+            row = b''.join(b'<td>' + cell + b'</td>'
+                           for cell in (b'8', b'Digest gates', b'yes', b'yes', b'yes', state, b'-'))
+            before = old.replace(b'%d of %d pipeline' % (live, total), b'%d of %d pipeline' % (live + counted, total + 1))
+            before = before.replace(b'<tr><td>9</td>', b'<tr>' + row + b'</tr><tr><td>9</td>')
+            with self.subTest(state=state):
+                self.assertEqual(golive_tables(before), golive_tables(new))
+                for broken in (before.replace(b'<td>8</td>', b'<td>99</td>'),
+                               before.replace(b'<tr>' + row + b'</tr>', (b'<tr>' + row + b'</tr>') * 2),
+                               old.replace(b'<tr><td>9</td>', b'<tr>' + row + b'</tr><tr><td>9</td>')):
+                    with self.assertRaises(ValueError):
+                        golive_tables(broken)
+
     def test_every_cell_and_row_order_is_bound(self):
         old, _ = pages()
         original = golive_tables(old)

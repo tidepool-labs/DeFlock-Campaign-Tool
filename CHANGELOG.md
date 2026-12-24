@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `upgrade.py` switches from an engine that still shows row 8 on `/golive`: the row is checked against that page's count and
+  left out of the before-and-after comparison. Before, the switch to six stages was refused (`COMMAND_REFUSED`).
 - After you approve a newer version of a letter whose older version already went out from your own mail, Approve says that it was
   sent, as the letter's page and Draft history do.
 - The console has a button "Send this letter", which sends an approved letter 30 minutes after the tap, with Cancel until then.
