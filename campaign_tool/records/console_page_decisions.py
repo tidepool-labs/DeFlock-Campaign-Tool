@@ -17,7 +17,7 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 WAITING = "Waiting for the next records update"
 UNAVAILABLE = "Not known yet"
-REPLACED = "A later choice took its place"
+REPLACED = "A later choice counts now"
 APPLIED = "Done"
 # A refused decision's status starts with this; the checks below key on it (AGE-3184: G reads "Not used.", not
 # "Refused.").

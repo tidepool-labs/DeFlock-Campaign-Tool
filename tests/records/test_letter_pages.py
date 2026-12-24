@@ -265,13 +265,13 @@ class Pages(Console):
             return [words(item) for item in re.findall(r'<li class="decision">.*?</li>', page, re.S) if "Send a letter" in item], page
         self.write((0, "tap", None), (62, "tap", None))
         rows, page = taps(63)  # the first tap was too late, the second waits
-        self.assertEqual((["Goes out at" in row for row in rows], ["A later choice took its place" in row for row in rows]),
+        self.assertEqual((["Goes out at" in row for row in rows], ["A later choice counts now" in row for row in rows]),
                          ([True, False], [False, True]), rows)
         self.write((-30, "tap", None), end(-28, "cancelled"))
         aq.reject(self.live, self.ident, "tester", "not now")
         self.make_export(RUN + "-3")
         rows, page = taps(1)
-        self.assertEqual(["A later choice took its place" in row for row in rows], [True], rows)
+        self.assertEqual(["A later choice counts now" in row for row in rows], [True], rows)
         self.assertNotIn("All done", page)
         self.write(TAP)
         with mock.patch.object(ls, "views", side_effect=OSError):
