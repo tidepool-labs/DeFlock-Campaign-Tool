@@ -49,7 +49,9 @@ VARIES = frozenset((
     "run_id", "claim_id", "code_sha256", "engine_version", "content_sha256", "profile_id", "profile_sha256",
     "receipts sha256", "receipts path", "stage_artifacts sha256", "stage_attempts id", "stage_attempts receipt_sha256",
     "stage_events receipt_sha256", "stage_state receipt_sha256", "stage_transitions receipt_sha256",
-    "stage_validation_authority receipt_sha256"))
+    "stage_validation_authority receipt_sha256",
+    # the size of a backup, which holds the paths of this folder; 0 is shown, because it says that there was none
+    "backup_bytes"))
 # Rows that the stage controller writes alike for every original: shown once, with their number instead of the original.
 # Which original was accepted is in the tables "receipts" and "stage_artifacts".
 ALIKE = frozenset(("stage_attempts", "stage_claims", "stage_content", "stage_events", "stage_state", "stage_transitions",
@@ -57,7 +59,7 @@ ALIKE = frozenset(("stage_attempts", "stage_claims", "stage_content", "stage_eve
 ORIGINAL = frozenset(("original", "original_sha256", "subject_sha256", "item_key", "sequence", "event_sequence"))
 # Every name and word that a report may hold. A new gap code or counter is added here by the change that brings it.
 REPORT_WORDS = frozenset("""
-    adopted_attachments adopted_messages after already_adopted ambiguous_inline_body_part apply attachments
+    adopted_attachments adopted_messages after already_adopted ambiguous_inline_body_part apply attachments backup_bytes
     coded_gap_attachments coded_gap_messages coded_gaps delivery_status_report dry-run duplicate_receipt_identity
     eligible_new_messages enabled failures gaps gate identity_conflicts identity_original_blob_changed incomplete_messages
     incomplete_receipt invalid_receipt_file mail-history mail_wire_receipt_mismatch marker_present marker_sha256 mode
@@ -200,11 +202,14 @@ class Project:
                 for row in db.execute('SELECT * FROM "%s"' % table):
                     found.update("%s %s" % line for line in pieces(table, dict(row), self.names))
         for path in self.root.rglob("*"):
+            name = re.sub("^backups/mail-history-[0-9a-f]{32}", "backups/<run_id>", str(path.relative_to(self.root)))
+            if name.startswith("backups/") and name.endswith(("-shm", "-wal")):
+                continue  # left by the look at the copy; which of them is up to SQLite
             if path.is_dir():
-                found["folder %s, mode %o" % (path.relative_to(self.root), path.stat().st_mode & 0o777)] += 1
+                found["folder %s, mode %o" % (name, path.stat().st_mode & 0o777)] += 1
             else:
-                data = "" if ".sqlite" in path.name else ", %d bytes, sha256 %s" % (path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
-                found[short("file %s, mode %o%s" % (path.relative_to(self.root), path.stat().st_mode & 0o777, data))] += 1
+                data = "" if ".sqlite" in path.name or name == "backups/<run_id>/manifest.json" else ", %d bytes, sha256 %s" % (path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest())
+                found[short("file %s, mode %o%s" % (name, path.stat().st_mode & 0o777, data))] += 1
         return found
 
     def private(self):
@@ -226,7 +231,7 @@ def short(line):
 def pieces(table, row, names):
     """(label, value) of one row, or of a report if there is no table. A long row is cut at its JSON columns."""
     def masked(key, value):
-        if value is not None and (key in VARIES or "%s %s" % (table, key) in VARIES or table in ALIKE and key in ORIGINAL):
+        if value not in (None, 0) and (key in VARIES or "%s %s" % (table, key) in VARIES or table in ALIKE and key in ORIGINAL):
             return "<%s>" % key
         value = value.decode() if isinstance(value, bytes) else value
         if isinstance(value, str) and value[:1] in ("{", "["):

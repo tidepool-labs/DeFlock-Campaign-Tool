@@ -18,7 +18,8 @@
     # Re-pin after AGE-7715: run_stages refuses a mail-adoption file that still names a policy.
     # Re-pin after AGE-7945: a comment in run_stages no longer names a script that left.
     # Re-pin after AGE-8134: run_stages makes no catalog; the extract flag for it is accepted and named.
-    '0000000000000000000000000000000000000000000000000000000000000007': '85d2bcd4091482dc7c0290a88c28788b04b16fca159d63adb3ddb4608f2f18bb',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
+    # Re-pin after AGE-8431: run_stages starts the mail adoption once; the backup is made inside it.
+    '0000000000000000000000000000000000000000000000000000000000000007': '9825de83cfef68927379aea36b1ced1c40706c9e8ce5c2752e0fb288639afe2a',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000008': '4dbba442fd931c7f589a1dafe8c3dd6c440a2cd58a39fadfbb2a0ac0ce3f71e6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000009': '593e07418bb7c85c3cd806d5d795872da1e6cc4cf07eaf169908ef6ed94299af',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '000000000000000000000000000000000000000000000000000000000000000a': '5ed0b87eece77d6792f057e7bb006c3ef139b4cf11970ffceee9772759479f39',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash

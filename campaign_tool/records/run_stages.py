@@ -16,14 +16,14 @@ the run report.
 * ``adoption``: ``records adopt-mail --apply`` with the owner-only config.
   Coded gaps (G option c) are counted, never dropped; identity conflicts and
   unaccepted gaps fail the stage (the adopter is fail-closed per identity).
-  Before any apply that could write, the canonical ledger and intake catalog
-  are backed up (SQLite backup API) into ``processing-v1/backups/<run_id>/``
-  with a hash manifest, rotated to the newest 9 runs. A backup failure fails
-  the stage as ``ADOPT_BACKUP_FAILED`` and the apply is never attempted. Only
-  positive proof that apply can write nothing (the gate closed, or nothing
-  pending / unfinalized / incomplete) skips the backup as
-  ``ADOPT_BACKUP_SKIPPED``; an indeterminate dry-run takes the backup
-  (fail closed). The backup is taken under the records-root writer lock.
+  The command looks, backs up and saves in one start, under one hold of the
+  records-root writer lock. Before its first write the canonical ledger and
+  intake catalog are backed up (SQLite backup API) into
+  ``processing-v1/backups/<run_id>/`` with a hash manifest, rotated to the
+  newest 9 runs. A backup that fails or is cut off, or a root that another
+  writer holds, fails the stage as ``ADOPT_BACKUP_FAILED`` and nothing is
+  written. Nothing to write (the gate closed, or nothing pending / unfinalized
+  / incomplete) needs no backup: ``ADOPT_BACKUP_SKIPPED``.
   With ``--mark-seen-config`` (operator stage plan only, default off) saved
   inbox mail is then marked read (``mail_seen``) and the message numbers are
   listed in the result; a failure there is an info code and never changes this
@@ -108,6 +108,8 @@ MAX_NOTICE_BODY = 2 * 1024 * 1024
 BACKUP_KEEP = 9
 BACKUP_DIR_NAME = "backups"
 BACKUP_MANIFEST = "manifest.json"
+# A backup is made under this prefix and gets its name when it is whole. No run id starts with a dot.
+HALF_BACKUP = ".half-"
 # AUD-DF1: TEST plans pass --require-sandbox.
 SANDBOX_MARKER = ".t12-sandbox-v1"
 # (backup file name, source path relative to the processing root)
@@ -318,14 +320,12 @@ def stage_sync(args):
 
 # --- delta / adoption -------------------------------------------------------
 
-def adopt_mail(args, apply, *, config=False):
+def adopt_mail(args, apply):
     mail, processing, _ = paths(args.project)
     argv = [sys.executable, "-B", "-m", "campaign_tool.records", "adopt-mail",
             "--root", str(processing), "--mail-history", str(mail)]
-    if config or apply:
-        argv += ["--config", args.config]
     if apply:
-        argv += ["--apply"]
+        argv += ["--config", args.config, "--apply", "--run-id", args.run_id]
     code, out = run_child(argv, args.child_timeout)
     return code, last_json(out)
 
@@ -375,9 +375,11 @@ class BackupFailure(Exception):
 def _backup_database(source, target):
     """Copy one live SQLite database with the backup API, then verify the copy.
 
-    The source is opened read-write (so a WAL left by a crashed writer is
-    recovered into the copy), copied with ``Connection.backup`` (never a file
-    copy of a live database), and the copy is integrity-checked. Returns
+    The source is copied with ``Connection.backup`` (never a file copy of a live
+    database), and the copy is integrity-checked. What a stopped writer left in
+    a WAL is in the copy, but not moved into the source: a source with a WAL is
+    opened read-only, because a writer's connection does that when it closes.
+    Only a rollback journal, which no reader can use, is settled here. Returns
     ``(sha256_hex, byte_count)``. Raises ``BackupFailure`` on a missing or
     non-regular source, on any copy/read error (a corrupt source, a full disk,
     an I/O failure), or on an integrity check other than ``ok``.
@@ -392,7 +394,8 @@ def _backup_database(source, target):
     if not stat.S_ISREG(info.st_mode):
         raise BackupFailure("source_not_regular")
     try:
-        src = sqlite3.connect(str(source), timeout=5)
+        waiting = (_sidecars(source)[1] or (0, 0))[1] > 0
+        src = sqlite3.connect(Path(os.path.abspath(source)).as_uri() + ("?mode=ro" if waiting else "?mode=rw"), uri=True, timeout=5)
         try:
             dst = sqlite3.connect(str(target))
             try:
@@ -456,7 +459,9 @@ def _remove_backup_dir(path, backups_dir):
 
 def _rotate_backups(backups_dir, keep=BACKUP_KEEP):
     """Keep only the newest ``keep`` run-backup directories directly under
-    ``backups_dir``; remove the rest one directory at a time.
+    ``backups_dir``; remove the rest one directory at a time. Those of an
+    ``adopt-mail --apply`` started by hand are counted by themselves, so that
+    they never push out the backup of a run.
 
     Refuses to act unless ``backups_dir`` is a real directory (``lstat``, so a
     symlink is not followed), so rotation can never follow a link outside the
@@ -468,17 +473,19 @@ def _rotate_backups(backups_dir, keep=BACKUP_KEEP):
         return
     if not stat.S_ISDIR(info.st_mode):
         return
-    candidates = []
+    from .mail_adoption import RUN_PREFIX
+    candidates = {True: [], False: []}
     for entry in os.scandir(backups_dir):
         try:
             info = entry.stat(follow_symlinks=False)
         except OSError:
             continue
         if stat.S_ISDIR(info.st_mode):
-            candidates.append((info.st_mtime_ns, info.st_ino, entry.path))
-    candidates.sort(key=lambda item: item[:2], reverse=True)
-    for _, _, path in candidates[keep:]:
-        _remove_backup_dir(path, backups_dir)
+            candidates[entry.name.startswith(RUN_PREFIX)].append((info.st_mtime_ns, info.st_ino, entry.path))
+    for group in candidates.values():
+        group.sort(key=lambda item: item[:2], reverse=True)
+        for _, _, path in group[keep:]:
+            _remove_backup_dir(path, backups_dir)
 
 
 def _prepare_backups_dir(backups_dir):
@@ -523,9 +530,11 @@ def _safe_run_dir_name(run_id):
 def backup_adoption_dbs(processing, run_id):
     """Back up the canonical ledger and intake catalog before an adoption apply.
 
-    Copies ``ledger.sqlite`` and ``intake/intake.sqlite`` into
-    ``<processing>/backups/<run_id>/`` (directory 0700, files 0600) and writes
-    a manifest ``{run_id, utc, files:[{name, sha256, bytes}]}``. Rotates the
+    The caller holds the records-root writer lock. Copies ``ledger.sqlite`` and
+    ``intake/intake.sqlite`` into ``<processing>/backups/<run_id>/`` (directory
+    0700, files 0600) and writes a manifest
+    ``{run_id, utc, files:[{name, sha256, bytes}]}``. The directory has its name
+    only when it is whole; what a killed backup left is removed. Rotates the
     backup directory to the newest ``BACKUP_KEEP`` runs. Returns the total
     backup byte count. Raises ``BackupFailure`` for an invalid run-id, a
     missing/corrupt source, a copy or I/O failure, or a failed integrity check.
@@ -536,16 +545,17 @@ def backup_adoption_dbs(processing, run_id):
     # Defense in depth: the run directory must sit directly under backups/.
     if run_dir.parent != backups_dir or run_dir.name in (".", ".."):
         raise BackupFailure("invalid_run_id")
+    half = backups_dir / (HALF_BACKUP + name)
     old = os.umask(0o077)
     try:
         try:
-            if run_dir.exists():
-                _remove_backup_dir(run_dir, backups_dir)
-            run_dir.mkdir(mode=0o700)
-            os.chmod(run_dir, 0o700)
+            for left in backups_dir.glob(HALF_BACKUP + "*"):
+                _remove_backup_dir(left, backups_dir)
+            half.mkdir(mode=0o700)
+            os.chmod(half, 0o700)
             files, total = [], 0
             for source_name, relative in BACKUP_SOURCES:
-                target = run_dir / source_name
+                target = half / source_name
                 digest, size = _backup_database(Path(processing) / relative, target)
                 os.chmod(target, 0o600)
                 files.append({"name": source_name, "sha256": digest, "bytes": size})
@@ -553,15 +563,23 @@ def backup_adoption_dbs(processing, run_id):
             manifest = {"run_id": run_id,
                         "utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                         "files": files}
-            manifest_path = run_dir / BACKUP_MANIFEST
+            manifest_path = half / BACKUP_MANIFEST
             manifest_path.write_text(json.dumps(manifest, sort_keys=True) + "\n", encoding="utf-8")
             os.chmod(manifest_path, 0o600)
+            if run_dir.exists():
+                _remove_backup_dir(run_dir, backups_dir)
+            half.rename(run_dir)
+            folder = os.open(backups_dir, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(folder)  # the name is on the disk before the first write to the ledger
+            finally:
+                os.close(folder)
         except BackupFailure:
             raise
         except (OSError, sqlite3.Error) as error:
             raise BackupFailure("backup_io_failed") from error
     except BaseException:
-        _remove_backup_dir(run_dir, backups_dir)
+        _remove_backup_dir(half, backups_dir)
         raise
     finally:
         os.umask(old)
@@ -569,49 +587,19 @@ def backup_adoption_dbs(processing, run_id):
     return total
 
 
-def _backup_under_lock(processing, run_id):
-    """Take the pre-adoption backup while holding the records-root writer lock.
+def _drop_half_backup(processing, run_id):
+    """True when the backup of this run was cut off before it was whole; what is there of it is removed.
 
-    ``_backup_database`` opens the canonical ledger read-write so a crashed
-    writer's WAL is recovered into the copy; that recovery belongs only to a
-    writer holding the root lock. Apply re-acquires the lock in its child
-    process after release, so holding it here is safe. A contended lock is a
-    ``BackupFailure`` so the apply is not attempted without a backup.
+    The child that made it is dead, and its lock went with it. If another writer
+    has the root by now, the next backup removes it.
     """
     from .run import RunError, root_lock
-    try:
-        with root_lock(processing):
-            return backup_adoption_dbs(processing, run_id)
-    except RunError as error:
-        if error.args == ("root_locked",):
-            raise BackupFailure("root_locked") from None
-        raise
-    except OSError as error:
-        raise BackupFailure("root_lock_unavailable") from error
-
-
-def _adoption_needs_backup(dry_report):
-    """True unless the dry-run positively proves the apply will write nothing.
-
-    A valid parsed dry-run report (has ``receipts``) with the gate explicitly
-    closed, or with the gate open but zero pending / unfinalized / incomplete
-    work, is positive proof that apply can write nothing, so the backup may be
-    skipped. Anything else -- a timeout, an unparseable or refused child output,
-    a missing report -- is indeterminate and must take the backup (fail closed).
-    """
-    if not (isinstance(dry_report, dict) and "receipts" in dry_report):
-        return True
-    gate = dry_report.get("gate")
-    if not isinstance(gate, dict):
-        return True
-    if gate.get("open") is False:
+    half = processing / BACKUP_DIR_NAME / (HALF_BACKUP + run_id)
+    if not os.path.lexists(half):
         return False
-    if gate.get("open") is not True:
-        return True
-    # Gate open: apply writes unless nothing is pending, incomplete or unfinalized.
-    return bool(dry_report.get("pending_messages")
-                or dry_report.get("unfinalized_runs")
-                or dry_report.get("incomplete_messages"))
+    with contextlib.suppress(RunError, OSError), root_lock(processing):
+        _remove_backup_dir(half, half.parent)
+    return True
 
 
 MARK_SEEN_SECONDS = 60
@@ -648,25 +636,21 @@ def stage_adoption(args):
         return result("skipped", {}, "ADOPTION_NOT_CONFIGURED",
                       needs_g=needs(("ADOPTION_NOT_CONFIGURED", "action", 1))), 0
     _, processing, _ = paths(args.project)
-    # A read-only dry-run with the owner config tells us whether apply could
-    # write anything. Only skip the backup on positive proof that apply can
-    # write nothing (gate closed, or nothing pending / unfinalized); any
-    # indeterminate dry-run takes the backup so a ledger write is never unbacked.
-    backup_bytes, skipped = 0, None
-    _, dry_report = adopt_mail(args, apply=False, config=True)
-    if dry_report and dry_report.get("code") == "adoption_config_names_policy":
-        return result("fail", {"failed": 1}, "ADOPTION_REFUSED"), 1  # apply is not tried, so no backup is owed
-    if _adoption_needs_backup(dry_report):
-        try:
-            backup_bytes = _backup_under_lock(processing, args.run_id)
-        except (BackupFailure, OSError, sqlite3.Error):
-            return result("fail", {"failed": 1}, "ADOPT_BACKUP_FAILED"), 1
-    else:
-        skipped = "ADOPT_BACKUP_SKIPPED"
-    code, report = adopt_mail(args, apply=True)
-    skip_items = needs((skipped, "info", 1)) if skipped else []
-    if report is None or report.get("status") == "refused" or "receipts" not in report:
-        return result("fail", {"failed": 1}, "ADOPTION_REFUSED", needs_g=skip_items), 1
+    late = None
+    try:
+        code, report = adopt_mail(args, apply=True)
+    except StageTimeout as error:
+        code, report, late = None, None, error
+    refusal = report.get("code") if report and report.get("status") == "refused" else None
+    if (refusal in ("adoption_backup_failed", "root_locked")
+            or report is None and _drop_half_backup(processing, args.run_id)):
+        return result("fail", {"failed": 1}, "ADOPT_BACKUP_FAILED"), 1
+    if late:
+        raise late
+    if report is None or refusal or "receipts" not in report:
+        closed = str(refusal).startswith("adoption_gate_closed:")
+        return result("fail", {"failed": 1}, "ADOPTION_REFUSED", needs_g=needs(("ADOPT_BACKUP_SKIPPED", "info", closed))), 1
+    backup_bytes = report.get("backup_bytes")
     conflicts, unaccepted, items = _adoption_needs(report)
     adopted = int(report.get("adopted_messages", 0)) + int(report.get("resumed_messages", 0))
     failures = sum((report.get("failures") or {}).values())
@@ -679,7 +663,7 @@ def stage_adoption(args):
     if backup_bytes:
         new_data["backup_bytes"] = backup_bytes
     seen_items, seen = mark_seen(args)
-    items += skip_items + seen_items
+    items += needs(("ADOPT_BACKUP_SKIPPED", "info", not backup_bytes)) + seen_items
     new_data = new_data or None
     if code == 3:
         return _gap_partition(result("fail", counts, "ADOPTION_BLOCKED", new_data=new_data, needs_g=items, mail_seen=seen),

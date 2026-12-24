@@ -110,15 +110,12 @@ class StageTestCase(unittest.TestCase):
                                     "sha256": sha or hashlib.sha256(raw).hexdigest()}}
         (self.mail / "receipts" / f"{name}.json").write_text(json.dumps(receipt), encoding="utf-8")
 
-    def adopt_child(self, dry_report, apply_report, dry_code=0, apply_code=0):
-        """A fake ``run_child`` returning a dry-run report then an apply report."""
+    def adopt_child(self, report, code=0):
+        """A fake ``run_child`` for the one start of the adoption stage."""
         calls = []
 
         def child(argv, timeout):
             calls.append(argv)
-            apply = "--apply" in argv
-            report = apply_report if apply else dry_report
-            code = apply_code if apply else dry_code
             noise = b"progress line /private/x\n"
             return code, noise + (json.dumps(report).encode() if report is not None else b"")
         return child, calls
@@ -163,12 +160,6 @@ class SyncStageTests(StageTestCase):
 ADOPT_REPORT = {"receipts": 154, "eligible_new_messages": 36, "already_adopted": 3,
                 "coded_gap_messages": 115, "identity_conflicts": {}, "unaccepted_coded_gaps": {},
                 "adopted_messages": 36, "resumed_messages": 0, "failures": {}}
-
-# A dry-run report with the owner config present: gate open, adoption work pending.
-ADOPT_DRY_REPORT = {"receipts": 154, "eligible_new_messages": 36, "already_adopted": 3,
-                    "coded_gap_messages": 115, "identity_conflicts": {},
-                    "unaccepted_coded_gaps": {}, "pending_messages": 36,
-                    "gate": {"open": True, "state": "enabled"}}
 
 
 class AdoptionStageTests(StageTestCase):
@@ -220,18 +211,15 @@ class AdoptionStageTests(StageTestCase):
         self.assertEqual((parsed["status"], parsed["error_code"]), ("skipped", "ADOPTION_NOT_CONFIGURED"))
 
     def test_adoption_apply_counts_coded_gaps(self):
-        # The recorded partition comes from the apply payload, not the pre-backup dry-run.
-        dry = {**ADOPT_DRY_REPORT, "coded_gaps": {"unsupported_rfc822_part": 115}}
-        apply = {**ADOPT_REPORT, "coded_gaps": {"original_scope_unresolved": 100, "unsupported_rfc822_part": 15}}
-        child, calls = self.adopt_child(dry, apply)
-        with mock.patch.object(run_stages, "backup_adoption_dbs", return_value=4096), \
-                mock.patch.object(run_stages, "run_child", child):
+        apply = {**ADOPT_REPORT, "backup_bytes": 4096, "coded_gaps": {"original_scope_unresolved": 100, "unsupported_rfc822_part": 15}}
+        child, calls = self.adopt_child(apply)
+        with mock.patch.object(run_stages, "run_child", child):
             code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
         self.assertContract(code, parsed, raw)
-        self.assertEqual(len(calls), 2, "one dry-run then one apply")
-        self.assertNotIn("--apply", calls[0])
-        self.assertIn("--apply", calls[1])
-        self.assertEqual(calls[1][calls[1].index("--config") + 1], "/cfg.json")
+        self.assertEqual(len(calls), 1, "one start does it all")
+        self.assertIn("--apply", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--config") + 1], "/cfg.json")
+        self.assertEqual(calls[0][calls[0].index("--run-id") + 1], "run-1")
         self.assertEqual((parsed["status"], parsed["error_code"]), ("warn", "ADOPTION_CODED_GAPS"))
         self.assertEqual(parsed["new_data"], {"documents": 36, "backup_bytes": 4096})
         self.assertEqual(parsed["counts"], {"input": 154, "output": 36, "skipped": 118, "failed": 0})
@@ -242,9 +230,7 @@ class AdoptionStageTests(StageTestCase):
         self.assertEqual([i["code"] for i in parsed["needs_g"]], ["ADOPTION_CODED_GAPS"])
 
     def test_adoption_rerun_adopts_zero(self):
-        dry = {**ADOPT_DRY_REPORT, "pending_messages": 0, "eligible_new_messages": 0}
-        apply = {**ADOPT_REPORT, "adopted_messages": 0, "already_adopted": 39}
-        child, _ = self.adopt_child(dry, apply)
+        child, _ = self.adopt_child({**ADOPT_REPORT, "adopted_messages": 0, "already_adopted": 39, "backup_bytes": 0})
         with mock.patch.object(run_stages, "run_child", child):
             code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
         self.assertContract(code, parsed, raw)
@@ -253,12 +239,10 @@ class AdoptionStageTests(StageTestCase):
         self.assertIn({"code": "ADOPT_BACKUP_SKIPPED", "severity": "info", "count": 1}, parsed["needs_g"])
 
     def test_mark_seen_is_off_by_default_and_never_changes_the_adoption_result(self):
-        dry = {**ADOPT_DRY_REPORT, "pending_messages": 0}
-        apply = {**ADOPT_REPORT, "coded_gap_messages": 0}
-        adopt, calls = self.adopt_child(dry, apply)
+        adopt, calls = self.adopt_child({**ADOPT_REPORT, "coded_gap_messages": 0, "backup_bytes": 0})
         with mock.patch.object(run_stages, "run_child", adopt):
             plain = self.stage("adoption", "--config", "/cfg.json")[1]
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
 
         (self.processing / "runs").mkdir(mode=0o700)
 
@@ -305,11 +289,10 @@ class AdoptionStageTests(StageTestCase):
         self.assertEqual(self.stage("sync", "--mark-seen-config", "/mail.json")[1]["error_code"], "STAGE_CONFIG_INVALID")
 
     def test_adoption_blocked_fails(self):
-        report = {**ADOPT_REPORT, "unaccepted_coded_gaps": {"other_code": 2},
+        report = {**ADOPT_REPORT, "unaccepted_coded_gaps": {"other_code": 2}, "backup_bytes": 4096,
                   "coded_gaps": {"original_scope_unresolved": 113, "other_code": 2}}
-        child, _ = self.adopt_child(ADOPT_DRY_REPORT, report, apply_code=3)
-        with mock.patch.object(run_stages, "backup_adoption_dbs", return_value=4096), \
-                mock.patch.object(run_stages, "run_child", child):
+        child, _ = self.adopt_child(report, 3)
+        with mock.patch.object(run_stages, "run_child", child):
             code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
         self.assertContract(code, parsed, raw)
         self.assertEqual(parsed["error_code"], "ADOPTION_BLOCKED")
@@ -385,19 +368,8 @@ class AdoptionStageTests(StageTestCase):
         return report
 
     def test_receipt_gap_block_has_a_visible_reason(self):
-        report = {**ADOPT_REPORT, "adopted_messages": 0, "gaps": {"duplicate_receipt_identity": 1}}
-        # Only the apply is blocked; a read-only dry-run before it (T17-prep's
-        # pre-adoption backup decision, #158) sees a clean report. The backup
-        # helper is mocked with create=True so this test holds with and without
-        # that stage composed in.
-        dry = {**report, "gaps": {}, "pending_messages": 1, "gate": {"open": True, "state": "enabled"}}
-
-        def child(argv, timeout):
-            apply = "--apply" in argv
-            return (3 if apply else 0), json.dumps(report if apply else dry).encode()
-
-        with mock.patch.object(run_stages, "backup_adoption_dbs", return_value=4096, create=True), \
-                mock.patch.object(run_stages, "run_child", child):
+        child, _ = self.adopt_child({**ADOPT_REPORT, "adopted_messages": 0, "gaps": {"duplicate_receipt_identity": 1}, "backup_bytes": 4096}, 3)
+        with mock.patch.object(run_stages, "run_child", child):
             code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
         self.assertContract(code, parsed, raw)
         self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPTION_BLOCKED"))
@@ -405,7 +377,9 @@ class AdoptionStageTests(StageTestCase):
 
 
 class AdoptionBackupTests(StageTestCase):
-    """Synthetic tests for the per-run pre-adoption ledger/intake backup."""
+    """Synthetic tests for the per-run pre-adoption ledger/intake backup, and what the stage says of it.
+
+    When it is taken, and that nothing is written before it: tests/records/test_adoption_one_pass.py."""
 
     def synthetic_intake(self):
         path = self.processing / "intake" / "intake.sqlite"
@@ -427,43 +401,8 @@ class AdoptionBackupTests(StageTestCase):
     def read_manifest(self, run_id="run-1"):
         return json.loads((self.run_dir(run_id) / run_stages.BACKUP_MANIFEST).read_text(encoding="utf-8"))
 
-    def test_backup_taken_and_integrity_ok_before_apply(self):
-        synthetic_ledger(self.ledger, mail_messages=5)
-        self.synthetic_intake()
-        seen = {}
-
-        def child(argv, timeout):
-            apply = "--apply" in argv
-            if apply:
-                # The backup must already exist before the apply child runs.
-                seen["backup_exists_before_apply"] = (self.run_dir() / "ledger.sqlite").is_file()
-                report, code = ADOPT_REPORT, 0
-            else:
-                report, code = ADOPT_DRY_REPORT, 0
-            noise = b"progress /private/x\n"
-            return code, noise + json.dumps(report).encode()
-
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertTrue(seen["backup_exists_before_apply"], "backup precedes apply")
-        self.assertGreater(parsed["new_data"]["backup_bytes"], 0)
-        # Both copies are present, integrity-check ok, and hash to their manifest.
-        manifest = self.read_manifest()
-        self.assertEqual(manifest["run_id"], "run-1")
-        self.assertEqual({entry["name"] for entry in manifest["files"]},
-                         {"ledger.sqlite", "intake.sqlite"})
-        for entry in manifest["files"]:
-            target = self.run_dir() / entry["name"]
-            self.assertEqual(target.stat().st_size, entry["bytes"])
-            self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), entry["sha256"])
-            with closing(sqlite3.connect("file:%s?mode=ro" % target, uri=True)) as db, db:
-                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-
     def test_skip_when_nothing_pending(self):
-        dry = {**ADOPT_DRY_REPORT, "pending_messages": 0, "eligible_new_messages": 0}
-        apply = {**ADOPT_REPORT, "adopted_messages": 0, "already_adopted": 39}
-        child, _ = self.adopt_child(dry, apply)
+        child, _ = self.adopt_child({**ADOPT_REPORT, "adopted_messages": 0, "already_adopted": 39, "backup_bytes": 0})
         with mock.patch.object(run_stages, "run_child", child):
             code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
         self.assertContract(code, parsed, raw)
@@ -471,9 +410,7 @@ class AdoptionBackupTests(StageTestCase):
         self.assertFalse(self.backups_dir().exists(), "no backup written when nothing pending")
 
     def test_skip_when_adoption_disabled(self):
-        dry = {**ADOPT_DRY_REPORT, "gate": {"open": False, "state": "disabled_by_config"}}
-        refused = {"status": "refused", "code": "adoption_gate_closed:disabled_by_config"}
-        child, _ = self.adopt_child(dry, refused, apply_code=2)
+        child, _ = self.adopt_child({"status": "refused", "code": "adoption_gate_closed:disabled_by_config"}, 2)
         with mock.patch.object(run_stages, "run_child", child):
             code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
         self.assertContract(code, parsed, raw)
@@ -482,19 +419,13 @@ class AdoptionBackupTests(StageTestCase):
         self.assertFalse(self.backups_dir().exists())
 
     def test_backup_failure_blocks_apply(self):
-        synthetic_ledger(self.ledger, mail_messages=3)
-        self.synthetic_intake()
-        before = self.ledger.read_bytes()
-        child, calls = self.adopt_child(ADOPT_DRY_REPORT, ADOPT_REPORT)
-        with mock.patch.object(run_stages, "backup_adoption_dbs",
-                               side_effect=run_stages.BackupFailure("integrity_check_failed")), \
-                mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPT_BACKUP_FAILED"))
-        self.assertEqual(len(calls), 1, "only the dry-run ran; apply never attempted")
-        self.assertNotIn("--apply", calls[0])
-        self.assertEqual(self.ledger.read_bytes(), before, "ledger unchanged on backup failure")
+        for refusal in ("adoption_backup_failed", "root_locked"):  # no backup without the lock
+            child, calls = self.adopt_child({"source": "mail-history", "status": "refused", "code": refusal}, 2)
+            with self.subTest(refusal), mock.patch.object(run_stages, "run_child", child):
+                code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
+                self.assertContract(code, parsed, raw)
+                self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPT_BACKUP_FAILED"))
+                self.assertEqual(len(calls), 1)
 
     def test_permissions(self):
         synthetic_ledger(self.ledger, mail_messages=1)
@@ -546,85 +477,28 @@ class AdoptionBackupTests(StageTestCase):
             run_stages.backup_adoption_dbs(self.processing, "run-1")
         self.assertEqual(list(self.backups_dir().iterdir()), [], "failed backup leaves no directory")
 
-    # --- review round 1 regressions (fail-closed on indeterminate dry-run,
-    #     corrupt source, path-traversal run-id, and writer-lock) ------------
-
-    def test_dry_run_none_still_takes_backup(self):
-        synthetic_ledger(self.ledger, mail_messages=2)
-        self.synthetic_intake()
-        child, calls = self.adopt_child(None, ADOPT_REPORT)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertTrue(self.run_dir().is_dir(), "indeterminate dry-run must still back up")
-        self.assertNotIn({"code": "ADOPT_BACKUP_SKIPPED", "severity": "info", "count": 1}, parsed["needs_g"])
-        self.assertTrue(any("--apply" in c for c in calls), "apply still runs after the backup")
-        self.assertIn("backup_bytes", parsed["new_data"])
-
-    def test_dry_run_refused_still_takes_backup(self):
-        synthetic_ledger(self.ledger, mail_messages=2)
-        self.synthetic_intake()
-        refused = {"source": "x", "status": "refused", "code": "ledger_wal_not_checkpointed"}
-        child, calls = self.adopt_child(refused, ADOPT_REPORT, dry_code=2)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertTrue(self.run_dir().is_dir(), "refused dry-run must still back up")
-        self.assertIn("backup_bytes", parsed["new_data"])
-
-    def test_config_that_names_a_policy_stops_before_lock_backup_and_apply(self):
-        synthetic_ledger(self.ledger, mail_messages=2)
-        self.synthetic_intake()
-        refused = {"source": "mail-history", "status": "refused", "code": "adoption_config_names_policy"}
-        child, calls = self.adopt_child(refused, ADOPT_REPORT, dry_code=2)
-        with mock.patch.object(run_stages, "run_child", child), \
-                mock.patch.object(run_stages, "_backup_under_lock", side_effect=AssertionError("backup under the lock")):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual((code, parsed["status"], parsed["error_code"]), (1, "fail", "ADOPTION_REFUSED"))
+    def test_refused_or_lost_apply(self):
+        for report in (None, {"status": "refused", "code": "ledger_active_writer"}, {"status": "refused", "code": "adoption_config_names_policy"},
+                       {"receipts_": 1}):
+            child, _ = self.adopt_child(report, 2)
+            with self.subTest(report), mock.patch.object(run_stages, "run_child", child):
+                code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
+                self.assertContract(code, parsed, raw)
+                self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPTION_REFUSED"))
+                self.assertNotIn("needs_g", parsed)
         self.assertFalse(self.backups_dir().exists())
-        self.assertEqual(["--apply" in call for call in calls], [False])
 
-    def test_unfinalized_runs_still_takes_backup(self):
-        synthetic_ledger(self.ledger, mail_messages=2)
-        self.synthetic_intake()
-        dry = {**ADOPT_DRY_REPORT, "pending_messages": 0, "eligible_new_messages": 0,
-               "unfinalized_runs": 1}
-        apply = {**ADOPT_REPORT, "adopted_messages": 0, "recovered_runs": {"interrupted": 1}}
-        child, calls = self.adopt_child(dry, apply)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertTrue(self.run_dir().is_dir(), "unfinalized runs write to the ledger, so back up")
-        self.assertIn("backup_bytes", parsed["new_data"])
+    # --- review round 1 regressions (corrupt source, path-traversal run-id) -
 
-    def test_incomplete_messages_still_takes_backup(self):
-        synthetic_ledger(self.ledger, mail_messages=2)
-        self.synthetic_intake()
-        dry = {**ADOPT_DRY_REPORT, "pending_messages": 0, "eligible_new_messages": 0,
-               "incomplete_messages": 1}
-        apply = {**ADOPT_REPORT, "adopted_messages": 0, "resumed_messages": 1}
-        child, calls = self.adopt_child(dry, apply)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertTrue(self.run_dir().is_dir(), "incomplete messages resume and write, so back up")
-        self.assertIn("backup_bytes", parsed["new_data"])
-
-    def test_corrupt_source_maps_to_backup_failed(self):
+    def test_corrupt_source_fails_the_backup(self):
         synthetic_ledger(self.ledger, mail_messages=2)
         intake = self.processing / "intake" / "intake.sqlite"
         intake.parent.mkdir(parents=True, exist_ok=True)
         intake.write_bytes(b"not a sqlite database at all" * 200)
         intake.chmod(0o600)
         before = self.ledger.read_bytes()
-        child, calls = self.adopt_child(ADOPT_DRY_REPORT, ADOPT_REPORT)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPT_BACKUP_FAILED"))
-        self.assertEqual(len(calls), 1, "only the dry-run ran; apply never attempted")
-        self.assertNotIn("--apply", calls[0])
+        with self.assertRaises(run_stages.BackupFailure):
+            run_stages.backup_adoption_dbs(self.processing, "run-1")
         self.assertEqual(self.ledger.read_bytes(), before, "ledger unchanged on corrupt source")
         self.assertFalse(self.run_dir().exists(), "failed backup leaves no run directory")
 
@@ -639,32 +513,6 @@ class AdoptionBackupTests(StageTestCase):
                     run_stages.backup_adoption_dbs(self.processing, run_id)
                 self.assertTrue(self.ledger.exists(), "ledger must survive a bad run-id")
                 self.assertTrue(sentinel.exists(), "sentinel must survive a bad run-id")
-
-    def test_stage_run_id_dotdot_fails_closed(self):
-        synthetic_ledger(self.ledger, mail_messages=2)
-        self.synthetic_intake()
-        sentinel = self.processing / "sentinel.sqlite"
-        sentinel.write_bytes(b"keep-me")
-        child, calls = self.adopt_child(ADOPT_DRY_REPORT, ADOPT_REPORT)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = run_main(["adoption", "--project", str(self.project),
-                                          "--timeout", "60", "--run-id", "..",
-                                          "--config", "/cfg.json"])
-        self.assertContract(code, parsed, raw)
-        self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPT_BACKUP_FAILED"))
-        self.assertEqual(len(calls), 1, "apply never attempted for a bad run-id")
-        self.assertTrue(self.ledger.exists(), "ledger untouched")
-        self.assertTrue(sentinel.exists(), "sentinel untouched")
-
-    def test_backup_requires_root_lock(self):
-        synthetic_ledger(self.ledger, mail_messages=2)
-        self.synthetic_intake()
-        with records_run.root_lock(self.processing):
-            with self.assertRaises(run_stages.BackupFailure) as ctx:
-                run_stages._backup_under_lock(self.processing, "run-1")
-            self.assertEqual(ctx.exception.args, ("root_locked",))
-        run_stages._backup_under_lock(self.processing, "run-1")
-        self.assertTrue(self.run_dir("run-1").is_dir())
 
     def test_rotate_backups_refuses_symlinked_dir(self):
         # A symlinked backups/ must never be followed by rotation: the target
@@ -696,13 +544,8 @@ class AdoptionBackupTests(StageTestCase):
             precious.append(keep)
         os.symlink(target, self.backups_dir())
         before = sorted(p.read_bytes() for p in precious)
-        child, calls = self.adopt_child(ADOPT_DRY_REPORT, ADOPT_REPORT)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual((parsed["status"], parsed["error_code"]), ("fail", "ADOPT_BACKUP_FAILED"))
-        self.assertEqual(len(calls), 1, "apply never attempted for a symlinked backups dir")
-        self.assertNotIn("--apply", calls[0])
+        with self.assertRaises(run_stages.BackupFailure):
+            run_stages.backup_adoption_dbs(self.processing, "run-1")
         self.assertEqual(sorted(p.read_bytes() for p in precious), before,
                          "symlink target must be untouched")
         self.assertTrue(self.ledger.exists(), "ledger untouched")
