@@ -385,8 +385,8 @@ Order of one run
    it is started by hand. Remediation is manual and owner-only: move the
    project out of the repository, or have the owner remove the stray marker
    after confirming it. The software never deletes, chmods or retries it.
-7. Stage orchestrator. It runs sync, delta, adoption, portal, extract,
-   digest_gates and outputs in order, each under its own timeout. All stages
+7. Stage orchestrator. It runs sync, adoption, portal, extract and
+   outputs in order, each under its own timeout. All stages
    share one deadline: `RUN_BUDGET_SECONDS` counted from wrapper start, so
    it includes the Docker wait. A GNU timeout backstop sends TERM 15 s after
    the deadline. On TERM the orchestrator kills the stage's process group,
@@ -398,8 +398,9 @@ Order of one run
 Exit codes
 
 - 0: every work stage ok, warn or skipped
-- 10–16: first failed work stage (10 sync, 11 delta, 12 adoption, 13 portal,
-  14 extract, 15 digest_gates, 16 outputs)
+- 10–16: first failed work stage (10 sync, 12 adoption, 13 portal, 14 extract,
+  16 outputs; the table is `STAGE_EXIT` in `run_orchestrator.py`). 11 and 15
+  meant delta and digest_gates, which the run had until AGE-8517.
 - 64: usage
 - 70: internal orchestrator error
 - 73: lock held, slot skipped
@@ -409,7 +410,7 @@ Exit codes
 
 Stage contract (pluggable stages)
 
-Each target's stage plan (`targets/NAME.json`) lists exactly the seven work
+Each target's stage plan (`targets/NAME.json`) lists exactly the five work
 stages in order. Each stage has an absolute `argv[0]`, `timeout_seconds`
 (1–2700), `on_fail` (`stop` skips later stages with `UPSTREAM_FAILED`;
 `continue` keeps going) and an optional `enabled: false`, which reports the
@@ -461,13 +462,30 @@ The real stages run in order on a synthetic project, with a duplicate receipt, a
 404, a damaged PDF and an unreadable sync status, in
 `tests/records/test_t12_harness_strictness.py`.
 
+The switch to six stages, and back (AGE-8517)
+
+An engine takes only a plan with its own work stages. The other one's plan is
+refused by name (`$.stages: expected work stages [...]`) before a stage runs: by
+`render.py`, by `run_orchestrator check`, and by a run, which ends with 78.
+
+- There: take the entries `delta` and `digest_gates` out of `host/LIVE.json.in`
+  (keep a copy), then `release.py plan COMMIT`. Its line `files` names `LIVE.json`,
+  so the switch needs a review and `go COMMIT --approved DIGEST`. With the old
+  template `plan` ends in `RENDER_REFUSED` and nothing has changed.
+- Back: `release.py undo` puts the installed plan and the engine back together.
+  Then put the copy of `host/LIVE.json.in` back: `undo` does not touch it, and
+  `plan` or `go` to the older engine is refused until it is there.
+- The older engine reads the reports with six stages if it has AGE-8220. Do not
+  go back past that one.
+
 Run report
 
 `schemas/records-run-report-v1.json`, validated by
 `campaign_tool.records.run_report.validate_run_report` before every write.
 It holds only enums, counts, codes and timestamps.
-A run writes eight stages. Every reader also takes a report with exactly sync,
-adoption, portal, extract, outputs and notify, in that order, and no other list.
+A run writes six stages: sync, adoption, portal, extract, outputs and notify.
+Every reader also takes an earlier report, which has eight (delta after sync,
+digest_gates after extract), and no other list.
 The orchestrator writes the report
 with the notify stage `skipped` / `NOTIFY_PENDING`. The notify step then
 sets that stage to `ok`, or to `fail` with `NOTIFY_<REASON>` and

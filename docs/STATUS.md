@@ -12,7 +12,7 @@ file or document that is its evidence.
 | Part | What it does | Evidence |
 | --- | --- | --- |
 | Records engine run | One records run per timer slot (default Mon..Fri 07:00 and 15:00 America/Los_Angeles; days, times and zone are render values, and no weekend slot exists): overlap lock, image pin check, the stage orchestrator, then a non-fatal notify. Its machine-valid run report is review-required, not semantic acceptance of the run. | `deploy/records-runtime/README.md`, `campaign_tool/records/run_orchestrator.py`, `schemas/records-run-report-v1.json` |
-| Records stages | Sync, delta, adoption, portal, extract, digest_gates and outputs, then non-fatal notify, which sends a metadata-only Telegram message. Phase 2 OCR targets are optional, not the default live extract; OCR live wiring (T6) is not done. | `deploy/records-runtime/README.md`, [RECORDS-OCR-STAGE.md](RECORDS-OCR-STAGE.md) |
+| Records stages | Sync, adoption, portal, extract and outputs, then non-fatal notify, which sends a metadata-only Telegram message. Phase 2 OCR targets are optional, not the default live extract; OCR live wiring (T6) is not done. | `deploy/records-runtime/README.md`, [RECORDS-OCR-STAGE.md](RECORDS-OCR-STAGE.md) |
 
 Which engine build is installed is recorded by the Flock coordinator, not in this repository.
 

@@ -10,7 +10,7 @@ non-fatal behaviour are unchanged. Nothing here sends mail, approves, publishes 
   other). Items, not messages: a mail body and each attachment count separately. "New" means the
   original's SHA-256 was not in `run-outputs/<run_id>/arrival-baseline.json`, captured (owner-only,
   first capture wins) at the start of sync. Duplicate delivery of identical bytes counts zero.
-- `Done`: the seven fixed stage names with report status and counts or error code.
+- `Done`: the names of the work stages with report status and counts or error code.
 - `Needs G (pre-decision state)`: drafts pending in the approval queue when the run's outputs stage
   projected the report (a backlog count, not newly drafted) and hold groups with issue occurrences
   (occurrences are not distinct records). The projection is captured before the wrapper replays

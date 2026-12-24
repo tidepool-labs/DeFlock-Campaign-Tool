@@ -175,11 +175,11 @@ SHA256 b7aa61c4a9a8af68b0fb798d91e115c5dcf76963784c6aa7828a4a312856996c
 (re-pinned with the report schema for T15 additive OCR/refusal counts and schema-valid chain errors; previously re-pinned after the additive per-run fact-sheet, comparison and request-register
 writers and the disabled-by-default private digest seam in stage_outputs;
 STAGES, HANDLERS and the stage_outputs(args) signature are unchanged).
-STAGES/HANDLERS remain sync, delta, adoption, portal, extract, digest_gates,
-outputs. F-046 will add an explicitly enabled INTERNAL comprehension adapter
-at stage_outputs(args), after extraction/gating, then digest generation. There
+STAGES/HANDLERS are sync, adoption, portal, extract, outputs (delta and
+digest_gates left with AGE-8517). F-046 will add an explicitly enabled INTERNAL comprehension adapter
+at stage_outputs(args), after extraction, then digest generation. There
 are no new top-level kind/units/detect stages, no stage-count change, and no
-replacement of digest_gates or its human-review-required semantics.
+weaker human-review-required semantics.
 
 Future proposed config comprehension.enabled, kind_enabled, units_enabled,
 detect_enabled all default false; digest.enabled=false is separate. Proposed
