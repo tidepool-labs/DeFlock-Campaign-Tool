@@ -87,6 +87,10 @@ absent or structurally blank numeric cells with verified style indexes and no
 payload. Vertical, overlapping, ambiguous, or value-bearing covered ranges
 remain held. Native accounting still counts the serialized cells unchanged.
 
+It also accepts Excel's list of threaded-comment authors (`xl/persons/person.xml`)
+when that list is empty. A list that names anyone, and any comment part, remain
+held.
+
 Hidden/veryHidden states and the complete structural accounting remain in the
 content envelope. Boolean false review flags mean no approval granted. Native
 qualification never grants semantic, visual, legal or independent approval.
