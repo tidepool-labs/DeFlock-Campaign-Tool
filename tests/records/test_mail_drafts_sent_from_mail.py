@@ -86,7 +86,7 @@ class SentFromMail(unittest.TestCase):
         source.send_results.return_value = []
         source.mail_drafts.return_value = [sent]
         self.assertEqual(console_review.delivery_context(source, edited),
-                         (False, console_review.SENT_FROM_MAIL + " A change now cannot call it back, so it is not sent again from here."))
+                         (False, "Already sent from your mail. A change now cannot call it back, so it is not sent again from here."))
         source.mail_drafts.return_value = [row(revision=2)]
         self.assertEqual(console_review.delivery_context(source, edited), (True, "An older copy is still in your Drafts folder. "
                                                                                  "Changing this draft does not change or remove that copy."))

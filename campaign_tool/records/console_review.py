@@ -5,6 +5,7 @@ from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from . import approval_queue, console_followups, console_journal, console_layout, console_phone, draft_templates, letter_send, mail_drafts, mail_preview, mail_send
+from .console_snapshot import COPIED, Delivery, deliveries
 from .outcomes.reading import esc
 from . import ask_gate, ask_ledger, denial_log, denial_reply_check, followup_clock
 
@@ -224,21 +225,20 @@ def approval_status(row, source, delivery_block=None):
         return esc("Approved. Nothing is posted, sent or published.")
     if row["kind"] in draft_templates.NEXT_STEP_KINDS:
         return esc("Approved. Nothing is posted or sent.")
-    result = next((r for r in reversed(source.send_results())
-                   if (r["queue_id"], r.get("revision")) == (row["id"], row["revision"])), {})
+    mail = Delivery(source, row)
+    result = mail.result
     if result.get("state") == "sent":  # the message id stays in the sent-mail record, not in this line
         return esc("Approved and sent on %s." % _at(result["at"]))
     if result.get("state") in ("attempt", "unknown"):
         return esc(UNRESOLVED)
     if delivery_block:
         return esc(delivery_block)
-    placement = next((r for r in reversed(source.mail_drafts())
-                      if (r["queue_id"], r["revision"]) == (row["id"], row["revision"])), {})
+    placement = mail.sure_copy
     if not placement:
         return "Approved, not sent. We have not seen a copy in your Drafts folder yet."
     if mail_drafts.sent_note(placement):
         return esc(mail_drafts.sent_note(placement))
-    if placement.get("state") not in ("placed", "found_existing"):
+    if placement.get("state") not in COPIED:
         return esc("Approved, not sent. It is not in your Drafts folder yet (%s)." % console_layout.words(
             placement.get("code") or placement.get("state") or "not placed").lower())
     # AGE-3184 census 12-16: "Approved, not sent. Sending is off: Sending is not set up on this console." said
@@ -331,68 +331,28 @@ def recovery_note(marker):
            "with a current key. Approving or turning it down again cannot replace the saved approval.</p>" % esc(text)
 
 
-# The letter page's first words for a letter already sent; Draft history's row says the same (console_page_drafts).
-SENT_HERE = "Already sent."
-SENT_FROM_MAIL = "Already sent from your mail."
-
-
 def delivery_context(source, row):
     """All revisions of this identity; unavailable history must not mean unsent."""
-    results = [r for r in source.send_results() if r["queue_id"] == row["id"]]
-    placements = [r for r in source.mail_drafts() if r["queue_id"] == row["id"]]
-    # A refusal logged before the letter was read has no revision. It
-    # cannot establish delivery, nor resolve an attempt on a known revision.
-    for entry in results:
-        if "revision" not in entry and entry.get("state") == "refused":
-            continue
-        if type(entry.get("revision")) is not int or not isinstance(entry.get("state"), str):
-            raise ValueError("delivery_context_invalid")
-    for entry in placements:
-        if type(entry.get("revision")) is not int or not isinstance(entry.get("state"), str):
-            raise ValueError("delivery_context_invalid")
-    if any(r.get("state") == "sent" for r in results):
-        return False, SENT_HERE + " A change now cannot call it back, so it is not sent again from here."
-    if any(r.get("sent_from_mail") for r in placements):
-        return False, (SENT_FROM_MAIL + " A change now cannot call it back, so it is not sent again "
-                       "from here.")
-    if any(r.get("state") not in ("sent", "failed", "refused") for r in results):
+    mail, = deliveries(source, [row])
+    if mail.sent:  # Draft history's row says the same (console_page_drafts)
+        return False, "Already sent%s. A change now cannot call it back, so it is not sent again from here." % (
+            " from your mail" if mail.sent == "mail" else "")
+    if mail.doubt == "send":
         return False, UNRESOLVED
-    if any(r["state"] not in ("placed", "found_existing", "superseded", "failed", "refused") for r in placements):
+    if mail.doubt:
         return False, "We cannot tell what happened to the copy in your mailbox. Check it before you change this draft."
-    if any(r.get("state") in ("placed", "found_existing") for r in placements):
-        return True, ("An older copy is still in your Drafts folder. Changing this draft does not change or remove "
-                      "that copy.")
+    if mail.any_copy:
+        return True, "An older copy is still in your Drafts folder. Changing this draft does not change or remove that copy."
     return True, "We have no record of it being sent."
 
 
 def waiting_in_drafts(rows, source):
-    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder."
-    (AGE-3184 census 12-17: three such letters, none named on Home). The same checks, in the same order, as the
-    page's status line: delivery_context first, then this revision's send result and its copy in Drafts. Unreadable
-    results or copies raise, so the caller says it cannot tell, never "nothing to send"."""
-    results, placements = source.send_results(), source.mail_drafts()
-
-    class Rows:
-        def send_results(self):
-            return results
-
-        def mail_drafts(self):
-            return placements
-
-    out = []
-    for row in rows:
-        if row.get("status") != "approved" or row.get("approval_unverified") or row.get("kind") not in ask_gate.MAIL:
-            continue
-        if not delivery_context(Rows(), row)[0]:
-            continue
-        key = (row["id"], row["revision"])
-        result = next((r for r in reversed(results) if (r["queue_id"], r.get("revision")) == key), {})
-        if result.get("state") in ("sent", "attempt", "unknown"):
-            continue
-        placement = next((r for r in reversed(placements) if (r["queue_id"], r["revision"]) == key), {})
-        if placement.get("state") in ("placed", "found_existing") and not mail_drafts.sent_note(placement):
-            out.append(row)
-    return out
+    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder." Unreadable results or
+    copies raise, so the caller says it cannot tell, never "nothing to send"."""
+    rows = [row for row in rows if row.get("status") == "approved" and not row.get("approval_unverified")
+            and row.get("kind") in ask_gate.MAIL]
+    return [row for row, mail in zip(rows, deliveries(source, rows))
+            if not mail.sent and not mail.doubt and mail.sure_copy.get("state") in COPIED]
 
 
 def refusal_panel(project, row, run_id, source):
@@ -976,19 +936,16 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
                      ("Signature fingerprint", str(proof.get("signature_sha256"))[:12])]
         if tech:
             out.append(_tech(tech))
+    mail = Delivery(source, row)
     # The journal can know about a revision before the served export does.
     manual_handoff = (not letter and row["status"] == "approved" and not unverified and unsent and row["kind"] in MAIL_KINDS
-                      and not row.get("edit_pending")
-                      and not any(r["queue_id"] == row["id"] and r["state"] in ("placed", "found_existing")
-                                  for r in source.mail_drafts()))
+                      and not row.get("edit_pending") and not mail.any_copy)
     if manual_handoff:
         out.append(send_yourself())
         out.append(copy_box(row))
-    copies = [r for r in source.mail_drafts() if (r["queue_id"], r["revision"]) == (row["id"], row["revision"])
-              ] if revise else []
-    if copies and copies[-1]["state"] in ("placed", "found_existing") and copies[-1].get("message_id"):
+    if revise and mail.sure_copy.get("state") in COPIED and mail.copy.get("message_id"):
         out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % console_layout.mail_link(
-            copies[-1]["message_id"], "Open this copy in your mail"))
+            mail.copy["message_id"], "Open this copy in your mail"))
     if message:
         out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
     if edit_link:
