@@ -69,7 +69,7 @@ class OCRTests(unittest.TestCase):
         config = {'target': 'TEST', 'stages': [dict(name=n, enabled=True, timeout_seconds=60, argv=['/synthetic'])
                              for n in orch.WORK_STAGES]}
         def run(argv, timeout, schema, work, env):
-            value = stage if run.call == 4 else run_stages.result('ok', {})
+            value = stage if run.call == 3 else run_stages.result('ok', {})
             run.call += 1
             return value['status'], value['counts'], value['error_code'], value, 0
         run.call = 0
@@ -84,7 +84,7 @@ class OCRTests(unittest.TestCase):
         self.assertIsNone(extract.get('new_data'))
         self.assertEqual(report['refusals'], stage['refusals'])
         self.assertEqual(run_report.validate_run_report(report), report)
-        config['stages'][4]['enabled'] = False
+        config['stages'][3]['enabled'] = False
         with mock.patch.object(orch, 'run_stage', side_effect=run):
             orch.execute(config, 'run_20261029T000000Z_1234abcd', 'test', orch.utc_now(),
                          time.time() + 60, path, self.project, env={})

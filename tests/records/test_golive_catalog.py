@@ -21,7 +21,6 @@ Stage | Label | Pipeline | Rehearsal | Attended gate | Live source | Owner
 5 | Save + extract text | yes | yes | no | run_report | flock-coordinator
 6 | OCR | yes | yes | no | evidence | flock-coordinator
 7 | Catalogue / adoption | yes | yes | no | run_report | pipeline
-8 | Digest gates | yes | yes | no | run_report | pipeline
 9 | Facts | yes | yes | no | run_report | pipeline
 10 | Policy comparison | yes | yes | no | run_report | pipeline
 11 | Gap proposals | yes | yes | no | run_report | pipeline
@@ -66,7 +65,7 @@ class GoLiveCatalogueTests(unittest.TestCase):
     def test_c2_pipeline_membership_and_report_labels(self):
         """C2: A console-only row cannot count and a report label cannot drift."""
         self.assertEqual({stage for stage, row in golive_catalog.STAGES.items() if row.pipeline},
-                         {str(stage) for stage in range(1, 21)} | {"17b", "A2"})
+                         {str(stage) for stage in range(1, 21) if stage != 8} | {"17b", "A2"})
         self.assertEqual({stage: row.label for stage, row in golive_catalog.STAGES.items() if stage != "17b"},
                          {stage: row.label for stage, row in golive_stages.STAGES.items()})
 

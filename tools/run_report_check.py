@@ -6,8 +6,8 @@ acceptance remain separate gates. V1 has no receipts, policy, rows, digest or
 rollback evidence, so those requirements cannot receive a positive verdict.
 
 Baseline needs_g entries use (stage, code) identities, like the report schema.
-The same 116 adoption gaps occur in delta AND adoption: these are observations,
-not 232 distinct gaps. Compare each identity independently (no offsetting a
+In an earlier report the same 116 adoption gaps occur in delta AND adoption: these
+are observations, not 232 distinct gaps. Compare each identity independently (no offsetting a
 widened stage with a decrease elsewhere). An absent baseline code allows zero.
 """
 import argparse
@@ -17,7 +17,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from campaign_tool.records.run_report import STAGE_ORDER, adoption_gap_breakdown, validate_run_report
+from campaign_tool.records.run_report import EARLIER_ORDER, adoption_gap_breakdown, validate_run_report
 
 CODE = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
 RUN_ID = re.compile(r"run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}")
@@ -48,7 +48,7 @@ def code_counts(items, baseline=False):
             raise ValueError("invalid baseline entry")
         code, stage, count = item.get("code"), item.get("stage"), item.get("count")
         if (not isinstance(code, str) or not CODE.fullmatch(code)
-                or stage not in STAGE_ORDER or not is_count(count)):
+                or stage not in EARLIER_ORDER or not is_count(count)):  # it has every name
             raise ValueError("invalid needs_g")
         key = (stage, code)
         if key in counts:

@@ -74,7 +74,7 @@ class GoLivePageTests(Base):
         html = self.get("/golive?view=fixture")
         self.assertIn('<h1>Go-live</h1>', html)
         main = self.tech(html)
-        self.assertEqual(main.findtext("./p[@role='status']"), "2 of 22 pipeline stages live")
+        self.assertEqual(main.findtext("./p[@role='status']"), "2 of 21 pipeline stages live")
         # Only stage 1 is LIVE with no remaining step; sync has no rehearsal.
         self.assertIn("1 pipeline stage machine-proven", html)
         self.assertEqual([heading.text for heading in main.findall("h2")], ["Pipeline stages", "Console stages"])
@@ -178,7 +178,7 @@ class GoLivePageTests(Base):
         self.assertIn('name="viewport" content="width=device-width, initial-scale=1"', html)
         self.assertIn('<style id="page-style">' + console_page_golive._STYLE + '</style>', html)
         main = self.tech(html)
-        self.assertEqual(main.findtext("./p[@role='status']"), "0 of 22 pipeline stages live")
+        self.assertEqual(main.findtext("./p[@role='status']"), "0 of 21 pipeline stages live")
         regions = main.findall("./div[@role='region']")
         self.assertEqual([region.attrib for region in regions], [
             {"class": "scroll", "role": "region", "tabindex": "0", "aria-label": title}
@@ -203,7 +203,7 @@ class GoLivePageTests(Base):
             path.touch(mode=0o600)
             self.write(path, data)
         html = self.get()
-        self.assertIn('<section class="task"><h2>Needs you</h2><p>1 of 22 records steps run for real. 1 step waits for '
+        self.assertIn('<section class="task"><h2>Needs you</h2><p>1 of 21 records steps run for real. 1 step waits for '
                       'you: console sign-in.</p><a class="task-primary" href="#left">See what is left</a></section>', html)
         self.assertEqual(html.count('class="task-primary"'), 1)
         self.assertEqual(html.count('id="left"'), 1)
@@ -246,7 +246,7 @@ class GoLivePageTests(Base):
         add(record("A4", "live"))
         add(record("A4", "rehearsal"))
         html = self.get()
-        self.assertIn('<section class="task"><h2>Needs you</h2><p>0 of 22 records steps run for real. 2 steps wait for '
+        self.assertIn('<section class="task"><h2>Needs you</h2><p>0 of 21 records steps run for real. 2 steps wait for '
                       'you: sending requests, console sign-in.</p><a class="task-primary" href="#left">See what is left</a></section>', html)
         shown = visible_text(html)
         self.assertIn("Console sign-in Runs for real, but its check is still to do. Who: you.", shown)

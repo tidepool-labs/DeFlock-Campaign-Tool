@@ -69,7 +69,7 @@ class LeaseWrapper(harness.RuntimeHarness):
             self.assertFalse((out / "o").exists())
 
     def test_unheld_run_is_unchanged_and_holds_the_lease_while_it_works(self):
-        self.stage_spec("delta")["sleep_seconds"] = 3
+        self.stage_spec("adoption")["sleep_seconds"] = 3
         self.write_fixture()
         proc = subprocess.Popen(["/bin/sh", str(self.script), "--target", "TEST"],
                                 env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),

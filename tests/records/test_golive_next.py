@@ -41,7 +41,7 @@ REASON_CASES = (
     ("LIVE_MISSING", "18", [_R, _G]),
     ("LIVE_FAILED", "18", [_R, _G, receipt("18", "live", result="fail")]),
     ("AGGREGATE_ONLY", "9", [receipt("9", "rehearsal")]),
-    ("NOT_POSITIVE", "8", [receipt("8", "rehearsal")]),
+    ("NOT_POSITIVE", "7", [receipt("7", "rehearsal")]),
 )
 
 
@@ -107,19 +107,19 @@ class PlanTests(unittest.TestCase):
         """C1: LIVE wins even with gaps; failed, stale and wrong-engine receipts do not."""
         evidence = [receipt("1", "live"), receipt("3", "live"),
                     receipt("4", "rehearsal", stamp="2026-01-05T00:00:00Z"), receipt("4", "gate"),
-                    receipt("9", "rehearsal"), receipt("8", "rehearsal"),
+                    receipt("9", "rehearsal"), receipt("7", "rehearsal"),
                     receipt("15", "rehearsal"), receipt("15", "gate", engine="b"),
                     receipt("19", "rehearsal", result="fail"),
                     receipt("18", "rehearsal"), receipt("18", "gate", result="fail"),
                     receipt("17b", "live", result="fail")]
         rows = [r for r in golive_ledger.build([], evidence, NOW)
-                if r["stage"] in {"1", "3", "4", "8", "9", "15", "17b", "18", "19"}]
+                if r["stage"] in {"1", "3", "4", "7", "9", "15", "17b", "18", "19"}]
         self.assertEqual(golive_next.plan(rows), [
             dict(stage="4", action="rehearse", owner="operator", reason="STALE"),
             dict(stage="19", action="rehearse", owner="operator", reason="REHEARSAL_FAIL"),
             dict(stage="15", action="gate", owner="operator", reason="ENGINE_CHANGED"),
             dict(stage="18", action="gate", owner="operator", reason="GATE_FAIL"),
-            dict(stage="8", action="go live", owner="pipeline", reason="NOT_POSITIVE"),
+            dict(stage="7", action="go live", owner="pipeline", reason="NOT_POSITIVE"),
             dict(stage="9", action="go live", owner="pipeline", reason="AGGREGATE_ONLY"),
             dict(stage="17b", action="go live", owner="operator", reason="LIVE_FAILED"),
         ])
@@ -287,7 +287,7 @@ class CommandsTests(unittest.TestCase):
         self.assertEqual("\n".join(kept) + "\n", plain)
 
     def test_c2_rehearse_names_the_command_only_for_a_covered_stage(self):
-        """C2: Stages 7 and 8 have drivers; a stage with no driver says so instead of printing a command that would fail.
+        """C2: Stages 7 and 9 have drivers; a stage with no driver says so instead of printing a command that would fail.
 
         Bug caught: printing `records rehearse --stage 2` for every stage, which the CLI rejects.
         The uncovered example hides stage 5's driver instead of assuming none exists, so adding a driver
@@ -296,9 +296,9 @@ class CommandsTests(unittest.TestCase):
         code, out, err = self.run_main([], "--stage", "7", "--commands")
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith("\n   run: records rehearse --stage 7 --out <DIR>\n"))
-        code, out, err = self.run_main([], "--stage", "8", "--commands")
+        code, out, err = self.run_main([], "--stage", "9", "--commands")
         self.assertEqual((code, err), (0, ""))
-        self.assertTrue(out.endswith("\n   run: records rehearse --stage 8 --out <DIR>\n"))
+        self.assertTrue(out.endswith("\n   run: records rehearse --stage 9 --out <DIR>\n"))
         without_five = tuple(d for d in rehearse.discover() if "5" not in d.STAGES)
         with patch("campaign_tool.records.rehearse.discover", return_value=without_five):
             code, out, err = self.run_main([], "--stage", "5", "--commands")

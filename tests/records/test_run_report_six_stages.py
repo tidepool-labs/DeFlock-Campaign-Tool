@@ -1,4 +1,4 @@
-"""AGE-8220: every reader of a stored run report takes one with eight stages or with the six that stay.
+"""Every reader of a stored run report takes one with the six stages of a run, or with the eight it had until AGE-8517.
 
 ``answers`` asks each reader once. Without a line about delta or digest_gates, a run must read the same in both shapes."""
 import copy
@@ -118,12 +118,12 @@ class Readers(Panel):
 
 
 class SixStages(Readers):
-    SHOW_STAGES = ("golive_stages", "arrival message", "run_report_check", "run_report_review", "notify-suppressed",
-                   "notify-fallback", "notify.py", "/runs", "/run", "/automation", "/stages")
+    SHOW_STAGES = ("arrival message", "run_report_check", "run_report_review", "notify-suppressed",
+                   "notify-fallback", "notify.py", "stage_stale_check", "/runs", "/run", "/automation")
 
     def test_only_the_two_lists_pass_each_in_its_order(self):
         self.assertEqual(run_report.STAGE_ORDERS, (EIGHT, SIX))
-        self.assertEqual(run_report.STAGE_ORDER, EIGHT)  # the run still writes eight
+        self.assertEqual(run_report.STAGE_ORDER, SIX)  # what a run writes
         forms = run_report.load_schema()["properties"]["stages"]["oneOf"]
         self.assertEqual([tuple(entry["properties"]["name"]["const"] for entry in form["prefixItems"]) for form in forms],
                          [EIGHT, SIX])
@@ -173,8 +173,8 @@ class SixStages(Readers):
         self.assertEqual([name for name in EIGHT if "<td>%s</td>" % name in six["/automation"]], list(SIX))
         self.assertNotIn("no stage evidence", six["/automation"])
         self.assertRegex(six["golive_stages"], r"\n5 \| Save \+ extract text \| proven \| run_20260101T120000Z")
-        self.assertRegex(six["golive_stages"], r"\n8 \| Digest gates \| not reported \| - ")
-        self.assertIn(" alerts=0 ", six["stage_stale_check"])
+        self.assertIn(" stages=5 alerts=0 ", six["stage_stale_check"])
+        self.assertIn(" stages=7 alerts=0 ", eight["stage_stale_check"])
         for verb, end in (("notify-suppressed", "skipped NOTIFY_SUPPRESSED_ATTENDED"), ("notify-fallback", "fail NOTIFY_HELPER_FAILED"),
                           ("notify.py", "fail NOTIFY_API_BASE_NOT_ALLOWED")):
             self.assertEqual(six[verb].splitlines()[0], "exit 0")
@@ -193,7 +193,7 @@ class SixStages(Readers):
 
     def test_a_run_that_failed_with_a_skipped_tail(self):
         eight, six = self.both("failed")
-        self.assert_same(eight, six, *self.SHOW_STAGES, "stage_stale_check")
+        self.assert_same(eight, six, *self.SHOW_STAGES)
         self.assertIn("failed at stage adoption (ADOPTION_FAILED, exit 12)", six["message"])
         self.assertIn("repeated_failures", six["pipeline_health"])
         shown = visible_text(six["/run"])
@@ -203,24 +203,15 @@ class SixStages(Readers):
         self.assertIn("In the last update, 3 later steps did not run.", visible_text(six["/automation"]))
         self.assertEqual(re.findall(r"stale:(\w+)", six["stage_stale_check"]), ["adoption", "extract", "outputs", "portal"])
 
-    def test_a_stage_that_left_keeps_its_history(self):
-        gone, never = "The last real update did not check it. ", "It has not passed in any real update yet."
-        for status, words in (("ok", gone + "Last passed 1 real update ago."), ("fail", gone + never), (None, gone + never)):
-            runs = [made(EIGHT if status else SIX, hour=6), made(EIGHT if status else SIX, hour=9), made(SIX, hour=12)]
-            for run in runs[:2] if status else ():
-                run["stages"][5].update(status=status, error_code="GATES_FAILED" if status == "fail" else None)
-                if status == "ok":
-                    run["stages"][5].update(counts=dict(input=1, output=1, failed=0, skipped=0),
-                                            outcomes=[{"code": "GATE_COMPLETED_THIS_RUN", "count": 1}])
-                run["overall_status"] = status
-            with self.subTest(status=status):
-                found = self.answers(*runs)
+    def test_a_stage_that_left_is_no_step_any_more(self):
+        for shape in (EIGHT, SIX):
+            with self.subTest(stages=len(shape)):
+                found = self.answers(made(shape, hour=6), made(shape, hour=9))
+                for reader in ("golive_stages", "golive_ledger"):
+                    self.assertNotRegex(found[reader], r"(?m)^8 ")
+                self.assertNotIn("Checks before results", found["/stages"] + found["/golive"])
                 listed = dict(re.findall(r"<li><strong>(.*?)</strong><span>(.*?)</span></li>", found["/stages"]))
-                self.assertEqual(listed[NAMES["8"]], words)
                 self.assertEqual(listed[NAMES["16"]], "No real update has checked it yet.")  # no report ever has this step
-                if status == "ok":
-                    for reader in ("golive_stages", "golive_ledger"):
-                        self.assertRegex(found[reader], r"(?m)^8 .*run_20260101T090000Z")
 
     def test_without_a_report_the_automation_page_lists_the_stages_of_the_run(self):
         page = "".join(console_automation._technical(dict(console_automation.load(None, units=()), now=NOW.isoformat())))

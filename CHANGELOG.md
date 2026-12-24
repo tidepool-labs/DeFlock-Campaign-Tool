@@ -23,7 +23,16 @@
 - The console finds each page in one table, `campaign_tool/records/console_pages.py`; no page, address or answer changes.
   The anonymous sweep `console_edge_smoke` now asks for every address of the console, not only for some of them.
 - Every reader of a run report (console, health check, message, go-live rows, tools) also takes one with six stages: sync,
-  adoption, portal, extract, outputs, notify. The run still writes eight, and any other list is refused as before.
+  adoption, portal, extract, outputs, notify. Any other list is refused as before.
+- The daily run has six stages now: `delta` (a dry run of adoption) and `digest_gates` (a count of rows that no longer
+  move) are gone. The others keep their exit codes: 10 sync, 12 adoption, 13 portal, 14 extract, 16 outputs; 11 and 15 are
+  not used again. **Before the switch** take both entries out of the stage plan (`host/LIVE.json.in`): the new engine refuses a
+  plan that has them, the old one a plan without. Order and way back: `deploy/records-runtime/README.md`. Reports with
+  eight stages read as before. The rehearsal `rehearse_digest_gates` ends, and so does row 8, "Digest gates", on `/golive`
+  and `/stages`: all steps live is now 21 of 21, not 22 of 22. Evidence recorded for row 8 stays where it is and still
+  loads. Saved mail that cannot be read ended the run in `delta` (11); now `adoption` fails (12, `ADOPTION_REFUSED`), and
+  the later stages still run where the plan says `"on_fail": "continue"` for adoption. A ledger change that a stopped
+  writer left open (WAL) no longer ends the run: adoption makes its backup and settles it.
 - The daily run makes no catalog cards any more; cards, receipts and rows that exist stay and are backed up. `--catalog-new-adoptions`
   is still accepted on `extract` and does nothing. The commands `campaign_tool.records.catalog` and `campaign_tool.records.catalog_links`
   end. `records.agency_reconciliation` stays and reads snapshots made before.

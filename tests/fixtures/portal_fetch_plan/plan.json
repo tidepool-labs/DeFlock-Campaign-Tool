@@ -31,31 +31,6 @@
    "on_fail": "stop"
   },
   {
-   "name": "delta",
-   "argv": [
-    "/synthetic/bin/container",
-    "exec",
-    "-u",
-    "synthetic-user",
-    "synthetic-container",
-    "env",
-    "PYTHONPATH=/synthetic/portal-fixture/engine-synthetic-a",
-    "/synthetic/bin/python",
-    "-B",
-    "-m",
-    "campaign_tool.records.run_stages",
-    "delta",
-    "--project",
-    "/synthetic/portal-fixture/records-project",
-    "--timeout",
-    "590",
-    "--run-id",
-    "{run_id}"
-   ],
-   "timeout_seconds": 600,
-   "on_fail": "stop"
-  },
-  {
    "name": "adoption",
    "argv": [
     "/synthetic/bin/container",
@@ -136,31 +111,6 @@
     "120"
    ],
    "timeout_seconds": 600,
-   "on_fail": "stop"
-  },
-  {
-   "name": "digest_gates",
-   "argv": [
-    "/synthetic/bin/container",
-    "exec",
-    "-u",
-    "synthetic-user",
-    "synthetic-container",
-    "env",
-    "PYTHONPATH=/synthetic/portal-fixture/engine-synthetic-a",
-    "/synthetic/bin/python",
-    "-B",
-    "-m",
-    "campaign_tool.records.run_stages",
-    "digest_gates",
-    "--project",
-    "/synthetic/portal-fixture/records-project",
-    "--timeout",
-    "110",
-    "--run-id",
-    "{run_id}"
-   ],
-   "timeout_seconds": 120,
    "on_fail": "stop"
   },
   {

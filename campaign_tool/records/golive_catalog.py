@@ -28,7 +28,6 @@ _OWNERS = {
     "5": "flock-coordinator",
     "6": "flock-coordinator",
     "7": "pipeline",
-    "8": "pipeline",
     "9": "pipeline",
     "10": "pipeline",
     "11": "pipeline",

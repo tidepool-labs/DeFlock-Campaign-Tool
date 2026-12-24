@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from campaign_tool.records import golive_record
-from campaign_tool.records import rehearsal_receipt as rr
+from campaign_tool.records import golive_record, rehearsal_receipt as rr
 from campaign_tool.records.run_stages import SANDBOX_MARKER
 
 START = "2026-01-02T03:04:04Z"
@@ -211,15 +211,38 @@ class ReceiptTests(unittest.TestCase):
                          (False, ["REHEARSAL_ENGINE_MISMATCH"]))
 
     def test_c2_a_stage_needs_its_own_driver_and_every_step(self):
-        """C2: Another driver, or its own driver with a step missing, does not rehearse stage 8."""
-        steps = ["count_gated_only", "proposal_needs_review", "blocked_work_visible"]
-        for module, names, codes in (("rehearse_digest_gates", steps, []),
+        """C2: Another driver, or its own driver with a step missing, does not rehearse stage A2."""
+        steps = ["build_import", "selected_run", "sealed_snapshot"]
+        for module, names, codes in (("rehearse_export", steps, []),
                                      (MODULE, steps, ["REHEARSAL_STAGE_INCOMPLETE"]),
-                                     ("rehearse_digest_gates", steps[1:], ["REHEARSAL_STAGE_INCOMPLETE"])):
+                                     ("rehearse_export", steps[1:], ["REHEARSAL_STAGE_INCOMPLETE"])):
             with self.subTest(module=module, names=names):
-                driver = dict(self.driver, stages=["8"], steps=[{"name": n, "code": "OK", "outputs": []} for n in names])
+                driver = dict(self.driver, stages=["A2"], steps=[{"name": n, "code": "OK", "outputs": []} for n in names])
                 receipt = rr.build(module, driver, self.sandbox, START, FINISH, ENGINE)
                 self.assertEqual((receipt["qualified"], receipt["qualify_codes"]), (not codes, codes))
+
+    def test_c2_a_receipt_of_an_earlier_driver_reads_and_proves_only_what_it_did(self):
+        """C2: Stage 2 ended at delta and stage 8 had a driver until AGE-8517; each receipt here is one that such an engine wrote."""
+        sync = ["prepare_mailbox", "failed_fetch_is_not_ok", "empty_fetch_is_not_ok", "sync_fetches_receipts",
+                "unreadable_status_warns", "delta_sees_new_message", "no_sends"]
+        gates = ["count_gated_only", "proposal_needs_review", "blocked_work_visible"]
+        now = [n.replace("delta_sees", "adoption_saves") for n in sync]
+        lacks = ["REHEARSAL_STAGE_INCOMPLETE"]
+        for stage, module, names, wrote, today in (
+                ("2", "rehearse_sync", sync, [], lacks), ("2", "rehearse_sync", sync[:-1], lacks, lacks), ("2", MODULE, sync, lacks, lacks),
+                ("2", "rehearse_sync", now, [], []), ("2", "rehearse_sync", now[:-1], lacks, lacks),
+                ("8", "rehearse_digest_gates", gates, [], []), ("8", "rehearse_digest_gates", gates[1:], lacks, lacks), ("8", MODULE, gates, lacks, lacks)):
+            with self.subTest(stage=stage, module=module, names=len(names), wrote=wrote):
+                self.driver.update(stages=[stage], steps=[{"name": n, "code": "OK", "outputs": []} for n in names])
+                receipt = {**self.expected(*wrote), "module": module}
+                path = self.root / "receipt.json"
+                path.write_text(json.dumps(receipt), encoding="utf-8")
+                self.assertEqual(rr.read(path), receipt)
+                self.assertEqual(rr.qualify(receipt, now=NOW), (not today, today))
+                row = golive_record.from_rehearsal(path, stage, NOW)
+                self.assertEqual((row["result"], row["codes"]), ("fail" if today else "pass", today))
+        self.driver.update(stages=["2"], steps=[{"name": n, "code": "OK", "outputs": []} for n in sync[1:]])
+        self.assert_refused(ValueError, rr._validate, {**self.expected(), "module": "rehearse_sync"})  # says it qualified; it never did
 
     def test_c2_combines_reasons_in_fixed_order(self):
         """C2: Multiple refusal reasons are ordered and the stored result is not mutated."""

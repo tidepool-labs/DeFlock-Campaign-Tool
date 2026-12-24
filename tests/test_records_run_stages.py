@@ -31,7 +31,6 @@ from unittest import mock
 
 from campaign_tool.records import mail_seen, native_extract, run_orchestrator, run_report, run_stages
 from campaign_tool.records import run as records_run
-from campaign_tool.records.ledger import store
 from campaign_tool.records.portal.policy import PortalError, parse_approval
 from tests.test_records_portal import NOW, policy_data
 from contextlib import closing
@@ -56,22 +55,16 @@ def eml(body_html):
             + body_html + "\r\n").encode()
 
 
-def synthetic_ledger(path, *, extract=None, gated=None, proposals=0, mail_messages=2):
+def synthetic_ledger(path, *, extract=None, mail_messages=2):
     """Only the tables/columns the count-only stages read (real schema: see smoke test)."""
     con = sqlite3.connect(path)
     con.executescript("""
         CREATE TABLE stage_state(original_sha256 TEXT, stage TEXT, status TEXT);
-        CREATE TABLE proposals(id TEXT);
         CREATE TABLE mail_messages(id TEXT);
         CREATE TABLE originals(sha256 TEXT);
     """)
-    n = 0
-    for stage, states in (("extract", extract or {}), *((s, (gated or {}).get(s, {})) for s in run_stages.GATED)):
-        for status, count in states.items():
-            for _ in range(count):
-                n += 1
-                con.execute("INSERT INTO stage_state VALUES(?,?,?)", (f"sha{n}", stage, status))
-    con.executemany("INSERT INTO proposals VALUES(?)", [(f"p{i}",) for i in range(proposals)])
+    states = [status for status, count in (extract or {}).items() for _ in range(count)]
+    con.executemany("INSERT INTO stage_state VALUES(?,'extract',?)", [(f"sha{n}", status) for n, status in enumerate(states, 1)])
     con.executemany("INSERT INTO mail_messages VALUES(?)", [(f"m{i}",) for i in range(mail_messages)])
     con.executemany("INSERT INTO originals VALUES(?)", [(f"o{i}",) for i in range(3)])
     con.commit()
@@ -163,48 +156,6 @@ ADOPT_REPORT = {"receipts": 154, "eligible_new_messages": 36, "already_adopted":
 
 
 class AdoptionStageTests(StageTestCase):
-    def fake_child(self, code, report):
-        calls = []
-
-        def child(argv, timeout):
-            calls.append(argv)
-            noise = b"progress line /private/x\n"
-            return code, noise + (json.dumps(report).encode() if report is not None else b"")
-        return child, calls
-
-    def test_delta_dry_run(self):
-        child, calls = self.fake_child(0, {**ADOPT_REPORT, "coded_gap_messages": 0, "coded_gaps": {}})
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("delta")
-        self.assertContract(code, parsed, raw)
-        self.assertNotIn("--apply", calls[0])
-        self.assertEqual(parsed["counts"], {"input": 154, "output": 36, "skipped": 3, "failed": 0})
-        self.assertEqual(parsed["outcomes"], [{"code": "GAP_NONE", "count": 154}])
-        # A payload without per-code gaps (older adopter) records nothing rather than a guess.
-        child, _ = self.fake_child(0, {**ADOPT_REPORT, "coded_gap_messages": 0})
-        with mock.patch.object(run_stages, "run_child", child):
-            self.assertNotIn("outcomes", self.stage("delta")[1])
-
-    def test_delta_conflicts_warn_with_blocking_item(self):
-        report = {**ADOPT_REPORT, "identity_conflicts": {"identity_verification_path_changed": 3}}
-        child, _ = self.fake_child(3, report)
-        with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("delta")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual((parsed["status"], parsed["error_code"]), ("warn", "DELTA_BLOCKING_CONFLICTS"))
-        self.assertIn({"code": "ADOPTION_IDENTITY_CONFLICT", "severity": "blocking", "count": 3}, parsed["needs_g"])
-        self.assertEqual(parsed["counts"]["failed"], 3)
-
-    def test_delta_refused_or_failed(self):
-        for code_in, report, expected in ((2, {"status": "refused", "code": "x"}, "DELTA_REFUSED"),
-                                          (0, None, "DELTA_REFUSED"),
-                                          (1, ADOPT_REPORT, "DELTA_FAILED")):
-            child, _ = self.fake_child(code_in, report)
-            with self.subTest(expected=expected), mock.patch.object(run_stages, "run_child", child):
-                code, parsed, raw = self.stage("delta")
-                self.assertContract(code, parsed, raw)
-                self.assertEqual(parsed["error_code"], expected)
-
     def test_adoption_not_configured_is_skipped(self):
         code, parsed, raw = self.stage("adoption")
         self.assertContract(code, parsed, raw)
@@ -302,23 +253,11 @@ class AdoptionStageTests(StageTestCase):
                                               {"code": "GAP_NONE", "count": 39}])
         self.assertEqual((parsed["counts"]["failed"], code), (2, 1))
 
-    def test_delta_failed_and_warn_forward_their_own_gaps(self):
-        gaps = {"original_scope_unresolved": 113, "other_code": 2}
-        report = {**ADOPT_REPORT, "unaccepted_coded_gaps": {"other_code": 2}, "coded_gaps": gaps}
-        for rc, error in ((1, "DELTA_FAILED"), (3, "DELTA_BLOCKING_CONFLICTS")):
-            child, _ = self.fake_child(rc, report)
-            with self.subTest(error=error), mock.patch.object(run_stages, "run_child", child):
-                code, parsed, raw = self.stage("delta")
-                self.assertContract(code, parsed, raw)
-                self.assertEqual(parsed["error_code"], error)
-                self.assertEqual({r["code"]: r["count"] for r in parsed["outcomes"]},
-                                 {"GA_ORIGINAL_SCOPE_UNRESOLVED": 113, "GB_OTHER_CODE": 2, "GAP_NONE": 39})
-
     def test_unsafe_gap_code_is_not_echoed_into_the_result(self):
         report = {**ADOPT_REPORT, "coded_gaps": {"Bad Code/private": 115}}
-        child, _ = self.fake_child(0, report)
+        child, _ = self.adopt_child(report)
         with mock.patch.object(run_stages, "run_child", child):
-            code, parsed, raw = self.stage("delta")
+            code, parsed, raw = self.stage("adoption", "--config", "/cfg.json")
         self.assertContract(code, parsed, raw)
         self.assertNotIn("outcomes", parsed)
         self.assertNotIn("private", raw)
@@ -330,18 +269,17 @@ class AdoptionStageTests(StageTestCase):
         mixed = {**ADOPT_REPORT, "unaccepted_coded_gaps": {"other_code": 2},
                  "coded_gaps": {"original_scope_unresolved": 113, "other_code": 2}}
         for label, payload in (("zero input", empty), ("mixed", mixed)):
-            child, _ = self.fake_child(0, payload)
+            child, _ = self.adopt_child(payload)
             with self.subTest(label), mock.patch.object(run_stages, "run_child", child):
-                code, delta, raw = self.stage("delta")
-                self.assertContract(code, delta, raw)
+                code, adoption, raw = self.stage("adoption", "--config", "/cfg.json")
+                self.assertContract(code, adoption, raw)
             skipped = self.stage("adoption")[1]  # no --config: skipped, no classified payload
             self.assertNotIn("outcomes", skipped)
-            report = self.run_report_for({"delta": delta, "adoption": delta})
+            report = self.run_report_for({"adoption": adoption})
             stages = {s["name"]: s for s in report["stages"]}
-            self.assertEqual(stages["delta"]["outcomes"], delta["outcomes"])
-            self.assertEqual(stages["adoption"]["outcomes"], delta["outcomes"])
+            self.assertEqual(stages["adoption"]["outcomes"], adoption["outcomes"])
             self.assertEqual(stages["sync"].get("outcomes"), None)
-            self.assertEqual(label == "zero input", delta["outcomes"] == [])
+            self.assertEqual(label == "zero input", adoption["outcomes"] == [])
 
     def run_report_for(self, results):
         """Run the real orchestrator parser and report writer over canned stage result lines."""
@@ -714,7 +652,6 @@ class CountStageTests(StageTestCase):
 
     def test_missing_ledger_is_unreadable_and_not_created(self):
         for stage, expected in (("extract", "EXTRACT_ROOT_NOT_INITIALIZED"),
-                                ("digest_gates", "GATES_LEDGER_UNREADABLE"),
                                 ("outputs", "OUTPUTS_LEDGER_UNREADABLE")):
             with self.subTest(stage):
                 code, parsed, raw = self.stage(stage)
@@ -728,12 +665,10 @@ class CountStageTests(StageTestCase):
         wal.write_bytes(b"x" * 32)
         before = (self.ledger.read_bytes(), wal.read_bytes(), self.sidecars(self.ledger))
         # extract is a writer under the root lock (no snapshot read); see test_native_extract.
-        for stage, expected in (("digest_gates", "GATES_LEDGER_BUSY"), ("outputs", "OUTPUTS_LEDGER_BUSY")):
-            with self.subTest(stage):
-                code, parsed, raw = self.stage(stage)
-                self.assertContract(code, parsed, raw)
-                self.assertEqual((parsed["status"], parsed["error_code"]), ("warn", expected))
-                self.assertEqual(parsed["needs_g"], [{"code": "LEDGER_WAL_PENDING", "severity": "info", "count": 1}])
+        code, parsed, raw = self.stage("outputs")
+        self.assertContract(code, parsed, raw)
+        self.assertEqual((parsed["status"], parsed["error_code"]), ("warn", "OUTPUTS_LEDGER_BUSY"))
+        self.assertEqual(parsed["needs_g"], [{"code": "LEDGER_WAL_PENDING", "severity": "info", "count": 1}])
         self.assertEqual((self.ledger.read_bytes(), wal.read_bytes(), self.sidecars(self.ledger)), before)
         self.assertFalse((self.project / "run-outputs").exists())
 
@@ -755,26 +690,6 @@ class CountStageTests(StageTestCase):
         with run_stages.snapshot_ro(self.ledger) as db, self.assertRaises(sqlite3.Error):
             db.execute("INSERT INTO originals VALUES('x')")
 
-    def test_digest_gates_review_required(self):
-        synthetic_ledger(self.ledger, gated={"catalog": {"done": 2, "pending": 1}, "privacy": {"blocked": 1}},
-                         proposals=2)
-        code, parsed, raw = self.stage("digest_gates")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual((parsed["status"], parsed["error_code"]), ("warn", "GATE_REVIEW_REQUIRED"))
-        self.assertEqual(parsed["review_required"], 2)
-        self.assertEqual(parsed["counts"], {"input": 4, "output": 2, "failed": 1, "skipped": 1})
-        self.assertEqual(self.sidecars(self.ledger), [])
-
-    def test_digest_gates_ignores_signed_packet_proposals(self):
-        # A G-signed packet proposal (packet_staging) must not turn every later run into GATE_REVIEW_REQUIRED.
-        synthetic_ledger(self.ledger, gated={"catalog": {"done": 2}})
-        with closing(sqlite3.connect(self.ledger)) as con, con:
-            con.execute("INSERT INTO proposals VALUES('prop_pkt_0123456789abcdef_r0')")
-        code, parsed, raw = self.stage("digest_gates")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual(parsed["status"], "ok")
-        self.assertNotIn("review_required", parsed)
-
     def test_outputs_snapshot_counts_only(self):
         synthetic_ledger(self.ledger, extract={"pending": 1}, mail_messages=39)
         with closing(sqlite3.connect(self.portal / "portal.sqlite")) as pdb, pdb:
@@ -794,15 +709,6 @@ class CountStageTests(StageTestCase):
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
         self.assertEqual(self.sidecars(self.ledger), [])
         self.assertEqual(self.sidecars(self.portal / "portal.sqlite"), [])
-
-    def test_real_schema_ledger(self):
-        # A ledger created by the engine itself: queries match the real schema.
-        # (extract over a real engine root: tests/records/test_native_extract.py)
-        store.initialize(self.ledger)
-        code, parsed, raw = self.stage("digest_gates")
-        self.assertContract(code, parsed, raw)
-        self.assertEqual(parsed["status"], "ok")
-        self.assertEqual(self.sidecars(self.ledger), [])
 
 
 class DeadlineTests(unittest.TestCase):
@@ -884,8 +790,8 @@ class SandboxGuardTests(StageTestCase):
         def handler(args):
             calls.append(args.project)
             return run_stages.result("ok", {"input": 1, "output": 1}), 0
-        with mock.patch.dict(run_stages.HANDLERS, {"digest_gates": handler}):
-            code, parsed, raw = self.stage("digest_gates", *extra)
+        with mock.patch.dict(run_stages.HANDLERS, {"outputs": handler}):
+            code, parsed, raw = self.stage("outputs", *extra)
         self.assertContract(code, parsed, raw)
         return code, parsed, calls
 
@@ -977,11 +883,11 @@ class TemplateTests(unittest.TestCase):
         mapped = json.loads(json.dumps(test_plan["stages"]).replace("_TEST@", "@"))
         self.assertNotEqual(test_plan["stages"], live_plan["stages"])
         # DOC-1: LIVE extract = mapped TEST (Phase 1) extract with exactly the tesseract OCR tail.
-        head = mapped[4]["argv"][:mapped[4]["argv"].index("--timeout")]
+        head = mapped[3]["argv"][:mapped[3]["argv"].index("--timeout")]
         self.assertEqual(head[-3:], ["extract", "--project", "@CONTAINER_PROJECT_DIR@"])
-        self.assertEqual(mapped[4], {"name": "extract", "timeout_seconds": 600, "on_fail": "stop", "argv": head + [
+        self.assertEqual(mapped[3], {"name": "extract", "timeout_seconds": 600, "on_fail": "stop", "argv": head + [
             "--timeout", "590", "--run-id", "{run_id}", "--max-documents", "200", "--document-timeout", "120"]})
-        mapped[4] = {"name": "extract", "timeout_seconds": 1500, "on_fail": "stop", "argv": head + [
+        mapped[3] = {"name": "extract", "timeout_seconds": 1500, "on_fail": "stop", "argv": head + [
             "--timeout", "1490", "--run-id", "{run_id}", "--max-documents", "20", "--document-timeout", "1200",
             "--ocr-page-timeout", "180", "--ocr"]}
         self.assertEqual(mapped, live_plan["stages"])

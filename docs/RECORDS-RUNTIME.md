@@ -78,9 +78,9 @@ Use the reviewed records intake process. Never infer a match from a shared porta
 On the next export, check the original message on the correct office timeline, the request clock
 and the remaining unmatched count. A quiet Changes page cannot confirm filing.
 
-## Coded adoption gap breakdown (`stages[].outcomes` on delta and adoption)
+## Coded adoption gap breakdown (`stages[].outcomes` on adoption)
 
-`delta` and `adoption` record which coded adoption gaps hold messages back, not only how many, in the existing run report v1
+`adoption` (and `delta`, in a report with eight stages) records which coded adoption gaps hold messages back, not only how many, in the run report v1
 `stages[].outcomes` field (and `outcomes` in the stage result); no schema version changed. Each `{code, count}` row is a wire code:
 `GA_<CODE>` (a gap code in `mail_adoption.ACCEPTED_GAP_CODES`, reported but not blocking), `GB_<CODE>` (blocking) with `<CODE>` the
 upper-cased adopter gap code, and `GAP_NONE` for the receipts with no coded gap (a count of receipts, not a success count). At most 32

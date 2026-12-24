@@ -71,7 +71,7 @@ class GOLiveStagesTests(unittest.TestCase):
         self.assertIsNone(rows["13"]["masked_by"])
         self.assertIsNone(rows["14"]["last_proven_run"])
         self.assertEqual(rows["14"]["masked_by"], APPROVAL)
-        for stage in ("8", "9", "10"):
+        for stage in ("7", "9", "10"):
             self.assertEqual(rows[stage]["state"], "proven")
         clean = self.report(7, name="a-later.json")
         rows = self.rows()
@@ -88,7 +88,7 @@ class GOLiveStagesTests(unittest.TestCase):
         self.assertIsNone(rows["13"]["last_proven_run"])
         self.assertIsNone(rows["13"]["masked_by"])
         self.assertEqual(rows["14"]["masked_by"], "OUTPUTS_APPROVAL_QUEUE_UNWRITABLE")
-        for stage in ("8", "9", "10"):
+        for stage in ("7", "9", "10"):
             self.assertEqual(rows[stage]["state"], "proven")
 
     def test_full_list_unwritable_queue_is_stage_13_own_failure_not_proof(self):
@@ -220,7 +220,7 @@ class GOLiveStagesTests(unittest.TestCase):
         idle = self.report(7, extracted=0)
         row = self.rows()["5"]
         self.assertEqual((row["state"], row["last_proven_run"], row["runs_since_last_proof"]), ("not proven", real, 1))
-        self.assertEqual(self.rows()["8"]["last_proven_run"], idle)  # unrelated stages unaffected
+        self.assertEqual(self.rows()["7"]["last_proven_run"], idle)  # unrelated stages unaffected
         self.assertIsNone(row["masked_by"])
         self.assertEqual(self.rows()["6"]["last_proven_run"], None)
 
@@ -273,7 +273,7 @@ class GOLiveStagesTests(unittest.TestCase):
         first = subprocess.check_output(cmd, text=True)
         self.assertEqual(subprocess.check_output(cmd, text=True), first)
         self.assertEqual([line.split(" | ")[0] for line in first.splitlines()[2:]],
-                         [str(i) for i in range(1, 21)] + [f"A{i}" for i in range(1, 8)])
+                         [str(i) for i in range(1, 21) if i != 8] + [f"A{i}" for i in range(1, 8)])
         (self.reports / "broken.json").write_text('{"private_body":"not report metadata"}', encoding="utf-8")
         bad = subprocess.run(cmd, text=True, capture_output=True, check=False)
         self.assertEqual((bad.returncode, bad.stdout), (2, ""))

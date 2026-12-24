@@ -35,8 +35,8 @@
 #
 # Exit codes:
 #   0      every work stage ok, warn or skipped
-#   10-16  first failed work stage: 10 sync, 11 delta, 12 adoption,
-#          13 portal, 14 extract, 15 digest_gates, 16 outputs
+#   10-16  first failed work stage: 10 sync, 12 adoption, 13 portal,
+#          14 extract, 16 outputs (11 and 15 are not used any more)
 #   64     usage error
 #   (arrival)  0 also means: nothing pending, or the lock was busy and the
 #          wake is queued in arrival.pending for the holder to drain

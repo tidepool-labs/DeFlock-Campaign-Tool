@@ -14,19 +14,8 @@ _REHEARSAL_AGE = timedelta(days=14)
 
 def _report_proofs(reports):
     # Filter before summarizing so a recent idle run cannot erase older proof.
-    # Adoption output counts this run's work. Digest gates v1 outputs are a
-    # snapshot of all ledger 'done' counts, not completions in this run.
+    # Adoption output counts this run's work.
     def eligible_stage(stage):
-        if stage["name"] == "digest_gates":
-            counts = stage["counts"]
-            completed = [r['count'] for r in stage.get('outcomes', []) if r['code'] == 'GATE_COMPLETED_THIS_RUN']
-            if (stage['status'] != 'ok' or counts['failed'] or len(completed) != 1
-                    or not 0 < completed[0] <= counts['output'] or counts['input'] != counts['output'] + counts['skipped']):
-                return False
-            expected = [{'code': 'GATE_COMPLETED_THIS_RUN', 'count': completed[0]}]
-            if counts['input'] > completed[0]:
-                expected.append({'code': 'GATE_OTHER', 'count': counts['input'] - completed[0]})
-            return stage['outcomes'] == expected
         if stage["name"] == "adoption":
             counts = stage["counts"]
             status, error = stage["status"], stage.get("error_code")
@@ -97,7 +86,7 @@ def _live(stage, rule, record, run_id, now):
         return dict(status="missing", reason="LIVE_FAILED", recorded_at=record["recorded_at"])
     if source is not None and run_id is not None:
         return dict(status="report", run_id=run_id)
-    if source in {"adoption", "digest_gates"}:
+    if source == "adoption":
         return dict(status="missing", reason="NOT_POSITIVE")
     return dict(status="missing")
 

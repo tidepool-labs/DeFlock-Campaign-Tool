@@ -128,7 +128,7 @@ class RealReplayTests(UnreadBase):
         report = self.replay_real(self.eml("pdf.eml", pdf_email()), "clean")
         self.assertEqual((report["result"], report["manual_steps"], report["unread"]), ("PASS", [], []))
         self.assertEqual([s["stage"] for s in report["stages"]], [
-            "arrival_trigger", "save_mail", "extract", "digest_gates", "outputs", "next_steps", "telegram_text", "console"])
+            "arrival_trigger", "save_mail", "extract", "outputs", "next_steps", "telegram_text", "console"])
         self.assertEqual(set(report), {"schema", "run_id", "sandbox", "message_sha256", "sent", "published", "stages",
                                        "manual_steps", "total_seconds", "result", "ocr", "unread"})
         markdown = (self.sandbox("clean") / "proof-report.md").read_text()

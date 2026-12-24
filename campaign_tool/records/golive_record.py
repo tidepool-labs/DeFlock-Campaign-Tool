@@ -134,7 +134,7 @@ def live_row(stage, code, schema, digest, name, now):
                    [] if code is None else [code])
 
 
-_MAX_LIVE_ROWS = 28  # one row per catalogue stage at most
+_MAX_LIVE_ROWS = 28  # one row per stage of the evidence schema at most
 
 # A limitation code names what a passing check cannot prove; it is not a failure. Stage A3 (the loopback
 # console) passes only with CONSOLE_LOOPBACK_ONLY (golive_adapt_console): Access and phone login are A4's proof.

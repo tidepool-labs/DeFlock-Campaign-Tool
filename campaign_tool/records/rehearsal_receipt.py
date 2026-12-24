@@ -33,7 +33,7 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _C
 # A receipt that claims one of these stages qualifies only when it comes from the stage's own driver and records every
 # one of that driver's steps. Stage 11 is the real replay through the outputs stage plus the cited-denial control and
 # the no-send check; a receipt with only the early (adapter-level) steps, or from another module, is not stage 11 evidence.
-# Stage 2 is the real sync stage against the stand-in fetch, its three failure controls, the hand-off to delta and the
+# Stage 2 is the real sync stage against the stand-in fetch, its three failure controls, the hand-off to adoption and the
 # child fence; a receipt without any of them, or from another driver, is not stage 2 evidence.
 # Stage 9 likewise needs the fact-sheet driver's quote/citation and NOT FOUND checks, not just the replay steps.
 # Stage 5 needs the extract driver's OCR-wait and no-send controls; stage 9's driver also saves mail and extracts text,
@@ -45,15 +45,18 @@ _STAGE_REQUIRED = {
     "A2": ("rehearse_export", ("build_import", "selected_run", "sealed_snapshot")),
     "A4": ("rehearse_access_evidence", ("private_fixture", "anonymous_only", "exposed_board_refused")),
     "2": ("rehearse_sync", ("prepare_mailbox", "failed_fetch_is_not_ok", "empty_fetch_is_not_ok", "sync_fetches_receipts",
-                            "unreadable_status_warns", "delta_sees_new_message", "no_sends")),
+                            "unreadable_status_warns", "adoption_saves_new_message", "no_sends")),
     "5": ("rehearse_extract", ("save_mail", "extract_text", "ocr_wait_is_explicit", "no_sends")),
     "6": ("rehearse_ocr", ("tools_ready", "save_mail", "ocr_page_bound", "native_page_not_counted_as_ocr", "no_sends")),
-    "8": ("rehearse_digest_gates", ("count_gated_only", "proposal_needs_review", "blocked_work_visible")),
+    "8": ("rehearse_digest_gates", ("count_gated_only", "proposal_needs_review", "blocked_work_visible")),  # gone with AGE-8517
     "9": ("rehearse_facts", ("save_mail", "extract_text", "write_factsheets", "statements_quote_source",
                              "silent_fields_not_found", "no_sends")),
     "11": ("rehearse_gap_proposals", ("seed_denial", "received_denial", "proposal_written", "proposal_is_review_only",
                                       "cited_denial_proposes_nothing", "no_sends")),
 }
+# What stage 2 asked before AGE-8517. A receipt from then is still a true record; it does not prove what is asked now.
+_EARLIER_REQUIRED = {**_STAGE_REQUIRED, "2": ("rehearse_sync", tuple(
+    name.replace("adoption_saves", "delta_sees") for name in _STAGE_REQUIRED["2"][1]))}
 _FIELDS = {
     "schema", "module", "stages", "started_at", "finished_at", "engine",
     "steps", "manual_steps", "codes", "result", "qualified", "qualify_codes",
@@ -115,9 +118,10 @@ def _validate(receipt):
     # recompute everything else with the same qualifier that build() uses. Stale and
     # target-mismatch are contextual (see qualify), so they are never part of the facts.
     observations = [code for code in (OUTPUT, SANDBOX) if code in receipt["qualify_codes"]]
-    facts = _qualify(receipt, _timestamp(receipt["finished_at"]), None, 14, observations)[1]
+    facts = [_qualify(receipt, _timestamp(receipt["finished_at"]), None, 14, observations, required)[1]
+             for required in (_STAGE_REQUIRED, _EARLIER_REQUIRED)]
     recorded = [code for code in receipt["qualify_codes"] if code not in (STALE, MISMATCH)]
-    if recorded != facts:
+    if recorded not in facts:
         raise ValueError("qualification_inconsistent")
 
 
@@ -227,7 +231,7 @@ def build(module, result, sandbox, started_at, finished_at, engine):
     return receipt
 
 
-def _qualify(receipt, now, target_engine, max_age_days, observations):
+def _qualify(receipt, now, target_engine, max_age_days, observations, stage_required=_STAGE_REQUIRED):
     engine = receipt["engine"]
     age = now - _timestamp(receipt["finished_at"])
     bad = set(observations)
@@ -239,7 +243,7 @@ def _qualify(receipt, now, target_engine, max_age_days, observations):
         bad.add(EMPTY)
     names = [step["name"] for step in receipt["steps"]]
     for stage in receipt["stages"]:
-        module, required = _STAGE_REQUIRED.get(stage, (None, ()))
+        module, required = stage_required.get(stage, (None, ()))
         if module is not None and (receipt["module"] != module or not set(required) <= set(names)):
             bad.add(INCOMPLETE)
     if engine is None:
