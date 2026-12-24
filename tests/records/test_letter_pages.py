@@ -8,6 +8,7 @@ import html
 import io
 import json
 import re
+import sys
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from unittest import mock
 from campaign_tool.records import approval_queue as aq, console_journal as cj, console_page_motion, console_phone, console_settings, console_snapshot
 from campaign_tool.records import draft_import, letter_send as ls, mail_drafts as md
 from campaign_tool.records.outcomes import timeline
-from tests.records import test_console_apply, test_console_hosted_decisions as hosted
+from tests.records import letter_world, test_console_apply, test_console_hosted_decisions as hosted
 from tests.records.letter_world import ACTOR, CLAIMS, clock, later
 from tests.records.test_console_model import RUN
 from tests.records.test_draft_import import document
@@ -428,6 +429,32 @@ class Posts(Console):
                     code, _, page = self.post(path, 4, **{"id": self.ident, **fields})
                 self.assertEqual((code, "Goes out at" in page), (409, True))
                 self.assertEqual([line["action"] for line in self.lines()], [ls.SEND, ls.END, ls.SEND])
+
+    def test_equal_taps_of_one_second_are_two_taps(self):
+        """Their lines are the same byte for byte, and so are their ids."""
+        moment = later(0).replace(microsecond=0)
+        with mock.patch.object(letter_world, "later", lambda minute: moment), mock.patch.object(sys.modules[__name__], "later", lambda minute: moment):
+            self.write()
+            self.assertEqual(self.post("/review/send", **self.fields("/review/send", self.page("/review?id=ID")))[0], 303)
+            first = self.fields("/review/cancel-send", self.page("/review?id=ID"))
+            self.assertEqual(self.post("/review/cancel-send", **first)[0], 303)
+            self.assertEqual(self.post("/review/send", **self.fields("/review/send", self.page("/review?id=ID")))[0], 303)
+            self.assertEqual(self.lines()[0], self.lines()[2])
+            self.refused("a delayed Cancel", lambda: self.post("/review/cancel-send", **first), 409, "Goes out at")
+            for path, more in (("/approvals/reject", {"reason": "not now"}), ("/review/cancel-send", None)):
+                with self.subTest(path):
+                    self.write(TAP)
+                    fields = more or self.fields(path, self.page("/review?id=ID"))
+                    cancel = ls.cancel
+
+                    def slow(*args):
+                        self.add(end(0, "cancelled"), TAP)
+                        return cancel(*args)
+                    with mock.patch.object(ls, "cancel", slow):
+                        code, _, page = self.post(path, **{"id": self.ident, **fields})
+                    self.assertEqual((code, "Goes out at" in page), (409, True))
+                    self.assertEqual(self.lines()[0], self.lines()[2])
+                    self.assertEqual([line["action"] for line in self.lines()], [ls.SEND, ls.END, ls.SEND])
 
     def test_the_eleventh_letter_of_a_day(self):
         self.write()

@@ -89,8 +89,10 @@ def letters(entries, project_id, now):
 
 
 def last_line(entries, ident):
-    """The id of the letter's newest line of any kind, "" for none: an old page never taps, and an old answer never lands."""
-    return next((entry["entry_id"] for entry in reversed(entries) if entry["target_id"] == ident), "")
+    """Which line of the letter is its newest, of any kind, "" for none: an old page never taps, and an old answer never lands.
+    With its number, because two equal lines of one second have the same id; the journal only grows."""
+    lines = [entry["entry_id"] for entry in entries if entry["target_id"] == ident]
+    return "%d-%s" % (len(lines), lines[-1]) if lines else ""
 
 
 def mode(journal):
@@ -255,7 +257,7 @@ def _ask(child, line):
 def deliver(journal, ident, letter, command):
     """One look at one letter and, when it is due, the hand-over. -> fixed words for the log"""
     tap, due = letter["press"], _now() >= letter["due"]
-    line = tap["entry_id"]  # what the answer will answer
+    line = letter["line"]  # what the answer will answer
     pin = SimpleNamespace(source_project_id=tap["source_project_id"], run_id=tap["export_run_id"], name=tap["export_name"])
 
     def write(action, value, check):
@@ -268,9 +270,9 @@ def deliver(journal, ident, letter, command):
         if answer == "READY" and due:
             def still(entries):
                 mine = letters(entries, pin.source_project_id, _now()).get(ident, {})
-                return (mine.get("state") == "waiting" and mine["press"] == tap and _now() >= mine["due"]
+                return (mine.get("state") == "waiting" and last_line(entries, ident) == line and _now() >= mine["due"]
                         and mode(journal) == mine["mode"] and time.clock_gettime(time.CLOCK_BOOTTIME) - ready < FRESH)
-            line = write(SENDING, line, still)
+            line = "%d-%s" % (int(line.partition("-")[0]) + 1, write(SENDING, tap["entry_id"], still))
             answer, code = _ask(child, "GO")
             state = "sent" if answer == "SENT" else "not_sent" if answer == "NO" and code in ("refused", "record") else "unknown"
         elif answer == "NO":
@@ -306,6 +308,7 @@ def run(journal, command):
         if ident is None:
             return
         asked.add(letter["press"]["entry_id"])
+        letter["line"] = last_line(entries, ident)
         print("letter-send: %s %s" % (ident[:12], deliver(journal, ident, letter, command)), flush=True)
 
 
