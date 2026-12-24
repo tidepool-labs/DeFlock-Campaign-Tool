@@ -254,9 +254,29 @@ class Pages(Console):
                 self.assertEqual((self.status(page), buttons(page), 'id="approved-message"' in page), (said, set(), copy))
         self.make_export(RUN, lambda dest: (dest / "console-model" / "sends.json").unlink())  # nobody knows what went out
         self.assertNotIn(SEND, buttons(self.page("/review?id=ID")))
-        self.write(TAP, end(3, "cancelled"))
-        page = self.page("/review?id=ID", 5)
-        self.assertEqual((buttons(page), 'id="approved-message"' in page), (set(), False))
+        for lines, minute in (([TAP, end(3, "cancelled")], 5), ([TAP], 63)):  # cancelled, and too late: neither can say "not sent"
+            self.write(*lines)
+            page = self.page("/review?id=ID", minute)
+            self.assertEqual((self.status(page), buttons(page), 'id="approved-message"' in page), (CANNOT, set(), True))
+
+    def test_decisions_says_done_only_of_a_cancel(self):
+        def taps(minute):
+            page = self.page("/decisions", minute)
+            return [words(item) for item in re.findall(r'<li class="decision">.*?</li>', page, re.S) if "Send a letter" in item], page
+        self.write((0, "tap", None), (62, "tap", None))
+        rows, page = taps(63)  # the first tap was too late, the second waits
+        self.assertEqual((["Goes out at" in row for row in rows], ["A later choice took its place" in row for row in rows]),
+                         ([True, False], [False, True]), rows)
+        self.write((-30, "tap", None), end(-28, "cancelled"))
+        aq.reject(self.live, self.ident, "tester", "not now")
+        self.make_export(RUN + "-3")
+        rows, page = taps(1)
+        self.assertEqual(["A later choice took its place" in row for row in rows], [True], rows)
+        self.assertNotIn("All done", page)
+        self.write(TAP)
+        with mock.patch.object(ls, "views", side_effect=OSError):
+            rows, page = taps(5)
+        self.assertEqual(["Not known yet" in row for row in rows], [True], rows)
 
     def test_a_held_letter_has_no_button(self):
         self.make_export(RUN + "-3", lambda dest: (dest / "console-model" / "ask-ledger.json").unlink())
@@ -423,6 +443,23 @@ class Posts(Console):
                 self.refused(name + " while it is being sent", lambda: self.post(path, 32, **fields), 409, "It is being sent now.")
                 self.write(TAP, GO, end(31, "sent"))
                 self.refused(name + " after it was sent", lambda: self.post(path, 45, **fields), 409, "Sent at")
+
+    def test_a_look_that_failed_once_lets_no_old_choice_through(self):
+        real = ls.views
+        for steps in ([TAP, GO], [TAP, GO, end(33, "sent")]):
+            with self.subTest(steps=len(steps)):
+                self.write(*steps)
+                before, calls = self.journal(), []
+
+                def once(*args):
+                    calls.append(1)
+                    if len(calls) == 1:
+                        raise OSError
+                    return real(*args)
+                with mock.patch.object(ls, "views", once):
+                    code = self.post("/approvals/edit", 34, id=self.ident, body="Other words", expected_revision="0", **{"return": "review"})[0]
+                self.assertIn(code, (400, 503))
+                self.assertEqual(self.journal(), before)
 
     def test_the_sender_was_faster_than_the_other_choice(self):
         self.write(TAP)

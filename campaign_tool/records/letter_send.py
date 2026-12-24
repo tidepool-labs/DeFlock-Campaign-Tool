@@ -141,6 +141,8 @@ def shown(letter, row, results):
     """The state that counts. The project's own rows of a hand-over come before the lines: they still know a letter that a
     journal put back from a backup does not. Only a letter that is being sent keeps its words until "sent" is there."""
     state = letter["state"] if letter else "ready"
+    if results is None:  # nobody knows what went out
+        return "unknown" if state in ("cancelled", "not_sent") else state
     went = {r.get("state") for r in results if r["queue_id"] == row["id"]} - {"failed", "refused"}
     return "sent" if "sent" in went else "unknown" if went and state not in ("sending", "sent") else state
 
@@ -193,7 +195,7 @@ def views(source, rows):
     try:
         results = source.send_results()
     except MailSendError:
-        results = None  # nobody knows what went out: no button and no copy box
+        results = None  # nobody knows what went out: no button, and no "not sent"
     try:
         exported = datetime.fromisoformat(source.pin.exported_at).astimezone(timezone.utc)
     except (TypeError, ValueError):
@@ -215,7 +217,7 @@ def views(source, rows):
         if row["kind"] != approval_queue.CORRESPONDENCE:
             continue
         letter = known.get(row["id"])
-        state = shown(letter, row, results or [])
+        state = shown(letter, row, results)
         newer = letter is not None and exported > letter["at"]
         marked = row["status"] == "approved" and (row.get("approval_evidence") or {}).get("send")
         if state not in BUSY and newer and (row["status"] == "rejected" or row["status"] == "approved" and not marked):
@@ -229,7 +231,7 @@ def views(source, rows):
         words = _words(state, letter, word, now, sent, send)
         out[row["id"]] = {"state": state, "words": words, "short": words.partition(". ")[0].rstrip("."), "send": send,
                           "cancel": state == "waiting", "choices": state not in BUSY and fresh,
-                          "copy": state in ("cancelled", "not_sent") and results is not None or state == "unknown"}
+                          "copy": state in ("cancelled", "not_sent", "unknown")}
     return out
 
 

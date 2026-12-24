@@ -312,7 +312,12 @@ class JournalSource(snap.SnapshotSource):
         if self.letters is None and self.journal is not None:
             from . import letter_send
             self.letters = {}  # it asks for these rows itself
-            self.letters = letter_send.views(self, rows)
+            try:
+                self.letters = letter_send.views(self, rows)
+            except Exception as error:  # noqa: BLE001 - kept and raised below
+                self.letters = error
+        if isinstance(self.letters, Exception):  # for the whole request: a second look must not let an old page's choice through
+            raise self.letters
         return [{**r, "letter": self.letters[r["id"]]} if r["id"] in self.letters else r for r in rows] if self.letters else rows
 
     def packets_pending(self, now=None):

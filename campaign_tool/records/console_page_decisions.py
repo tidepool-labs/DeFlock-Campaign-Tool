@@ -17,6 +17,7 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 WAITING = "Waiting for the next records update"
 UNAVAILABLE = "Not known yet"
+REPLACED = "A later choice took its place"
 APPLIED = "Done"
 # A refused decision's status starts with this; the checks below key on it (AGE-3184: G reads "Not used.", not
 # "Refused.").
@@ -240,11 +241,11 @@ def _closed_drafts(pin):
 
 
 def _letters(source):
-    """{queue id: what became of the letter} in the words of its own page."""
+    """{queue id: what became of the letter} in the words of its own page; None when nobody can say."""
     try:
-        return {row["id"]: row["letter"]["short"] or APPLIED for row in source.queue_rows() if row.get("letter")}
+        return {row["id"]: row["letter"]["short"] for row in source.queue_rows() if (row.get("letter") or {}).get("short")}
     except (OSError, ValueError, KeyError, TypeError, aq.ApprovalQueueError):
-        return {}
+        return None
 
 
 def _task(lines, evidence):
@@ -343,7 +344,8 @@ def serve(handler):
         # recorded at a later second settles a refusal: times are kept to the second, so a tie proves nothing.
         what, item, link, detail, kind = _item(entry)
         status = (_status(at, cutoff, ident, evidence) if entry.get("action") not in console_journal.LETTER_ACTIONS else
-                  letters.pop(entry["target_id"], APPLIED) if entry["action"] == letter_send.SEND else APPLIED)  # the newest tap
+                  APPLIED if entry["action"] != letter_send.SEND else UNAVAILABLE if letters is None else
+                  letters.pop(entry["target_id"], REPLACED))  # the words are those of the newest tap
         if status == APPLIED and entry.get("kind") == console_journal.MODEL_LINK_KIND and entry["value"] == "LINK":
             what, status = MATCHED, "Matched automatically"
         target = entry.get("target_id") if isinstance(entry.get("target_id"), str) and entry.get("target_id") else None
