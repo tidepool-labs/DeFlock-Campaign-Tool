@@ -90,6 +90,7 @@ def load_profile(path):
 def observed_runtime(image_digest):
     # Exact code inputs for this preparatory slice. WP0 host-image attestation must replace
     # the caller-declared image field before any activation; this is stated in each run.
+    from campaign_tool.records import original_store
     from campaign_tool.records.intake import mail_delta,folder,rfc822_adapter,rfc822_inventory,wire_rfc822,mail_wire,native_msg,native_receipt
     files=[Path(__file__),Path(migration.__file__),Path(__file__).with_name('contracts.py'),
            Path(__file__).with_name('adapters.py'),Path(__file__).with_name('__main__.py'),
@@ -97,7 +98,8 @@ def observed_runtime(image_digest):
            Path(__file__).with_name('canonical_mail.py'),
            Path(__file__).with_name('attestation.py'),Path(mail_delta.__file__),Path(folder.__file__),
            Path(rfc822_adapter.__file__),Path(rfc822_inventory.__file__),Path(wire_rfc822.__file__),
-           Path(mail_wire.__file__),Path(native_msg.__file__),Path(native_receipt.__file__)]
+           Path(mail_wire.__file__),Path(native_msg.__file__),Path(native_receipt.__file__),
+           Path(original_store.__file__)]
     inventory=[]
     for p in files:
         if p.is_symlink() or p.stat().st_size>8*1024*1024:raise ValueError('runtime_source_bound')

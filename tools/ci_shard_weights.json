@@ -530,6 +530,7 @@
   "tests.records.test_ocr_stage": 3,
   "tests.records.test_ocr_vision": 28,
   "tests.records.test_original_reconciliation": 2,
+  "tests.records.test_original_store": 12,
   "tests.records.test_outcome_analysis_ready": 1,
   "tests.records.test_outcome_changes": 1,
   "tests.records.test_outcome_comparison": 2,

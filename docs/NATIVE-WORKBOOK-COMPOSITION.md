@@ -80,6 +80,13 @@ printer part declared as any other content type holds as
 link, drawing, comment or missing part) holds as
 `workbook_package_part_unqualified`, as every other unknown part does.
 
+The pinned helper accepts at most 256 disjoint horizontal merges per sheet,
+each spanning at most 256 columns in one row. The direct worksheet row must
+contain one unambiguous anchor with a verified style. Covered cells must be
+absent or structurally blank numeric cells with verified style indexes and no
+payload. Vertical, overlapping, ambiguous, or value-bearing covered ranges
+remain held. Native accounting still counts the serialized cells unchanged.
+
 Hidden/veryHidden states and the complete structural accounting remain in the
 content envelope. Boolean false review flags mean no approval granted. Native
 qualification never grants semantic, visual, legal or independent approval.

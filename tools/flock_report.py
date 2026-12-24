@@ -6,6 +6,7 @@
       records-text-state-v1 JSON. Each cited record not text_reviewed in it is labelled on its bullet, its Sources line and
       as SOURCES.json text_state, e.g. "(OCR text, not visually reviewed)"; a record it does not list says "(text state not
       recorded)". Inclusion is unchanged. Without the key a report makes no claim about text state; bad file: config error.
+  Optional private_report_derived_counts: one agency's approved counts-only JSON (see docs/RECORDS-ANALYSIS-LANE.md).
   region --matrix DIR --agency SLUG=CONFIG ... --out DIR [--replace]   (private REGION-REPORT-DRAFT.md + SOURCES.json from
       COMPARE-MATRIX.csv; one --agency per matrix column; an agency whose report is stale or missing is excluded, counted only)
   region --check --matrix DIR --agency SLUG=CONFIG ... --out DIR   (read-only: both region files vs a fresh build, each
@@ -42,6 +43,8 @@ KEY = ("Verdict key. Met: the cited text or records show the requirement is sati
 EMAIL, PHONE, PLATE, GROUP = privacy.EMAIL, privacy.PHONE, privacy.PLATE, re.compile(r"\[([^\[\]]*)\]")
 REF = re.compile(r"([a-z]+/[^#]+)#L(\d+)~")  # a file reference in other_refs: root/file#Lline~quoted text
 COUNTS = ("included", "verified_agree", "unchecked", "withheld_analysis_only", "withheld_verify", "sources")
+DERIVED_KEY, DERIVED_KIND, DERIVED_MAX = "private_report_derived_counts", "derived-counts", 4096
+SHA256 = re.compile(r"[0-9a-f]{64}")
 class Fail(Exception): pass
 def P(value): return Path(os.path.expanduser(value)).resolve() if isinstance(value, str) and value.strip() else None
 def under(path, root): return path == root or root in path.parents
@@ -57,7 +60,10 @@ def stem(row):  # title without its extension
     ext = row.get("ext", "").lstrip(".")
     return row["title"][:-len(ext) - 1] if ext and row["title"].lower().endswith("." + ext.lower()) \
         else re.sub(r"\.[A-Za-z][A-Za-z0-9]{1,4}$", "", row["title"])
-def context(config, out):
+def derived_binding(external):
+    return hashlib.sha256(json.dumps(external, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+def context(config, out, expected_derived=None):
     try:
         cfg = json.loads(Path(config).read_text(encoding="utf-8"))
         fi, ri, cp, rv = (cfg.get(k) if isinstance(cfg.get(k), dict) else {} for k in ("facts_intake", "rules_intake", "compare", "review"))
@@ -69,6 +75,7 @@ def context(config, out):
                       ("facts_intake.fact_agency", isinstance(agency, str) and agency.strip())):
         if not ok:
             raise Fail("config: %s is missing or invalid" % field)
+    assert store is not None and co is not None
     deny = [cfg.get("not_posted_analysis_only_ids"), rv.get("report_denylist")]
     if not all(isinstance(d, (list, type(None))) and all(isinstance(s, str) for s in d or ()) for d in deny):
         raise Fail("config: not_posted_analysis_only_ids and review.report_denylist must be lists of strings")
@@ -77,7 +84,11 @@ def context(config, out):
         raise Fail("out: is inside the repository")
     if not ((co / "VERIFY.csv").is_file() and (co / "VERIFY-PLAN.json").is_file()):
         raise Fail("verify: missing (run the G2 verify first)")
-    return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out,
+    derived = derived_counts(cfg, slug)
+    external = [cfg[DERIVED_KEY], derived[1]] if derived is not None else None
+    if expected_derived is not None and expected_derived != derived_binding(external):
+        raise Fail("config: derived counts declaration or receipt changed before report build")
+    return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out, "derived": derived,
             "deny": [s for d in deny for s in d or ()], "ts": text_state(rv["text_state_file"]) if "text_state_file" in rv else None}
 TEXT_STATES, TS_MAX = ("text_reviewed", "ocr_flagged", "ocr_unreviewed", "awaiting_ocr", "could_not_be_read", "waiting", "unknown_state"), 64 << 20
 OWN_TEXT = "text state: Text came from the file itself and has not been visually checked yet."  # own_text: OCR read no page of it
@@ -89,6 +100,44 @@ def _ts_constant(_token):  # NaN, Infinity, -Infinity are not standard JSON
     raise ValueError("nonfinite constant")
 def ts_decode(text):  # the narrow parser seam for the text-state receipt; RecursionError is translated by the caller
     return json.loads(text, object_pairs_hook=_ts_pairs, parse_constant=_ts_constant)
+def derived_counts(cfg, slug):  # exact approved bytes, not a workbook or a native record
+    if DERIVED_KEY not in cfg:
+        return None
+    why, decl = "config: " + DERIVED_KEY + " ", cfg[DERIVED_KEY]
+    match = lambda rx, value: isinstance(value, str) and re.fullmatch(rx, value)  # noqa: E731
+    if not (isinstance(decl, dict) and set(decl) == {"file", "approved_sha256"} and match(SHA256, decl["approved_sha256"])
+            and isinstance(decl["file"], str)):
+        raise Fail(why + "requires file and approved_sha256")
+    path = Path(decl["file"])
+    try:
+        if not path.is_absolute() or path.suffix != ".json" or path.resolve() != path or under(path, REPO):
+            raise Fail(why + "requires a canonical absolute JSON path outside the repository")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                raise Fail(why + "requires a private regular file")
+            if info.st_size > DERIVED_MAX or len(data := handle.read(DERIVED_MAX + 1)) > DERIVED_MAX:
+                raise Fail(why + "exceeds 4096 bytes")
+    except (OSError, RuntimeError, ValueError):
+        raise Fail(why + "file cannot be read") from None
+    sha = hashlib.sha256(data).hexdigest()
+    if sha != decl["approved_sha256"]:
+        raise Fail(why + "bytes do not match approved_sha256")
+    try:
+        doc = ts_decode(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise Fail(why + "is not valid JSON") from None
+    keys = {"schema", "agency_slug", "release_request", "release_item", "original_sha256", "analyst", "reviewer",
+            "workbook_rows", "distinct_recorded_organization_labels"}
+    if not (isinstance(doc, dict) and set(doc) == keys and doc["schema"] == "flock-derived-counts-v1" and doc["agency_slug"] == slug
+            and match(r"[A-Z]{2,12}-?[0-9]{1,12}(?:-[0-9]{1,12})?", doc["release_request"])
+            and match(SHA256, doc["original_sha256"])
+            and all(match(r"[a-z][a-z0-9-]{0,39}", doc[k]) for k in ("analyst", "reviewer")) and doc["analyst"] != doc["reviewer"]
+            and all(type(doc[k]) is int for k in ("release_item", "workbook_rows", "distinct_recorded_organization_labels"))
+            and 1 <= doc["release_item"] <= 9999
+            and 0 <= doc["distinct_recorded_organization_labels"] <= doc["workbook_rows"] <= 1_000_000_000):
+        raise Fail(why + "is not a valid independently reviewed counts receipt for this agency")
+    return doc, sha
 def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" when reviewed}; any doubt fails closed
     why, raw = "config: review.text_state_file %s", os.path.expanduser(value) if isinstance(value, str) else ""
     if not os.path.isabs(raw):
@@ -202,13 +251,25 @@ def render(c, findings, plan, verify, facts, inventory, reqs, errs):
     cols = list(VERDICTS) + sorted({g[1] for g in grid} - set(VERDICTS))
     lines += ["## Counts", "", "| kind | %s | total |" % " | ".join(cols), "|---" * (len(cols) + 2) + "|"]
     lines += ["| %s | %s | %d |" % (k, " | ".join(str(grid[(k, v)]) for v in cols), sum(grid[(k, v)] for v in cols)) for k in kinds]
+    if c.get("derived") is not None:
+        doc, sha = c["derived"]
+        label = "Private analyst-derived counts from release %s, Item %d (not an agency-authored source)" % (
+            doc["release_request"], doc["release_item"])
+        e = source((DERIVED_KIND, sha), kind=DERIVED_KIND, base=label, request=doc["release_request"], document_id=None, sha256=None,
+                   derived={"release_item": doc["release_item"], "approved_derivative_sha256": sha})
+        # No finding mark: the regional draft only cites marked findings. The digest commits to the original hash in the receipt.
+        lines += ["", "## Private analyst-derived counts", "",
+                  "An analyst counted %d workbook rows and %d distinct recorded organization labels; an independent reviewer checked "
+                  "the counts. These are not counts of distinct agencies or searches, and are not a law or policy verdict. [%d]" % (
+                      doc["workbook_rows"], doc["distinct_recorded_organization_labels"], e["n"])]
     body_end, entries = len(lines), []
     for e in sorted(sources.values(), key=lambda e: e["n"]):
         e["pages"].sort(key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v))
         extra = (", section " + "; ".join(e["sections"]) if e["sections"] else "") + (", page " + ", ".join(e["pages"]) if e["pages"] else "")
         ts = {"text_state": e["ts"]} if e.get("ts") else {}  # record sources only; a rule source never has one
         entries.append({"n": e["n"], "kind": e["kind"], "label": squash(e["base"] + extra) + (" (%s)" % e["ts"] if ts else ""),
-                        "request": e["request"], "document_id": e["document_id"], "sha256": e["sha256"], "pages": e["pages"], **ts})
+                        "request": e["request"], "document_id": e["document_id"], "sha256": e["sha256"], "pages": e["pages"],
+                        **ts, **e.get("derived", {})})
     lines += ["", "## Sources", ""] + ["[%d] %s" % (e["n"], e["label"]) for e in entries]
     n["sources"] = len(entries)
     return "\n".join(lines) + "\n", json.dumps(entries, indent=1, ensure_ascii=False) + "\n", marks, body_end, entries, n
@@ -248,10 +309,10 @@ def claim_notes(report, sources_text=None):  # DF-4 alert-only: legal-claim and 
     return privacy.review_notes([("line %d" % i, line) for i, line in enumerate((report or "").splitlines(), 1)] +
                                 [("line %d (SOURCES.json)" % i, line) for i, line in enumerate((sources_text or "").splitlines(), 1)],
                                 compare.GATED)
-def prepare(config, out):  # build and check share it: -> (c, report, sources_text, n, errs); writes nothing
+def prepare(config, out, expected_derived=None):  # build and check share it: -> (c, report, sources_text, n, errs); writes nothing
     c, report, sources_text, errs, n = None, None, None, [], Counter({k: 0 for k in COUNTS})
     try:
-        c = context(config, out)
+        c = context(config, out, expected_derived)
         findings, plan, verify, facts, inventory, reqs, errs = load(c)
         c.update(findings=findings, facts=facts, inventory=inventory)  # region reads these back
         report, sources_text, marks, body_end, entries, n = render(c, findings, plan, verify, facts, inventory, reqs, errs)
@@ -298,8 +359,8 @@ def disk_state(c, report, sources_text, errs, files=None):  # check and region: 
                                             if got[k] != text.encode("utf-8")]
         state = "invalid" if hard else "missing" if missing else "stale" if errs else "current"
     return state
-def build(config, out):
-    c, report, sources_text, n, errs = prepare(config, out)
+def build(config, out, expected_derived=None):
+    c, report, sources_text, n, errs = prepare(config, out, expected_derived)
     try:
         if not errs:
             c["out"].mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -468,9 +529,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["build", "check"]), parser.add_argument("config"), parser.add_argument("--out")
     parser.add_argument("--json", action="store_true", help="check only: one flock-report-check-v1 document")
+    parser.add_argument("--expected-derived", help="build only: bind the declaration and receipt to the review stage inputs")
     args = parser.parse_args(argv)
     if args.json and args.command == "build":
         parser.error("--json works with check only")
-    return check(args.config, args.out, args.json) if args.command == "check" else build(args.config, args.out)
+    if args.expected_derived is not None and args.command != "build":
+        parser.error("--expected-derived works with build only")
+    return check(args.config, args.out, args.json) if args.command == "check" else build(args.config, args.out, args.expected_derived)
 if __name__ == "__main__":
     sys.exit(main())
