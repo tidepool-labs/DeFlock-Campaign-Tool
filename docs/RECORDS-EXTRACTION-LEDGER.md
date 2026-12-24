@@ -120,7 +120,7 @@ attested parent-run identities. Unknown agency/policy/join metadata is not fille
 ## Bounds and tests
 
 Defaults in this slice: 1 GiB original streaming limit, 16 MiB receipt/metadata,
-64 MiB derivative file, 1 MiB unit line, 10,000 units/pages/children, 256 MiB total
+64 MiB derivative file, 1 MiB unit line, 10,000 units/pages/children, 768 MiB total
 captured artifact/unit bytes. Every child is bounded by the remaining aggregate
 budget before reading. These are adapter limits, not parser sandbox/disk quotas.
 A larger production requires an explicit batching/limit decision, not silent

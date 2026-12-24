@@ -525,7 +525,7 @@ class ReleaseTests(unittest.TestCase):
                          (1, 0, [{"sha256_prefix": digest(1)[:12], "attempts": 1}]))
 
     def test_an_aggregate_evidence_bound_refusal_is_recheckable(self):
-        # A long scan whose OCR artifacts exceeded the old 128 MiB enrollment total (now 256 MiB) stays held until
+        # A long scan whose OCR artifacts exceeded the old 128 MiB enrollment total (now 768 MiB) stays held until
         # released; a scan still over the total is refused and held again.
         total = "extract:{}:extraction_check_refused:aggregate_evidence_bound"
         project = self.root / "evidence-total"
