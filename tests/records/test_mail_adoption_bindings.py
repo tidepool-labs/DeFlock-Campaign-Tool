@@ -95,7 +95,7 @@ class CanonicalBindingDriftTests(_Base):
     def test_duplicate_mail_occurrence_is_refused(self):
         con = sqlite3.connect(self.ledger.as_uri() + "?mode=ro&immutable=1", uri=True)
         con.row_factory = sqlite3.Row
-        mid = mail_adoption.message_id(("synthetic-adopt-account", "Adoption", "900", "11"))
+        mid = original_store.message_id(("synthetic-adopt-account", "Adoption", "900", "11"))
         row = dict(con.execute("SELECT * FROM occurrences WHERE id=?", (mid,)).fetchone())
         con.close()
         row["id"] = "c" * 64
@@ -108,7 +108,7 @@ class CanonicalBindingDriftTests(_Base):
         self.assert_refused_conflict("identity_attachment_set_changed")
 
     def test_missing_mail_occurrence_is_refused(self):
-        mid = mail_adoption.message_id(("synthetic-adopt-account", "Adoption", "900", "11"))
+        mid = original_store.message_id(("synthetic-adopt-account", "Adoption", "900", "11"))
         self.mutate("DELETE FROM occurrences WHERE id=?", (mid,))
         self.assert_refused_conflict("identity_occurrence_mismatch")
 
@@ -119,24 +119,16 @@ class CanonicalBindingDriftTests(_Base):
         self.mutate("UPDATE occurrences SET source_ref=? WHERE id=?", (json.dumps(source), row["id"]))
         self.assert_refused_conflict("identity_attachment_set_changed")
 
-    def test_the_intake_catalog_is_not_asked_about_saved_mail(self):
-        # Until AGE-8009 a changed or missing catalog row blocked a message that the ledger holds whole.
-        from campaign_tool.records.intake import folder
-        intake = self.root / "intake" / "intake.sqlite"
-        part = self.receipt11["attachments"][0]["part"]
-        oid = folder.hid(folder.js(["mail-receipt-v1", "synthetic-adopt-account", "Adoption", "900", "11", str(part)]))
-        con = sqlite3.connect(intake)
+    def test_saved_mail_is_not_in_the_intake_catalog(self):
+        """The ledger alone holds a saved message; the catalog keeps the quarantine list and mail of earlier engines."""
+        con = sqlite3.connect(self.root / "intake" / "intake.sqlite")
         try:
-            value = json.loads(con.execute("SELECT locator FROM occurrences WHERE oid=?", (oid,)).fetchone()[0])
-            value["mime"] = "42"
-            for sql, args in (("UPDATE occurrences SET locator=? WHERE oid=?", (json.dumps(value), oid)),
-                              ("DELETE FROM occurrences WHERE oid=?", (oid,))):
-                con.execute(sql, args)
-                con.commit()
-                report = self.adopt()
-                self.assertEqual((report["already_adopted"], report["identity_conflicts"]), (2, {}))
+            for table in ("docs", "occurrences", "edges", "preservations", "seen"):
+                self.assertEqual(con.execute("SELECT count(*) FROM " + table).fetchone()[0], 0, table)
         finally:
             con.close()
+        report = self.adopt()
+        self.assertEqual((report["already_adopted"], report["identity_conflicts"]), (2, {}))
 
     # -- evidence and verification receipt ------------------------------------
     def test_changed_verification_receipt_path_is_refused(self):
@@ -183,7 +175,7 @@ class CanonicalBindingDriftTests(_Base):
 
     # -- mail_messages row ----------------------------------------------------
     def test_changed_mail_header_projection_is_refused(self):
-        mid = mail_adoption.message_id(("synthetic-adopt-account", "Adoption", "900", "11"))
+        mid = original_store.message_id(("synthetic-adopt-account", "Adoption", "900", "11"))
         self.mutate("UPDATE mail_messages SET received_at=? WHERE id=?", ("1999-01-01T00:00:00+00:00", mid))
         self.assert_refused_conflict("identity_mail_row_changed")
 
@@ -221,7 +213,7 @@ class _BytesBase(_Base):
         return path
 
     def eml_sha(self, uid=11):
-        mid = mail_adoption.message_id(("synthetic-adopt-account", "Adoption", "900", str(uid)))
+        mid = original_store.message_id(("synthetic-adopt-account", "Adoption", "900", str(uid)))
         con = sqlite3.connect(self.ledger.as_uri() + "?mode=ro&immutable=1", uri=True)
         try:
             return con.execute("SELECT eml_sha256 FROM mail_messages WHERE id=?", (mid,)).fetchone()[0]
@@ -344,8 +336,7 @@ class IncompleteIdentityBytesTests(_BytesBase):
     """Enrollment committed, preservation unfinished, then the stored bytes changed."""
 
     def test_corrupt_blob_of_incomplete_identity_is_refused_not_resumed(self):
-        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-        failing = lambda *a: CanonicalMailBackend(*a, installed_preservation=False)
+        failing = lambda *a: original_store.Store(*a, installed_preservation=False)
         first = self.adopt(apply=True, backend_factory=failing)
         self.assertEqual(first["after"]["incomplete_messages"], 2)
         damaged_sha = self.attachment()["original_sha256"]
@@ -424,7 +415,7 @@ class ExactWireReceiptBindingTests(_Base):
         self.assertEqual((again["already_adopted"], again["identity_conflicts"]), (1, {}), again)
         self.assertFalse(mail_adoption.blocking(again))
         self.mutate("UPDATE occurrences SET parent_occurrence_id=? WHERE id=?",
-                    (mail_adoption.message_id(("synthetic-adopt-account", "Adoption", "900", "11")),
+                    (original_store.message_id(("synthetic-adopt-account", "Adoption", "900", "11")),
                      self.nested_parent_row()))
         before_rows = ledger_rows(self.ledger)
         for apply in (False, True):

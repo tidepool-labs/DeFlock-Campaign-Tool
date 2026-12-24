@@ -20,11 +20,9 @@ from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.intake import document_drop as drop, eml_export
 from campaign_tool.records.ledger import store, stages
 from campaign_tool.records.ledger.occurrence_projection import project_occurrences
+from campaign_tool.records.original_store import Store, load_item
 from campaign_tool.records.outcomes import analysis_ready, received_items, textstate, unmatched
 from campaign_tool.records.recovery import backup_v2
-from campaign_tool.records.runner.canonical_documents import CanonicalDocumentsBackend
-from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-from campaign_tool.records.runner.contracts import Folder
 from tests.records.daily_steps import process
 from tests.records.ocr_fixtures import mixed_pdf
 from tests.records import test_ledger_occurrences
@@ -78,7 +76,7 @@ class DocumentDropTests(unittest.TestCase):
 
     def backend(self, suffix):
         pipeline = run.Pipeline(str(self.root))
-        backend = CanonicalDocumentsBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+        backend = Store(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
         identity = pipeline._identity()
         identity["run_id"] = "document-test-" + suffix
         backend.start_run(identity)
@@ -149,7 +147,7 @@ class DocumentDropTests(unittest.TestCase):
         manifest = self.manifest()
         pipeline, backend, identity = self.backend("first")
         with self.readonly():
-            self.assertFalse(backend.preserve_document(str(self.input), manifest, manifest["entries"][0]))
+            self.assertFalse(backend.save_document(str(self.input), manifest, manifest["entries"][0]))
         backend.finish_run(identity, "slice_completed", {"documents": 1})
         with store.ledger(pipeline.root.ledger, readonly=True) as con:
             rows = con.execute("SELECT * FROM occurrences").fetchall()
@@ -164,7 +162,7 @@ class DocumentDropTests(unittest.TestCase):
             self.assertEqual(drop.verify_local_occurrence(rows[0], pipeline.root.intake, manifest["entries"][0]["sha256"])[1], "xlsx")
         _, replay, identity = self.backend("second")
         with self.readonly():
-            self.assertTrue(replay.preserve_document(str(self.input), manifest, manifest["entries"][0]))
+            self.assertTrue(replay.save_document(str(self.input), manifest, manifest["entries"][0]))
         replay.finish_run(identity, "slice_completed", {"documents": 0})
         stages.counts(pipeline.root.ledger)
 
@@ -252,7 +250,7 @@ class DocumentDropTests(unittest.TestCase):
                 self.declare(entry["sha256"], size, role=role, scope=scope, storage=storage)
                 pipeline, backend, _ = self.backend(f"conflict-{number}")
                 with self.readonly(), self.assertRaisesRegex(ValueError, "canonical_original_binding_conflict"):
-                    backend.preserve_document(str(self.input), manifest, entry)
+                    backend.save_document(str(self.input), manifest, entry)
                 with store.ledger(pipeline.root.ledger, readonly=True) as con:
                     self.assertEqual(con.execute("SELECT count(*) FROM occurrences").fetchone()[0], 0)
 
@@ -261,7 +259,7 @@ class DocumentDropTests(unittest.TestCase):
         manifest = self.manifest()
         pipeline, backend, _ = self.backend("tamper")
         with self.readonly():
-            backend.preserve_document(str(self.input), manifest, manifest["entries"][0])
+            backend.save_document(str(self.input), manifest, manifest["entries"][0])
         with store.ledger(pipeline.root.ledger, readonly=True) as con:
             row = con.execute("SELECT * FROM occurrences").fetchone()
             path = Path(json.loads(row["evidence"])["verification_receipt_path"])
@@ -460,11 +458,11 @@ class DocumentDropTests(unittest.TestCase):
         message.add_attachment(raw, maintype="application", subtype="pdf", filename="sample.pdf")
         receipt = eml_export.export_message(message.as_bytes(), mail_root=self.pipeline.root.sub("mail"),
                                             account="local", mailbox="inbox", uidvalidity=1, uid=1)
-        mail = CanonicalMailBackend(self.pipeline.root.sub("mail"), self.pipeline.root.intake, self.pipeline.root.ledger)
+        mail = Store(self.pipeline.root.sub("mail"), self.pipeline.root.intake, self.pipeline.root.ledger)
         identity = self.pipeline._identity()
         identity["run_id"] = "mail-" + self.pipeline.run_id
         mail.start_run(identity)
-        mail.preserve(receipt, "local", Folder("inbox", 1), 1)
+        mail.save(load_item(receipt))
 
     def _ties(self, run_id, sha, unmatched_too=True):
         (self.project / "run-outputs" / run_id).mkdir(mode=0o700, parents=True)
@@ -584,11 +582,11 @@ class DocumentDropTests(unittest.TestCase):
         message.add_attachment(raw, maintype="application", subtype="pdf", filename="sample.pdf")
         receipt = eml_export.export_message(message.as_bytes(), mail_root=pipeline.root.sub("mail"),
                                             account="local", mailbox="inbox", uidvalidity=1, uid=1)
-        mail = CanonicalMailBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+        mail = Store(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
         identity = pipeline._identity()
         identity["run_id"] = "mail-" + pipeline.run_id
         mail.start_run(identity)
-        mail.preserve(receipt, "local", Folder("inbox", 1), 1)
+        mail.save(load_item(receipt))
         with self.readonly():
             self.assertEqual(document_import.run_import(str(self.root), str(self.input), self.manifest()["sha256"])["status"],
                              "completed")
@@ -628,7 +626,7 @@ class DocumentDropTests(unittest.TestCase):
         manifest = self.manifest()
         pipeline, backend, _ = self.backend("bad")
         with self.readonly(), self.assertRaises(Exception):
-            backend.preserve_document(str(self.input), manifest, manifest["entries"][0])
+            backend.save_document(str(self.input), manifest, manifest["entries"][0])
         subject = hashlib.sha256(path.read_bytes()).hexdigest()
         self.assertEqual((pipeline.root.intake / "blobs" / subject).read_bytes(), path.read_bytes())
         with store.ledger(pipeline.root.ledger, readonly=True) as con:
@@ -714,17 +712,17 @@ class DocumentDropTests(unittest.TestCase):
                 message.add_attachment(raw, maintype="application", subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename="sample.xlsx")
                 receipt = eml_export.export_message(message.as_bytes(), mail_root=pipeline.root.sub("mail"),
                                                      account="local", mailbox="inbox", uidvalidity=1, uid=1)
-                mail = CanonicalMailBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
-                docs = CanonicalDocumentsBackend(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+                mail = Store(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
+                docs = Store(pipeline.root.sub("mail"), pipeline.root.intake, pipeline.root.ledger)
                 for backend, label in ((mail, "mail"), (docs, "docs")):
                     identity = pipeline._identity()
                     identity["run_id"] = label + "-" + pipeline.run_id
                     backend.start_run(identity)
                 def local():
                     with self.readonly():
-                        docs.preserve_document(str(self.input), manifest, manifest["entries"][0])
+                        docs.save_document(str(self.input), manifest, manifest["entries"][0])
                 def mailed():
-                    mail.preserve(receipt, "local", Folder("inbox", 1), 1)
+                    mail.save(load_item(receipt))
                 for acquire in ((mailed, local) if mail_first else (local, mailed)):
                     acquire()
                 summary = stages.counts(pipeline.root.ledger)

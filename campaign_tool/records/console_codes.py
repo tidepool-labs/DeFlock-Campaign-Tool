@@ -144,6 +144,7 @@ CODES = {
     "SOURCE_SIZE_MISMATCH": "A saved file of the email is not the size its note says.",
     "SOURCE_HASH_MISMATCH": "A saved file of the email does not match the fingerprint its note gives.",
     "MIME_PRECHECK_ERROR": "The email could not be checked because its layout could not be read.",
+    "CANONICAL_OCCURRENCE_CONFLICT": "Another entry already stands for this email, so it is not added.",
     "QUARANTINED_HASH": "The email or one of its files was set aside earlier, so it is not added.",
     "QUARANTINED_PATH": "The email or one of its files lies at a place that was set aside earlier, so it is not added.",
     "UNLISTED_MIME_ATTACHMENT": "The email holds an attachment that its note does not list.",

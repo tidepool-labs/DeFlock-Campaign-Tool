@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.fixtures.fa1302.boundary import Boundary, REPO, WORKER, child_env, checked_output
+from campaign_tool.records import original_store
 
 PREFLIGHT = '''            if (not isinstance(source.get("account"), str)
                     or not isinstance(source.get("folder"), str)):
@@ -89,7 +90,7 @@ class Fixture(unittest.TestCase):
         con.row_factory = sqlite3.Row
         try:
             rows = [dict(row) for row in con.execute("SELECT * FROM occurrences ORDER BY rowid")]
-            mail = next(row for row in rows if row["id"] == self.module.message_id(
+            mail = next(row for row in rows if row["id"] == original_store.message_id(
                 ("synthetic-adopt-account", "Adoption", "900", "11")))
             raw = json.dumps(source)
             if expected:
@@ -197,10 +198,10 @@ class Behavior(Fixture):
 
 class GateControl(Fixture):
     def test_only_preflight_removed_exposes_exact_peer_error(self):
-        path = Path(self.module.__file__)
+        path = Path(original_store.__file__)
         original = path.read_text()
         self.assertEqual(original.count(PREFLIGHT), 1, "negative control requires the exact frozen preflight")
-        broken_path = self.base / "broken_mail_adoption.py"
+        broken_path = self.base / "broken_original_store.py"
         broken_path.write_text(original.replace(PREFLIGHT, "", 1))
         spec = importlib.util.spec_from_file_location("campaign_tool.records._fa1302_broken", broken_path)
         if spec is None or spec.loader is None:
@@ -209,8 +210,8 @@ class GateControl(Fixture):
         spec.loader.exec_module(broken)
         outcomes = {}
         for label, function, selector in (
-            ("valid-broken-control", broken._occurrence_groups, "test_valid_enrolled_control"),
-            ("broken-peer", broken._occurrence_groups, "test_list_account_peer_no_crash"),
+            ("valid-broken-control", broken.named_occurrences, "test_valid_enrolled_control"),
+            ("broken-peer", broken.named_occurrences, "test_list_account_peer_no_crash"),
             ("restored-peer", self.module._occurrence_groups, "test_list_account_peer_no_crash")):
             stream = io.StringIO()
             with patch.object(self.module, "_occurrence_groups", function):

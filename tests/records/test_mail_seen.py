@@ -12,7 +12,7 @@ from unittest import mock
 
 from campaign_tool.records import mail_adoption, mail_seen, run_orchestrator, run_report, run_stages
 from campaign_tool.records.run import Pipeline
-from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
+from campaign_tool.records.original_store import Store
 from tests.records.mail_fixture import legacy_export
 from tests.records.test_mail_adoption import write_private
 
@@ -142,7 +142,7 @@ class MailSeenTests(unittest.TestCase):
         # Believable bug: the ledger row exists after an interrupted adoption, so the message counts as saved.
         self.receipt(43)
         mail_adoption.adopt(self.processing, self.export, config_path=self.adoption, apply=True,
-                            backend_factory=lambda *args: CanonicalMailBackend(*args, installed_preservation=False))
+                            backend_factory=lambda *args: Store(*args, installed_preservation=False))
         server = FakeIMAP({41, 42, 43})
         _, report = self.run_cli(server, "mark", "--apply")
         self.assertEqual((report["flagged"], report["unread_saved_not_in_ledger"]), ([41, 42], 1))

@@ -97,10 +97,10 @@ and a functional preserver acceptance, or an unresolved-binding/capture hold.
 Legacy occurrence declarations remain declarations and retained receipts remain
 historical evidence.
 
-`CanonicalDocumentsBackend.preserve_document(...)` rejects conflicting existing
-bindings in the reference source; it does not resolve imported originals.
-`CanonicalMailBackend._validator` checks every current occurrence and can call
-legacy preservation/mail import. Replaying old accepted receipts is therefore not
+`original_store.Store.save_document(...)` rejects conflicting existing bindings;
+it settles an original that an import only declared, without a copy.
+`Store._validator` checks every current occurrence against the stored files and
+receipts. Replaying old accepted receipts is therefore not
 inherently read-only, and added unresolved declarations can prevent replay.
 
 Repair seam under separate development (candidate APIs, not installed):

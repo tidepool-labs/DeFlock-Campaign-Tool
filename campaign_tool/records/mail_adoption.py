@@ -1,8 +1,7 @@
 """Adopt frozen mail-history export receipts into the canonical records ledger.
 
-Dry-run by default. ``--apply`` enrolls each pending receipt through the
-existing CanonicalMailBackend (mail_delta byte/MIME verification, canonical
-mail/occurrence identity checks) and tags the run ``source=mail-history``.
+Dry-run by default. ``--apply`` saves the message of each pending receipt
+through ``original_store.Store`` and tags the run ``source=mail-history``.
 
 The adoption gate is configuration, never file deletion: when the records root
 holds ``.adoption-disabled-v1.json`` the apply step is refused unless an
@@ -18,7 +17,7 @@ Every receipt is classified against the ledger, read-only:
   a ``done`` preserve stage;
 * ``incomplete`` -- bindings match but preservation is unfinished (for example
   enrollment committed and the process then failed or crashed). Apply resumes
-  these through the same idempotent backend call;
+  these through the same step;
 * an ``identity_*`` conflict -- the identity is enrolled but this receipt
   declares different bytes or evidence. It is refused, never written, and the
   earlier evidence is left untouched.
@@ -27,16 +26,17 @@ A receipt that a save would refuse is a *coded gap*. It is classified
 read-only: first the MIME check of a plain receipt (for example
 ``unsupported_rfc822_part``), then the declared originals (for example
 ``original_scope_unresolved`` when the EML is already declared as an
-unresolved legacy original; the backend would raise
-``canonical_original_binding_conflict``), then everything else that the
-backend asks before it writes (``save_refusal``). Coded gaps are never passed to the
-backend, so they cause no CAS, catalog or verification-receipt side effects.
+unresolved legacy original; the store would raise
+``canonical_original_binding_conflict``), then a row that names its place in the
+mailbox already (``canonical_occurrence_conflict``), then everything else that the
+store asks before it writes (``save_refusal``). Coded gaps are never passed to the
+store, so nothing of them is written.
 They are counted by stable code in every dry-run, apply and run summary and
 are never dropped. Codes in ``ACCEPTED_GAP_CODES`` are the classes G accepted
 as reported gaps (decision 2026-10-19, option c); any other coded gap blocks
 (CLI exit 3).
 
-Only eligible new and incomplete receipts are passed to the backend; a run
+Only eligible new and incomplete receipts are passed to the store; a run
 with nothing pending writes nothing. Reports carry counts and hashes only, no paths,
 account names, headers or exception narratives. The export directory is only
 read; this command never connects to a mailbox or runs an exporter.
@@ -59,7 +59,8 @@ import sys
 import uuid
 
 from .intake import folder as intake_folder, mail_delta
-from .original_store import _stat_fields, _strict_evidence, binding_conflict, check, mail_row, message_id
+from .original_store import (_stat_fields, _strict_evidence, binding_conflict, check, code_fingerprint, mail_messages, mail_row,
+                             named_occurrences as _occurrence_groups)
 
 SOURCE = "mail-history"
 CONFIG_SCHEMA = "mail-history-adoption-v1"
@@ -558,29 +559,6 @@ def _settle_intake(intake_path):
     return True
 
 
-def _occurrence_groups(con, wanted):
-    """Every mail/attachment occurrence whose source_ref names a wanted identity.
-
-    Not filtered by acquisition method, so a drifted method is seen as a
-    mismatch instead of silently dropped.
-    """
-    groups = {}
-    for row in con.execute("SELECT * FROM occurrences WHERE kind IN ('mail','attachment')"):
-        try:
-            source = json.loads(row["source_ref"])
-            if not isinstance(source, dict):
-                continue
-            if (not isinstance(source.get("account"), str)
-                    or not isinstance(source.get("folder"), str)):
-                continue
-            key = (source["account"], source["folder"], str(source["uidvalidity"]), str(source["uid"]))
-        except (ValueError, KeyError, TypeError):
-            continue
-        if key in wanted:
-            groups.setdefault(key, []).append(row)
-    return groups
-
-
 def _preserved(con, item):
     for sha, _ in item["originals"]:
         row = con.execute("SELECT status FROM stage_state WHERE original_sha256=? AND stage='preserve'",
@@ -601,7 +579,7 @@ def save_refusal(item, mail_root, output, intake):
         return str(error)
     except (OSError, sqlite3.Error):
         return "mail_delta_io_or_ledger_error"
-    except Exception:  # the backend's own word for what it cannot name
+    except Exception:  # the word for what has none
         return "stage_or_input_rejected"
     return None
 
@@ -621,11 +599,7 @@ def classify_receipts(ledger_path, receipts, blobs, mail_root):
     with _snapshot_ledger(ledger_path) as con, _snapshot_db(blobs.parent / "intake.sqlite", "intake") as intake:
         groups = _occurrence_groups(con, {item["identity"] for item in receipts})
         for item in receipts:
-            account, mailbox, validity, uid = item["identity"]
-            rows = con.execute("SELECT * FROM mail_messages WHERE id=? OR (account=? AND "
-                               "folder=? AND uidvalidity=? AND uid=?)",
-                               (message_id(item["identity"]), account, mailbox, int(validity),
-                                int(uid))).fetchall()
+            rows = mail_messages(con, item["identity"])
             gap = None
             if rows:
                 code = check(con, blobs, item, rows, groups.get(item["identity"], []))
@@ -636,6 +610,8 @@ def classify_receipts(ledger_path, receipts, blobs, mail_root):
                 gap = mime_precheck(item, mail_root, blobs.parent, receipts)
                 for sha, size in item["originals"]:
                     gap = gap or binding_conflict(con, blobs, sha, size)
+                if item["identity"] in groups:  # another row has its place: the check of a save would refuse it
+                    gap = gap or "canonical_occurrence_conflict"
             gap = gap or save_refusal(item, mail_root, blobs.parent, intake)
             unfinished = rows and (gap is None or gap in ACCEPTED_GAP_CODES)
             states[item["identity"]] = ("incomplete", None) if unfinished else ("new", gap)
@@ -699,13 +675,12 @@ def _after(report):
 
 
 def _identity(config_sha256):
-    from .runner.core import observed_runtime
     return {"run_id": RUN_PREFIX + uuid.uuid4().hex,
             "config_sha256": hashlib.sha256(json.dumps(
                 {"command": "records adopt-mail", "source": SOURCE, "adoption_config_sha256": config_sha256},
                 sort_keys=True).encode()).hexdigest(),
             "mode": "preparation",
-            "runtime": observed_runtime("local:" + sys.platform)}
+            "runtime": code_fingerprint("local:" + sys.platform)}
 
 
 def _recover_runs(backend, unfinalized):
@@ -752,11 +727,9 @@ def adopt(root, mail_root, *, config_path=None, apply=False, backend_factory=Non
     if not decision["open"]:
         raise AdoptionError("adoption_gate_closed:" + decision["state"])
     from .run import root_lock
-    from .runner.canonical_mail import CanonicalMailBackend
-    from .runner.contracts import Folder
-    from .runner.core import safe_code
+    from .original_store import Store
     ledger_path = root / "ledger.sqlite"
-    factory = backend_factory or CanonicalMailBackend
+    factory = backend_factory or Store
     with root_lock(root):
         # Gate re-checked and the ledger classified only under the writer lock.
         locked_config, locked_sha = load_config(config_path)
@@ -783,17 +756,16 @@ def adopt(root, mail_root, *, config_path=None, apply=False, backend_factory=Non
         adopted = resumed = attachments = 0
         try:
             for item in pending:
-                account, mailbox, validity, uid = item["identity"]
                 try:
-                    value = backend.preserve(item["path"], account, Folder(mailbox, int(validity)), int(uid))
-                except Exception as error:  # one bad receipt never stops the run
-                    failures[safe_code(error) if not isinstance(error, mail_delta.Rejected) else str(error)] += 1
+                    backend.save(item)
+                except Exception as error:  # one bad receipt never stops the run; only a Rejected holds a word for a report
+                    failures[str(error) if isinstance(error, mail_delta.Rejected) else "stage_or_input_rejected"] += 1
                     continue
                 if item["state"] == "incomplete":
                     resumed += 1
                 else:
                     adopted += 1
-                    attachments += len(value.attachments)
+                    attachments += item["attachments"]
             summary = {"source": SOURCE, "receipts": report["receipts"], "pending": len(pending),
                        "new": report["new_messages"], "incomplete": report["incomplete_messages"],
                        "adopted": adopted, "resumed": resumed, "attachments": attachments,

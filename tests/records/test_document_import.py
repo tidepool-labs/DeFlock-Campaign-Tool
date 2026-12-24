@@ -13,8 +13,8 @@ from unittest.mock import patch
 from campaign_tool.records import cli, document_import
 from campaign_tool.records.intake import document_drop as drop
 from campaign_tool.records.ledger import store
+from campaign_tool.records.original_store import Store
 from campaign_tool.records.run import Pipeline
-from campaign_tool.records.runner.canonical_documents import CanonicalDocumentsBackend
 from tests.records.private_fixture import private_fixture_parent
 
 
@@ -88,7 +88,7 @@ class DocumentImportTests(unittest.TestCase):
         self.assertEqual((again["status"], len(again["replayed"]), again["preserved"]), ("completed", 3, []))
 
     def test_first_fault_stops_and_persists_nothing(self):
-        real = CanonicalDocumentsBackend.preserve_document
+        real = Store.save_document
         calls = []
 
         def flaky(backend, path, manifest, entry):
@@ -97,7 +97,7 @@ class DocumentImportTests(unittest.TestCase):
                 raise ValueError("synthetic_fault")
             return real(backend, path, manifest, entry)
 
-        with self.readonly(), patch.object(CanonicalDocumentsBackend, "preserve_document", flaky):
+        with self.readonly(), patch.object(Store, "save_document", flaky):
             report = document_import.run_import(str(self.root), str(self.input), self.manifest)
         self.assertEqual(report["status"], "incomplete")
         self.assertEqual((len(calls), len(report["failures"]), report["deferred"]), (1, 1, 2))

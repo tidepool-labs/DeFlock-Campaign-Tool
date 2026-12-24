@@ -18,11 +18,10 @@ from unittest.mock import patch
 from campaign_tool.records.intake import local_capture
 from campaign_tool.records.ledger import original_resolution as resolution, store, stages
 from campaign_tool.records.ledger.occurrence_projection import project_occurrences
+from campaign_tool.records.original_store import Store, load_item
 from campaign_tool.records.run import Pipeline, root_lock
 from tests.records.daily_steps import process
-from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from campaign_tool.records.runner.canonical_reconciliation import CanonicalOriginalReconciler
-from campaign_tool.records.runner.contracts import Folder
 from tests.records.mail_fixture import legacy_export
 from tests.records import test_ledger_occurrences as projection_fixtures
 from contextlib import closing
@@ -34,6 +33,11 @@ def fictional_policy(subject, size, *, marker=b"fictional approval"):
              "bytes": size, "role": "original", "scope": "in_scope", "evidence_sha256": hashlib.sha256(b"fictional role/scope evidence").hexdigest()}}}
     raw = local_capture.encoded(value)
     return local_capture.ApprovedCapturePolicy(raw, expected_sha256=local_capture.digest(raw))
+
+
+def registered(step, sha):
+    with store.ledger(step.database, readonly=True) as con:
+        return step._registered_evidence(con, store.effective_original(con, sha))
 
 
 class OriginalReconciliationTests(unittest.TestCase):
@@ -282,8 +286,8 @@ class OriginalReconciliationTests(unittest.TestCase):
     def test_mail_validator_refuses_a_forged_resolution_or_a_declaration(self):
         self.enroll()
         self.backend.accept(self.sha)
-        mail = CanonicalMailBackend(self.backend.mail_root, self.backend.output, self.database)
-        context = mail._existing_preservation_context(self.sha)
+        mail = Store(self.backend.mail_root, self.backend.output, self.database)
+        context = registered(mail, self.sha)
         self.assertTrue(mail._validator(context))
         forged = copy.deepcopy(context)
         forged["preservation_evidence"]["resolution_sha256"] = "0" * 64
@@ -301,7 +305,7 @@ class OriginalReconciliationTests(unittest.TestCase):
             "SELECT * FROM original_resolutions", "SELECT * FROM originals WHERE sha256='%s'" % self.sha, "SELECT * FROM legacy_rows ORDER BY 1,2",
             "SELECT * FROM occurrence_projection_rows ORDER BY 1,2", "SELECT * FROM occurrences WHERE acquisition_method NOT LIKE 'verified_mail_%'")}
         export.mkdir(mode=0o700)
-        mail = CanonicalMailBackend(export, self.backend.output, self.database)
+        mail = Store(export, self.backend.output, self.database)
         mail.run_identity = self.identity
 
         def receive(uid):
@@ -313,9 +317,9 @@ class OriginalReconciliationTests(unittest.TestCase):
 
         def preserve(uid, path):
             with root_lock(self.base):
-                mail.preserve(path, "fixture-account", Folder("Records", 900), uid)
+                mail.save(load_item(path))
             with store.ledger(self.database, readonly=True) as con:
-                return mail._existing_preservation_context(self.sha), list(con.iterdump())
+                return registered(mail, self.sha), list(con.iterdump())
         first = receive(7)
         context, ledger = preserve(*first)
         evidence = context["preservation_evidence"]
@@ -443,7 +447,7 @@ class OriginalReconciliationTests(unittest.TestCase):
     def test_bound_declaration_cannot_be_claimed_as_genuine_acquisition(self):
         self.enroll()
         self.backend.accept(self.sha)
-        context = self.backend._existing_preservation_context(self.sha)
+        context = registered(self.backend, self.sha)
         declared = self.rows("SELECT id FROM occurrences WHERE acquisition_method LIKE 'captured_legacy_%'")[0][0]
         context["preservation_evidence"]["occurrence_ids"] = [declared]
         self.assertFalse(self.backend._validator(context))
