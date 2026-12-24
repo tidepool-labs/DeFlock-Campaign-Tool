@@ -1,6 +1,7 @@
 import csv, hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
+from campaign_tool.records.outcomes.textstate import OWN_UNREVIEWED
 from tests.flock.test_review import FIX, ROOT, SLUG, make_review
 
 TOOL, RFIX, HIDDEN = ROOT / "tools" / "flock_report.py", FIX / "report", "c" * 64
@@ -253,6 +254,7 @@ class FlockReportTest(unittest.TestCase):
 
 
 OCR, TS = "OCR text, not visually reviewed", RFIX / "text-state.json"
+OWN = "text state: Text came from the file itself and has not been visually checked yet."
 B64 = "b" * 64
 
 
@@ -305,7 +307,8 @@ class FlockReportTextStateTest(unittest.TestCase):  # DOC-3: review.text_state_f
                   "text state: A scan with no text yet; waiting for OCR."),
                  ({"b": {"state": "could_not_be_read", "words": "Could not be read: the [file], looks damaged."}},
                   "text state: Could not be read: the file looks damaged."),
-                 ({"b": {"state": "unknown_state", "words": "[,]"}}, "text state: unknown state")]
+                 ({"b": {"state": "unknown_state", "words": "[,]"}}, "text state: unknown state"),
+                 ({"b": {"state": OWN_UNREVIEWED[0], "words": OWN_UNREVIEWED[1], "own_text": True}}, OWN)]
         for edit, want in cases:
             with self.subTest(want=want):
                 _, text, sources, _ = self.labelled(self.ts(edit))

@@ -36,9 +36,9 @@ class FlockReviewVerifyTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def reach_verify(self, stubs=None, ids=("99999999",)):
+    def reach_verify(self, stubs=None, ids=("99999999",), **extra):
         stubs = {"compare_build": compare_build(), "rules_build": RULES, **(stubs or {})}
-        config, p = make_review(self.tmp, stubs=stubs, review__verify_sample=3, not_posted_analysis_only_ids=ids)
+        config, p = make_review(self.tmp, stubs=stubs, review__verify_sample=3, not_posted_analysis_only_ids=ids, **extra)
         for stage, _, key, rel in WAITS:
             self.assertEqual(tool("run", config, full=True)[0], 3)
             if key:
@@ -264,6 +264,30 @@ class FlockReviewVerifyTest(unittest.TestCase):
             self.assertEqual(before[stage]["outputs"], after[stage]["outputs"], stage)
         self.assertNotEqual(before["report"]["fp"], after["report"]["fp"])
         self.assertIn("28 report run failed", tool("status", config)[1])
+
+    def test_a_changed_report_script_runs_only_the_report_again(self):  # AGE-7997, in a finished review that names a text state
+        engine = self.tmp / "engine"
+        shutil.copytree(ROOT / "tools", engine / "tools")
+        (engine / "campaign_tool").symlink_to(ROOT / "campaign_tool", target_is_directory=True)
+        golden, script = engine / "tests/fixtures/flock/morrobay-golden.csv", engine / "tools/flock_report.py"
+        golden.parent.mkdir(parents=True)
+        shutil.copyfile(FIX / golden.name, golden)
+        with patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py"):
+            config, p, _, _ = self.reach_verify(review__text_state_file=str(FIX / "report/text-state.json"))
+            self.write_verify(p)
+            self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 3)
+            shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
+            self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+            self.assertEqual(tool("run", config, full=True)[0], 0)
+            report, state = p["CO"] / "report", p["out"] / "REVIEW-STATE.json"
+            made, before = {f.name: f.read_bytes() for f in report.iterdir()}, json.loads(state.read_text())["stages"]
+            script.write_bytes(script.read_bytes() + b"\n# later engine revision\n")
+            code, out = tool("run", config, full=True)
+        self.assertEqual((code, [line.split()[1] for line in out.splitlines() if "rc=" in line], out.count("WAITING")), (0, ["report"], 0), out)
+        self.assertEqual({f.name: f.read_bytes() for f in report.iterdir()}, made)
+        after = json.loads(state.read_text())["stages"]
+        self.assertEqual([sid for sid in after if after[sid] != before[sid]], ["report"])
 
     def test_derived_counts_only_invalidate_the_report_stage(self):
         config, p, code, out = self.reach_verify()

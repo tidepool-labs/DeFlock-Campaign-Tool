@@ -26,6 +26,9 @@
   end. `records.agency_reconciliation` stays and reads snapshots made before.
 - Remove the digest library `campaign_tool.digest` (redaction with placeholders, five text detectors, the optional
   model and its two privacy tiers): no command used it any more. The gap proposals keep the words they looked for.
+- A new Flock report no longer calls the text of a record OCR text when the file carried its own text
+  (`own_text: true`); it says that the text came from the file itself and is not checked yet. In a finished review
+  only the stage `report` runs again.
 - Remove 44 go-live tools that nothing starts: rehearsals, evidence adapters and gate
   helpers of the go-live in autumn 2026. The tag `archive-golive-tools-1222` keeps the last
   version with all of them. `records rehearse` and `records golive-next` offer what is left.

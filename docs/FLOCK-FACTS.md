@@ -70,14 +70,18 @@ An agency folder with no `CONTACT.csv` adds nothing to `contacts`; with none in 
 `tools/flock_report.py` reads an optional `review.text_state_file` (absolute path outside the repository to the extraction run's
 `run-outputs/<run>/text-state.json`, schema `records-text-state-v1`). Each cited record that is not `text_reviewed` there is
 labelled on its bullet, its Sources line (and so in `region`) and as `text_state` in `SOURCES.json`: `(OCR text, not
-visually reviewed)`, `(text state: <words>)`, or `(text state not recorded)` when the file does not list it. A missing,
-linked, oversize or invalid file is a `config:` error and nothing is written. Invalid means: not UTF-8 JSON of the
-`records-text-state-v1` shape, any record whose `sha256` is not unique lowercase 64-hex (even if no citation uses it), a
+visually reviewed)`, `(text state: <words>)`, or `(text state not recorded)` when the file does not list it. A record with
+`own_text: true`, of which OCR read no page, says `(text state: Text came from the file itself and has not been visually
+checked yet.)`. A missing, linked, oversize or invalid file is a `config:` error and nothing is written.
+Invalid means: not UTF-8 JSON of the `records-text-state-v1` shape, any record whose `sha256` is not unique lowercase 64-hex (even if no citation uses it), a
 duplicate member name at any depth, a `NaN`/`Infinity`/`-Infinity` token, or nesting beyond the parser limit. Extra
-members (`run_id`, `counts`, a record's `own_text`) stay optional and ignored; an empty `records` list is valid. The label
+members (`run_id`, `counts`) stay optional and ignored; an empty `records` list is valid. The label
 never changes which findings are included. Point the config of a new review at the latest text-state file; without the key a
 report makes no claim about text state. Leave the config of a finished review alone: it belongs to every stage, so all of
 them would start again. To get newer words there, build from a copy of the config into another folder (`--out`).
+
+A finished review that names this file needs it again whenever stage `report` runs again, for example after a change of
+`tools/flock_report.py`: without it the stage fails, and the old report is in `.review/superseded`. Put the file back and `run`.
 
 ## Store write lock
 
