@@ -7,18 +7,17 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from .canonical_mail import CanonicalMailBackend
-from .wp1_bridge import installed_preservation_runner, preservation_profile
 from ..intake import local_capture
-from ..ledger import original_resolution
+from ..ledger import original_resolution, stages, store
+from ..original_store import Store, installed_preservation_runner, preservation_profile
 
 
-class CanonicalOriginalReconciler(CanonicalMailBackend):
+class CanonicalOriginalReconciler(Store):
     def __init__(self, mail_root, intake_output, database, *, policy):
         local_capture.require(type(policy) is local_capture.ApprovedCapturePolicy,
                               "installed_capture_policy_required")
         super().__init__(mail_root, intake_output, database)
-        self.database = self.store.checked_path(database)
+        self.database = store.checked_path(database)
         self.output = Path(intake_output).absolute()
         from ..intake.mail_delta import private_path
         private_path(self.output, directory=True)
@@ -42,7 +41,7 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
         with root_lock(Path(self.database).parent):
             outcome = super().recover_run(identity)
             if outcome != "absent":
-                self.stages.recover_abandoned_leases(self.database, owner="runner-preserver",
+                stages.recover_abandoned_leases(self.database, owner="runner-preserver",
                     run_id=identity["run_id"], reason="reconciliation_run_recovered")
             return outcome
 
@@ -57,7 +56,7 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
         from ..run import require_root_lock
         require_root_lock(Path(self.database).parent)
         subject = local_capture.sha(original_sha256)
-        with self.store.ledger(self.database, readonly=True) as con:
+        with store.ledger(self.database, readonly=True) as con:
             self._live_run(con)
             declared = con.execute("SELECT * FROM originals WHERE sha256=?", (subject,)).fetchone()
             local_capture.require(declared is not None, "canonical_original_missing")
@@ -65,7 +64,7 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
             self.policy.admission(subject, declared["bytes"])
             local_capture.require(declared["scope"] != "out_of_scope", "original_out_of_scope")
         receipt, receipt_hash, occurrence = local_capture.capture(source_path, self.output, subject, self.policy)
-        with self.store.ledger(self.database) as con:
+        with store.ledger(self.database) as con:
             con.execute("BEGIN IMMEDIATE")
             try:
                 self._live_run(con)
@@ -102,8 +101,8 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
             if context.get("content_kind") != "preservation_evidence" or type(envelope) is not dict:
                 return False
             subject = context["receipt"]["subject_sha256"]
-            with self.store.ledger(self.database, readonly=True) as con:
-                original = self.store.effective_original(con, subject)
+            with store.ledger(self.database, readonly=True) as con:
+                original = store.effective_original(con, subject)
                 if original is None or envelope.get("resolution_sha256") != original.get("resolution_sha256"):
                     return False
                 from ..ledger.occurrence_classification import validate_declarations
@@ -125,10 +124,10 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
             return False
 
     def _binding_context(self):
+        from .. import original_store
         from ..ledger import occurrence_classification
-        from . import wp1_bridge
         modules = (local_capture, original_resolution, original_resolution.migration,
-                   occurrence_classification, wp1_bridge)
+                   occurrence_classification, original_store)
         return ["local-capture-reconciliation-v1", self.policy.sha256,
                 local_capture.digest(Path(__file__).read_bytes()),
                 *[local_capture.digest(Path(module.__file__).read_bytes()) for module in modules]]
@@ -136,8 +135,8 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
     def _accepted_replay(self, con, subject):
         """Require the protected, functional acceptance of the exact current head."""
         require = local_capture.require
-        state = self.stages._states(con, subject)["preserve"]
-        head = self.stages._head(con, subject, "preserve")
+        state = stages._states(con, subject)["preserve"]
+        head = stages._head(con, subject, "preserve")
         transition = con.execute("SELECT * FROM stage_transitions WHERE receipt_sha256=?",
                                  (state["receipt_sha256"],)).fetchone()
         authority = con.execute("SELECT * FROM stage_validation_authority WHERE receipt_sha256=?",
@@ -162,7 +161,7 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
         descriptor = {"profile_id": profile_id, "engine_version": self.run_identity["runtime"]["version"],
                       "config_sha256": self.run_identity["config_sha256"], "test_only": False,
                       "validators": {"preserve": adapter_id}}
-        profile_hash = local_capture.digest(self.store.canonical(descriptor).encode())
+        profile_hash = local_capture.digest(store.canonical(descriptor).encode())
         require(binding is not None and binding["test_only"] == 0 and binding["profile_id"] == profile_id
                 and binding["profile_sha256"] == authority["profile_sha256"] == profile_hash
                 and binding["engine_version"] == descriptor["engine_version"]
@@ -188,8 +187,8 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
                 and body.get("reviewer_id") == "runner-preserver" and body.get("role") == "preserver"
                 and body.get("input_hashes") == {"original": subject}, "preservation_replay_receipt_failed")
         values = (state["receipt_sha256"], "preserve", subject, body["reviewer_id"], body["role"], body["verdict"],
-                  self.store.canonical(body["coverage"]), self.store.canonical(body["locators"]), body["rationale"],
-                  body["model_or_tool"], self.store.canonical(body["input_hashes"]), body["created_at_tz"],
+                  store.canonical(body["coverage"]), store.canonical(body["locators"]), body["rationale"],
+                  body["model_or_tool"], store.canonical(body["input_hashes"]), body["created_at_tz"],
                   body.get("supersedes"), "ledger-stage-artifact:" + state["receipt_sha256"])
         require(tuple(receipt) == values, "preservation_replay_receipt_row_failed")
         require(self._validator({"receipt": body, "content_kind": "preservation_evidence",
@@ -209,9 +208,9 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
         from ..run import require_root_lock
         require_root_lock(Path(self.database).parent)
         subject = local_capture.sha(original_sha256)
-        with self.store.ledger(self.database, readonly=True) as con:
+        with store.ledger(self.database, readonly=True) as con:
             self._live_run(con)
-            original = self.store.effective_original(con, subject)
+            original = store.effective_original(con, subject)
             local_capture.require(original is not None, "canonical_original_missing")
             self.policy.admission(subject, original["bytes"])
             state = con.execute("SELECT * FROM stage_state WHERE original_sha256=? AND stage='preserve'", (subject,)).fetchone()
@@ -236,8 +235,8 @@ class CanonicalOriginalReconciler(CanonicalMailBackend):
             "content_kind": "preservation_evidence", "preservation_evidence": envelope}),
             "local_capture_domain_validation_failed")
         if self.stage_runner is None:
-            self.stage_runner = installed_preservation_runner(self.stages, self.database,
-                self.run_identity, self._validator, binding_context=self._binding_context())
+            self.stage_runner = installed_preservation_runner(self.database, self.run_identity,
+                self._validator, binding_context=self._binding_context())
         registered = self.stage_runner.set_preservation_evidence(subject, envelope, author_id="runner-preserver", tier="A")
         claim = self.stage_runner.claim(subject, "preserve", ttl_seconds=300)
         packet = {"schema": "ledger-stage-receipt-v1", "subject_sha256": subject, "stage": "preserve",

@@ -72,14 +72,6 @@ all, 2 first apply: + file intake/blobs/cbed2a41, mode 400, 1241 bytes, sha256 c
 all, 2 first apply: + file intake/blobs/d6055f63, mode 400, 36 bytes, sha256 d6055f63
 all, 2 first apply: + file intake/blobs/e5f6a6ca, mode 400, 362 bytes, sha256 e5f6a6ca
 all, 2 first apply: + file intake/blobs/f603ed20, mode 400, 6144 bytes, sha256 f603ed20
-all, 2 first apply: + file intake/native-items/57825ba7, mode 600, 1659 bytes, sha256 57825ba7
-all, 2 first apply: + file intake/native-streams/26794d23, mode 600, 548 bytes, sha256 26794d23
-all, 2 first apply: + file intake/native-streams/97a8d6db, mode 600, 56 bytes, sha256 97a8d6db
-all, 2 first apply: + file intake/native-streams/af56c626, mode 600, 36 bytes, sha256 af56c626
-all, 2 first apply: + file intake/native-streams/bf4da28b, mode 600, 20 bytes, sha256 bf4da28b
-all, 2 first apply: + file intake/native-streams/d3456ca7, mode 600, 16 bytes, sha256 d3456ca7
-all, 2 first apply: + file intake/native-streams/f42886a8, mode 600, 42 bytes, sha256 f42886a8
-all, 2 first apply: + file intake/native-streams/fba43144, mode 600, 88 bytes, sha256 fba43144
 all, 2 first apply: + file intake/verification-receipts/06ab07a3, mode 400, 945 bytes, sha256 06ab07a3
 all, 2 first apply: + file intake/verification-receipts/3e3b9b54, mode 400, 371 bytes, sha256 3e3b9b54
 all, 2 first apply: + file intake/verification-receipts/50342232, mode 400, 1969 bytes, sha256 50342232
@@ -90,8 +82,6 @@ all, 2 first apply: + file intake/verification-receipts/d92d2ef8, mode 400, 944 
 all, 2 first apply: + file intake/verification-receipts/dd3621c9, mode 400, 945 bytes, sha256 dd3621c9
 all, 2 first apply: + file intake/verification-receipts/fd113c4d, mode 400, 373 bytes, sha256 fd113c4d
 all, 2 first apply: + file intake/writer.lock, mode 600, 0 bytes, sha256 e3b0c442
-all, 2 first apply: + folder intake/native-items, mode 700
-all, 2 first apply: + folder intake/native-streams, mode 700
 all, 2 first apply: + folder intake/verification-receipts, mode 700
 all, 2 first apply: + ledger_meta {"key": "extension:stage_authority_v1", "value": "0d61d412"}
 all, 2 first apply: + ledger_meta {"key": "extension:stage_controller_v1", "value": "45ebf80a"}
@@ -219,7 +209,7 @@ all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 730, "occurren
 all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 8677, "occurrence_ids": ["b6c4ace7"], "original_sha256": "9a096964", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/9a096964", "verification_receipt_sha256": "70244799"}, "sha256": "<sha256>"}
 all, 2 first apply: + stage_artifacts {"payload": {"byte_length": 977, "occurrence_ids": ["14b159db"], "original_sha256": "2c3ee7e7", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/2c3ee7e7", "verification_receipt_sha256": "50342232"}, "sha256": "<sha256>"}
 all, 2 first apply: + stage_runner_bindings {"config_sha256": "c7cd7ed2", "created_at": "<created_at>", "engine_version": "<engine_version>", "profile_id": "<profile_id>", "profile_sha256": "<profile_sha256>", "run_id": "<run_id>", "test_only": 0}
-all, 2 first apply: databases written ["ledger.sqlite", "intake/intake.sqlite"]
+all, 2 first apply: databases written ["ledger.sqlite"]
 all, 2 first apply: exit code 3
 all, 2 first apply: message .msg as an attachment, sha256 9a096964: saved
 all, 2 first apply: message .msg as the message, sha256 f603ed20: saved
@@ -255,7 +245,7 @@ all, 2 first apply: report run_id "<run_id>"
 all, 2 first apply: report source "mail-history"
 all, 2 first apply: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
 all, 2 first apply: report unfinalized_runs 0
-all, 2 first apply: rows in intake.sqlite {"docs": 13, "edges": 13, "meta": 1, "occurrences": 24, "preservations": 13, "runs": 10, "seen": 106}
+all, 2 first apply: rows in intake.sqlite {"meta": 1, "runs": 1}
 all, 3 apply without news: databases written []
 all, 3 apply without news: exit code 3
 all, 3 apply without news: report adopted_attachments 0
@@ -282,7 +272,7 @@ all, 3 apply without news: report resumed_messages 0
 all, 3 apply without news: report source "mail-history"
 all, 3 apply without news: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
 all, 3 apply without news: report unfinalized_runs 0
-all, 3 apply without news: rows in intake.sqlite {"docs": 13, "edges": 13, "meta": 1, "occurrences": 24, "preservations": 13, "runs": 10, "seen": 106}
+all, 3 apply without news: rows in intake.sqlite {"meta": 1, "runs": 1}
 all, 4 apply with one more: + file intake/blobs/2a8fe3ac, mode 400, 510 bytes, sha256 2a8fe3ac
 all, 4 apply with one more: + file intake/verification-receipts/81050366, mode 400, 659 bytes, sha256 81050366
 all, 4 apply with one more: + mail_messages 4516987d headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic late"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<late@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"late\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "2a8fe3ac"}
@@ -320,7 +310,7 @@ all, 4 apply with one more: + stage_state {"original_sha256": "<original_sha256>
 all, 4 apply with one more: + stage_transitions {"event_sequence": "<event_sequence>", "input_receipts": {"original": "<original>"}, "receipt_sha256": "<receipt_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "status": "done", "subject_sha256": "<subject_sha256>", "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
 all, 4 apply with one more: + stage_validation_authority {"claim_id": "<claim_id>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "test_only": 0, "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
 all, 4 apply with one more: - sqlite_sequence {"name": "stage_events", "seq": 117}
-all, 4 apply with one more: databases written ["ledger.sqlite", "intake/intake.sqlite"]
+all, 4 apply with one more: databases written ["ledger.sqlite"]
 all, 4 apply with one more: exit code 3
 all, 4 apply with one more: message one more message, sha256 2a8fe3ac: saved
 all, 4 apply with one more: report adopted_attachments 1
@@ -348,7 +338,7 @@ all, 4 apply with one more: report run_id "<run_id>"
 all, 4 apply with one more: report source "mail-history"
 all, 4 apply with one more: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
 all, 4 apply with one more: report unfinalized_runs 0
-all, 4 apply with one more: rows in intake.sqlite {"docs": 14, "edges": 14, "meta": 1, "occurrences": 26, "preservations": 14, "runs": 11, "seen": 132}
+all, 4 apply with one more: rows in intake.sqlite {"meta": 1, "runs": 1}
 all, 5 dry run without the bounce that is not listed: databases written []
 all, 5 dry run without the bounce that is not listed: exit code 3
 all, 5 dry run without the bounce that is not listed: report adopted_attachments 0
@@ -374,7 +364,7 @@ all, 5 dry run without the bounce that is not listed: report resumed_messages 0
 all, 5 dry run without the bounce that is not listed: report source "mail-history"
 all, 5 dry run without the bounce that is not listed: report unaccepted_coded_gaps {}
 all, 5 dry run without the bounce that is not listed: report unfinalized_runs 0
-all, 5 dry run without the bounce that is not listed: rows in intake.sqlite {"docs": 14, "edges": 14, "meta": 1, "occurrences": 26, "preservations": 14, "runs": 11, "seen": 132}
+all, 5 dry run without the bounce that is not listed: rows in intake.sqlite {"meta": 1, "runs": 1}
 all, 6 dry run with accepted gaps only: databases written []
 all, 6 dry run with accepted gaps only: exit code 0
 all, 6 dry run with accepted gaps only: report adopted_attachments 0
@@ -400,7 +390,7 @@ all, 6 dry run with accepted gaps only: report resumed_messages 0
 all, 6 dry run with accepted gaps only: report source "mail-history"
 all, 6 dry run with accepted gaps only: report unaccepted_coded_gaps {}
 all, 6 dry run with accepted gaps only: report unfinalized_runs 0
-all, 6 dry run with accepted gaps only: rows in intake.sqlite {"docs": 14, "edges": 14, "meta": 1, "occurrences": 26, "preservations": 14, "runs": 11, "seen": 132}
+all, 6 dry run with accepted gaps only: rows in intake.sqlite {"meta": 1, "runs": 1}
 refused, 1 dry run: databases written []
 refused, 1 dry run: exit code 3
 refused, 1 dry run: message changed attachment file, sha256 f57bf8e4: not saved
@@ -482,7 +472,7 @@ refused, 2 first apply: + stage_artifacts d6055f63 {"sha256": "<sha256>"}
 refused, 2 first apply: + stage_artifacts {"payload": {"byte_length": 36, "occurrence_ids": ["1dc19aa5"], "original_sha256": "d6055f63", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/d6055f63", "verification_receipt_sha256": "8623e451"}, "sha256": "<sha256>"}
 refused, 2 first apply: + stage_artifacts {"payload": {"byte_length": 539, "occurrence_ids": ["309fabbc"], "original_sha256": "0e4de91a", "schema": "preservation-evidence-v1", "storage_ref": "<base>/processing/intake/blobs/0e4de91a", "verification_receipt_sha256": "8623e451"}, "sha256": "<sha256>"}
 refused, 2 first apply: + stage_runner_bindings {"config_sha256": "c7cd7ed2", "created_at": "<created_at>", "engine_version": "<engine_version>", "profile_id": "<profile_id>", "profile_sha256": "<profile_sha256>", "run_id": "<run_id>", "test_only": 0}
-refused, 2 first apply: databases written ["ledger.sqlite", "intake/intake.sqlite"]
+refused, 2 first apply: databases written ["ledger.sqlite"]
 refused, 2 first apply: exit code 3
 refused, 2 first apply: message good mail, sha256 0e4de91a: saved
 refused, 2 first apply: report adopted_attachments 1
@@ -510,7 +500,7 @@ refused, 2 first apply: report run_id "<run_id>"
 refused, 2 first apply: report source "mail-history"
 refused, 2 first apply: report unaccepted_coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
 refused, 2 first apply: report unfinalized_runs 0
-refused, 2 first apply: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 3, "seen": 2}
+refused, 2 first apply: rows in intake.sqlite {"meta": 1, "runs": 1, "scope_exclusions": 3}
 refused, 3 apply after the saved mail was quarantined: databases written []
 refused, 3 apply after the saved mail was quarantined: exit code 3
 refused, 3 apply after the saved mail was quarantined: report adopted_attachments 0
@@ -537,7 +527,7 @@ refused, 3 apply after the saved mail was quarantined: report resumed_messages 0
 refused, 3 apply after the saved mail was quarantined: report source "mail-history"
 refused, 3 apply after the saved mail was quarantined: report unaccepted_coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
 refused, 3 apply after the saved mail was quarantined: report unfinalized_runs 0
-refused, 3 apply after the saved mail was quarantined: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 4, "seen": 2}
+refused, 3 apply after the saved mail was quarantined: rows in intake.sqlite {"meta": 1, "runs": 1, "scope_exclusions": 4}
 refused, 4 dry run after a stored copy was changed: databases written []
 refused, 4 dry run after a stored copy was changed: exit code 3
 refused, 4 dry run after a stored copy was changed: report adopted_attachments 0
@@ -563,4 +553,4 @@ refused, 4 dry run after a stored copy was changed: report resumed_messages 0
 refused, 4 dry run after a stored copy was changed: report source "mail-history"
 refused, 4 dry run after a stored copy was changed: report unaccepted_coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
 refused, 4 dry run after a stored copy was changed: report unfinalized_runs 0
-refused, 4 dry run after a stored copy was changed: rows in intake.sqlite {"docs": 2, "edges": 1, "meta": 1, "occurrences": 2, "preservations": 2, "runs": 2, "scope_exclusions": 4, "seen": 2}
+refused, 4 dry run after a stored copy was changed: rows in intake.sqlite {"meta": 1, "runs": 1, "scope_exclusions": 4}

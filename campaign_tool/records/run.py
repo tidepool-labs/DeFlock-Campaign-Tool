@@ -22,8 +22,7 @@ from .extraction_ledger import ExtractionLedgerAdapter, private_dir
 from .extraction_validation import ExtractionStageAdapter, install_extraction_validator
 from .intake import eml_export, folder as intake_folder
 from .ledger import stages, store
-from .runner.canonical_mail import CanonicalMailBackend
-from .runner.contracts import Folder
+from .original_store import Store, load_item
 
 ENGINE = "records-run-v1"
 OWNER = "records-run"
@@ -210,10 +209,10 @@ class Pipeline:
                             "image_verification": {"state": "local_process_unverified"}}}
 
     def ingest_inbox(self, inbox):
-        """Export every ``*.eml`` under ``inbox`` and preserve it through the canonical mail backend."""
+        """Export every ``*.eml`` under ``inbox`` and save it (``original_store.Store``)."""
         inbox = Path(inbox)
         files = sorted(p for p in inbox.iterdir() if p.is_file() and p.suffix.lower() in {".eml", ".msg"}) if inbox.is_dir() else []
-        backend = CanonicalMailBackend(self.root.sub("mail"), self.root.intake, self.root.ledger)
+        backend = Store(self.root.sub("mail"), self.root.intake, self.root.ledger)
         identity = self._identity()
         backend.start_run(identity)
         preserved, replayed, failures = [], [], []
@@ -230,8 +229,9 @@ class Pipeline:
                                                         original_format=path.suffix.lower()[1:])
                     seen = self._query("SELECT count(*) AS n FROM mail_messages WHERE account=? AND folder='inbox' "
                                        "AND uidvalidity=1 AND uid=?", (self.account, uid))[0]["n"]
-                    result = backend.preserve(receipt, self.account, Folder("inbox", 1), uid)
-                    entry = {"file": path.name, "eml_sha256": result.eml_sha256, "documents": list(result.documents)}
+                    item = load_item(receipt)
+                    backend.save(item)
+                    entry = {"file": path.name, "eml_sha256": item["items"][0]["sha"], "documents": sorted(dict(item["originals"]))}
                     (replayed if seen else preserved).append(entry)
                 except Exception as error:  # one bad message never stops the run
                     failures.append({"file": path.name, "error": type(error).__name__, "detail": "fetch_or_preserve_failed"})

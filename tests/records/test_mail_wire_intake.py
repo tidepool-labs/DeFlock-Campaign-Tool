@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from campaign_tool.records.intake import eml_export, mail_wire
-from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
+from campaign_tool.records.original_store import Store
 from campaign_tool.records.run import Pipeline
 from tests.records import native_msg_fixtures as native
 
@@ -125,7 +125,7 @@ class ActualWireIntakeTests(unittest.TestCase):
 
     def test_verification_receipt_failure_is_a_failure_and_the_next_try_succeeds(self):
         raw, _, _, _ = chain()
-        with patch.object(CanonicalMailBackend, '_capture_verification', side_effect=OSError('synthetic failure')):
+        with patch.object(Store, '_keep_receipt', side_effect=OSError('synthetic failure')):
             result = self.intake(raw)
         self.refused(result)
         self.success(self.intake(raw))
@@ -178,7 +178,7 @@ class ActualWireIntakeTests(unittest.TestCase):
         self.assertFalse(item['received_standalone_original'])
         self.assertEqual(item['representation'], 'derived_embedded_msg_item')
         self.assertTrue(item['ole_storage_locator'])
-        files = list(self.root.rglob(item['stream_manifest_sha256']))
+        files = list(self.root.rglob('native-' + item['stream_manifest_sha256']))
         self.assertTrue(files)
         manifest = next(p.read_bytes() for p in files if p.is_file())
         self.assertEqual(digest(manifest), item['stream_manifest_sha256'])

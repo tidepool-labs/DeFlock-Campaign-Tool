@@ -67,7 +67,7 @@ _MODULES = {
         records.intake.eml_export records.intake.folder records.intake.local_capture records.intake.mail_delta
         records.intake.mail_wire records.intake.repair_intake records.intake.scope_quarantine
         records.ledger.reconcile records.ledger.store
-        records.legacy_adoption records.mail_arrival records.mail_poll records.mail_seen records.model_advice
+        records.legacy_adoption records.original_store records.mail_arrival records.mail_poll records.mail_seen records.model_advice
         records.native_extract records.ocr_closure records.ocr_model_check records.ocr_review records.ocr_stage
         records.analysis_export records.outcomes.analysis_ready records.outcomes.comparison records.outcomes.received_items records.outcomes.release_links records.outcomes.response_items records.outcomes.factsheets records.outcomes.gap_proposals records.outcomes.reading records.outcomes.register records.outcomes.timeline
         records.outcomes.textstate records.outcomes.unmatched records.pipeline_health records.project_init records.portal.download records.portal.engine records.portal.ledger_adapter
@@ -253,6 +253,7 @@ MODULE_FUNCTIONS = {
     'records.pipeline_health': ('_put', 'main', 'write_alerts'),
     'records.console_check': ('_record_alerts',),
     'records.rehearse_console': ('_build_export', '_get'),
+    'records.original_store': ('Store._keep_receipt', 'Store._writer_lock', 'Store.save',),
     'records.runner.canonical_mail': ('CanonicalMailBackend._capture_verification',),
     'records.runner.core': ('journal', 'run', 'writer_lock',),
     'records.runtime': ('check',),

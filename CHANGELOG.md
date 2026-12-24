@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Mail and dropped documents are saved by one step (`records.original_store.Store`). New mail gets no rows in
+  `intake/intake.sqlite`, which keeps the quarantine list, and the folders `native-items` and `native-streams` are not
+  made any more. Rows, ids, receipts and stored files in the ledger and in `intake/blobs/` are the same as before.
+  A dropped document on the quarantine list is refused before anything is written.
 - The console's Next steps page lists the agency letters that are ready on `/approve`, one link per letter. A letter on
   hold or decided is not listed, and the page says so when the letters cannot be checked.
 - A mailbox check that ends while the console export is being built no longer puts every draft on hold
