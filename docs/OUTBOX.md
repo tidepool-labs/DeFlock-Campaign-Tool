@@ -177,8 +177,8 @@ canonical key or request scope to escape an unresolved effect. The CLI's ordinar
 ## Records console
 
 An approved letter goes to the Drafts folder and G sends it from there himself. The console also has a button, **Send this
-letter**, which is **switched off**: without the file `DECISIONS_DIR/SEND-ON` no page shows it and both of its addresses refuse
-every post. It does not use this outbox. Only G decides that it is switched on (deploy/records-runtime/README.md, "Sender of
+letter**, which is **switched off**: without the file `DECISIONS_DIR/SEND-ON` no page shows it and no tap is taken; only a
+letter that already waits can still be cancelled. It does not use this outbox. Only G decides that it is switched on (deploy/records-runtime/README.md, "Sender of
 approved letters").
 
 How it works when the file says `live`, or `test` for a letter to the test address only:

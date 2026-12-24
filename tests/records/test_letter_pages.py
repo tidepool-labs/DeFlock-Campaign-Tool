@@ -9,7 +9,7 @@ import io
 import json
 import re
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -88,6 +88,15 @@ class Console(test_console_apply.Apply):
     def post(self, path, minute=0, **fields):
         with clock(minute):
             return self.public("POST", path, self.token, **fields)
+
+    def rows(self, *states, revision=0):
+        """The export as if the project had these rows of a hand-over."""
+        def mutate(dest):
+            path = dest / "console-model" / "sends.json"
+            doc = json.loads(path.read_text())
+            doc["rows"] = [{"queue_id": self.ident, "revision": revision, "state": state, "at": "2026-12-21T23:42:10Z"} for state in states]
+            path.write_text(json.dumps(doc))
+        return mutate
 
     def journal(self):
         path = self.j / cj.FILE
@@ -180,8 +189,11 @@ class Pages(Console):
                 for path in ("/", "/approve"):
                     self.assertEqual(": %s " % short in words(self.page(path, minute)),
                                      name not in ("cancelled", "cancelled, then switched off") and not name.startswith(("sent", "tested")), path)
-                self.assertIn(short, words(self.page("/drafts", minute)))
-                self.assertIn(short, words(self.page("/decisions", minute)))
+                drafts, decisions = self.page("/drafts", minute), self.page("/decisions", minute)
+                self.assertIn(short, words(drafts))
+                self.assertEqual("2 letters not decided yet" in words(drafts), APPROVE in offered)
+                self.assertIn(short, words(decisions))
+                self.assertEqual(decisions.count('<li class="decision">'), 1 + name.startswith("cancelled"))  # none of the sender's lines
                 if not copy and "test" not in name:  # waits, is being sent or was sent
                     zero = [0] * len(UNDER_WAY)
                     self.assertEqual(self.said(minute), {path: self.bare.get(path, zero) for path in PAGES})
@@ -227,22 +239,19 @@ class Pages(Console):
         fields = self.fields("/review/send", self.page("/review?id=ID"))
         self.assertEqual(self.post("/review/send", 1, **fields)[0], 303)
         self.assertIn("Goes out at", self.page("/review?id=ID", 2))
+        self.make_export(RUN + "-4", self.rows("attempt", revision=self.row(self.ident)["revision"]))
+        self.write(TAP, GO)
+        home = self.page("/", 33)
+        self.assertIn(": It is being sent now", words(home))
+        self.assertNotIn("Review delivery", home)  # that card would say "we cannot tell"
 
     def test_the_rows_of_the_project_count_before_the_lines(self):
-        def rows(*states):
-            def mutate(dest):
-                path = dest / "console-model" / "sends.json"
-                doc = json.loads(path.read_text())
-                doc["rows"] = [{"queue_id": self.ident, "revision": 0, "state": state, "at": "2026-12-21T23:42:10Z"} for state in states]
-                path.write_text(json.dumps(doc))
-            return mutate
         for number, (states, said, copy) in enumerate(((["sent"], "Sent at 3:42 PM on Dec 21, 2026.", False), (["attempt"], CANNOT, True))):
-            self.make_export("%s-%d" % (RUN, 3 + number), rows(*states))
+            self.make_export("%s-%d" % (RUN, 3 + number), self.rows(*states))
             for lines in ([], [TAP], [TAP, end(3, "cancelled")]):
                 self.write(*lines)
                 page = self.page("/review?id=ID", 5)
                 self.assertEqual((self.status(page), buttons(page), 'id="approved-message"' in page), (said, set(), copy))
-                self.assertNotIn("Review delivery", self.page("/", 5))  # said once, in the list
         self.make_export(RUN, lambda dest: (dest / "console-model" / "sends.json").unlink())  # nobody knows what went out
         self.assertNotIn(SEND, buttons(self.page("/review?id=ID")))
         self.write(TAP, end(3, "cancelled"))
@@ -302,6 +311,7 @@ class Posts(Console):
             yield "no Origin", lambda: send(origin=None), 403, ""
             yield "no sign-in", lambda: send(token=None), 403, ""
             yield "a forged sign-in", lambda: send(token=hosted.TestKey(2).token()), 403, ""
+            yield "a sign-in without its subject", lambda: send(token=self.key.token(sub="")), 403, ""
             yield "wrong form token", lambda: send({**good, "csrf_token": "x" * 43}), 400, "The console was updated"
             yield "no form token", lambda: send({**good, "csrf_token": ""}), 403, ""
             yield "an extra field", lambda: send({**good, "to": "x"}), 400, ""
@@ -318,11 +328,14 @@ class Posts(Console):
                 ("another text", {"body": "Other words"}, 409, changed), ("a later mail check", {"mail": later(9).isoformat()}, 409, changed),
                 ("no time", {"mail": "soon"}, 400, ""), ("a time without its zone", {"mail": "2026-12-21T10:00:00"}, 400, "")):
             self.refused(label, lambda: self.post("/review/send", 2, **{**now, **fields}), status, said)
-        without = {k: v for k, v in now.items() if k != "mail"}
-        self.refused("without the mail check", lambda: self.post("/review/send", 2, **without), 400)
+        for name, status in (("letter", 409), ("mode", 409), ("seen", 409), ("mail", 400)):
+            without = {k: v for k, v in now.items() if k != name}
+            self.refused("without " + name, lambda: self.post("/review/send", 2, **without), status)
         for word in (None, "", "on", "LIVE", "test", "live test"):
             self.switch(word)
             self.refused("SEND-ON %r" % word, lambda: self.post("/review/send", 2, **now), 409, changed)
+            self.refused("Cancel, SEND-ON %r" % word, lambda: self.post("/review/cancel-send", 2, csrf_token=now["csrf_token"], id=self.ident,
+                                                                        body=now["body"], expected_revision="0"), 409, "Cancelled. We did not send it.")
         self.refused("nothing to cancel", lambda: self.post("/review/cancel-send", 2, csrf_token=now["csrf_token"], id=self.ident,
                                                             body=now["body"], expected_revision="0"), 409, "Cancelled. We did not send it.")
         self.switch("live")
@@ -479,6 +492,7 @@ class Readers(unittest.TestCase):
                     self.assertIsNone(view["send"])
                     self.assertNotIn("did not send", view["words"])
                 self.assertEqual(view["send"] is not None, want in ("ready", "cancelled", "not_sent", "tested"))
+                self.assertEqual(ls.views(source, [{**row, "kind": "followup-playbook"}]), {})  # the rows of the old outbox
 
     def test_until_is_the_last_full_minute(self):
         for tap, until in (("23:11:40", "00:11"), ("23:11:00", "00:11"), ("23:11:01", "00:11")):

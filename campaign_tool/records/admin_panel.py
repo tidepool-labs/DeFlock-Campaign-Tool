@@ -434,7 +434,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if seen and letter_send.limit_reached(journal, self.pin):
                 return self._fail(409, "Not saved", detail=letter_send.LIMIT)
             return self._stale(ident)
-        except (ValueError, TypeError):  # no time, or one without its zone
+        except (ValueError, TypeError):  # the mail check: missing, no time, or one without its zone
             return self._fail(400)
         except (OSError, KeyError, approval_queue.ApprovalQueueError):
             return self._fail(503, "journal_unavailable")
@@ -456,8 +456,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if isinstance(fields, int):
             return self._fail(fields)
         seen = {name: fields.pop(name, None) for name in LETTER_TAPS.get(self.path, ())}
-        if None in seen.values():
-            return self._fail(400)
         if set(fields) != {"csrf_token", "id", "body", "expected_revision"}:
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):

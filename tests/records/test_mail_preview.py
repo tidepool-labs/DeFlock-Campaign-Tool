@@ -110,7 +110,7 @@ class PreviewTests(Base):
         rendered = mail_preview.context_html(context)
         self.assertEqual(banned_words(rendered), [])
         for shown in ("<dt>To</dt><dd>custodian@agency.example</dd>",
-                      "<dt>Email address</dt><dd>Found. You still send it yourself.</dd>",
+                      "<dt>Email address</dt><dd>Found.</dd>",
                       "<dt>Note</dt><dd>We checked this address by hand (custodian).</dd>",
                       "<li>Board minutes pp. 1-2. Public record. Checked, as of Dec 11, 2026.</li>",
                       "<li>row 7. Our tracker. We do not have the original, date not given. Original not obtained. "

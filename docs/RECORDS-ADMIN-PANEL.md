@@ -29,7 +29,7 @@ Old exports without context, or entries whose binding is stale, say **Who it goe
 and its sources show after the next update**. A producer whose recipient cannot be
 resolved shows **To: Not known yet / Email address: Not ready to email**; a missing
 citation list says **Sources not given**, not zero citations. A resolved recipient is
-not send authorization ("Found. You still send it yourself.").
+not send authorization ("Found.").
 
 Home's queue index and `/review?id=...` show every citation and
 its original/tracker type, locator, as-of, verification and supplied caveats outside

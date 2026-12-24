@@ -32,6 +32,7 @@ POST_PATHS = (
     "/public-updates/retract", "/public-updates/off", "/public-updates/kill", "/public-updates/approve-line",
     "/ocr-review/confirm", "/ocr-review/reject", "/findings/review/approve", "/findings/review/reject",
     "/redactions/signoff")
+SWITCHED_OFF = ("/review/send", "/review/cancel-send")  # on no page without the file SEND-ON: test_letter_pages
 REFUSED = (  # today and after
     ("GET", "/send", 404), ("POST", "/send", 404), ("POST", "/manual-event", 503),
     ("GET", "/phone/enrol", 404), ("GET", "/phone/enrol.js", 404), ("POST", "/phone/enrol", 404),
@@ -176,7 +177,7 @@ class Routes(Console):
         before = self.kept()
         served = {method: {path for path in named if self.ask(method, path, fields)[0] != 404}
                   for method, fields in (("GET", None), ("POST", {}))}
-        self.assertEqual(served, {"GET": {*GET_PATHS, *GONE}, "POST": {*POST_PATHS, "/manual-event"}})  # the last one: see REFUSED
+        self.assertEqual(served, {"GET": {*GET_PATHS, *GONE}, "POST": {*POST_PATHS, *SWITCHED_OFF, "/manual-event"}})  # the last one: see REFUSED
         self.assertEqual({path for path, *_ in self.buttons()}, set(POST_PATHS))
         self.assertEqual({page.path for page in console_pages.PAGES}, {*GET_PATHS, *GONE})
         self.assertEqual(self.kept(), before)

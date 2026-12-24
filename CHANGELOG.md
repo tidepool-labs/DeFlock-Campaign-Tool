@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The console has a button "Send this letter", which sends an approved letter 30 minutes after the tap, with Cancel until then.
-  It is switched off: without the file `SEND-ON` no page shows it and its posts change nothing. Changed for everybody: after
+  It is switched off: without the file `SEND-ON` no page shows it and no tap is taken. Changed for everybody: after
   "Turn down" the letter's page says so and offers no approval; the sentences that said the console never sends anything are gone.
 - Mail and dropped documents are saved by one step (`records.original_store.Store`). New mail gets no rows in
   `intake/intake.sqlite`, which keeps the quarantine list, and the folders `native-items` and `native-streams` are not
