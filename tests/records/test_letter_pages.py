@@ -253,7 +253,9 @@ class Pages(Console):
                 self.write(*lines)
                 page = self.page("/review?id=ID", 5)
                 self.assertEqual((self.status(page), buttons(page), 'id="approved-message"' in page), (said, set(), copy))
-        self.make_export(RUN, lambda dest: (dest / "console-model" / "sends.json").unlink())  # nobody knows what went out
+
+    def test_without_the_rows_of_the_project_nobody_knows_what_went_out(self):
+        self.make_export(RUN + "-3", lambda dest: (dest / "console-model" / "sends.json").unlink())
         self.assertNotIn(SEND, buttons(self.page("/review?id=ID")))
         for lines, minute in (([TAP, end(3, "cancelled")], 5), ([TAP], 63)):  # cancelled, and too late: neither can say "not sent"
             self.write(*lines)
