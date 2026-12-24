@@ -111,6 +111,15 @@ def _received_html(source):
     return ("<p>This reply answers %s. They wrote:</p><blockquote>%s</blockquote>" % (esc(where), esc(source["quote"])))
 
 
+def _letter(project, row):
+    """The digest a tap on "send" names; None for a letter that cannot be built, or of another kind."""
+    try:
+        return (mail_drafts.letter_digest(row, mail_drafts._thread_for(project, row)[0])
+                if row["kind"] == approval_queue.CORRESPONDENCE else None)
+    except mail_drafts.MailDraftError:
+        return None
+
+
 def review_context(project, row):
     """Prepare non-secret display facts on the owning host; never a placement override.
 
@@ -120,7 +129,7 @@ def review_context(project, row):
     evidence = row["evidence"]
     target = evidence.get("target")
     return {"source_project_id": approval_queue._project_id(project), "queue_id": row["id"],
-            "revision": row["revision"], "evidence_sha256": evidence_sha256(row),
+            "revision": row["revision"], "evidence_sha256": evidence_sha256(row), "letter": _letter(project, row),
             "recipient": prepared["to"], "target": target, "subject": prepared["subject"],
             "citations": evidence.get("citations"),
             "received_source": received_source(evidence, row.get("item_id")),

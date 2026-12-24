@@ -198,6 +198,7 @@ def quiet(runtime, *, allow_pending_arrival=False):
     path_states = ('waiting', 'running') if allow_pending_arrival else ('waiting',)
     need(props('records-arrival.path', 'SubState')['SubState'] in path_states, 'ARRIVAL_STATE')
     timers = json.loads(call(['systemctl', '--user', 'list-timers', '--all', 'records-*', '--output=json']))
+    timers = [r for r in timers if r['unit'] != 'records-letter-send.timer']  # due every minute; a running sender is a job above
     deadlines = {r['unit']: r['next'] for r in timers}
     need(len(timers) == len(deadlines) and set(deadlines) == {'records-' + n + '.timer' for n in names if n != 'arrival'} and
          all(type(d) is int and d > (time.time() + 600) * 1_000_000 for d in deadlines.values()), 'NO_QUIET_WINDOW')
