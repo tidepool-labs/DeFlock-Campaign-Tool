@@ -211,13 +211,13 @@ class ReceiptTests(unittest.TestCase):
                          (False, ["REHEARSAL_ENGINE_MISMATCH"]))
 
     def test_c2_a_stage_needs_its_own_driver_and_every_step(self):
-        """C2: Another driver, or its own driver with a step missing, does not rehearse stage 8."""
-        steps = ["count_gated_only", "proposal_needs_review", "blocked_work_visible"]
-        for module, names, codes in (("rehearse_digest_gates", steps, []),
+        """C2: Another driver, or its own driver with a step missing, does not rehearse stage A2."""
+        steps = ["build_import", "selected_run", "sealed_snapshot"]
+        for module, names, codes in (("rehearse_export", steps, []),
                                      (MODULE, steps, ["REHEARSAL_STAGE_INCOMPLETE"]),
-                                     ("rehearse_digest_gates", steps[1:], ["REHEARSAL_STAGE_INCOMPLETE"])):
+                                     ("rehearse_export", steps[1:], ["REHEARSAL_STAGE_INCOMPLETE"])):
             with self.subTest(module=module, names=names):
-                driver = dict(self.driver, stages=["8"], steps=[{"name": n, "code": "OK", "outputs": []} for n in names])
+                driver = dict(self.driver, stages=["A2"], steps=[{"name": n, "code": "OK", "outputs": []} for n in names])
                 receipt = rr.build(module, driver, self.sandbox, START, FINISH, ENGINE)
                 self.assertEqual((receipt["qualified"], receipt["qualify_codes"]), (not codes, codes))
 

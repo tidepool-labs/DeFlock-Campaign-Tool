@@ -124,7 +124,7 @@ class GoLiveRecordLiveTests(unittest.TestCase):
             "fail row for another stage without --stage": ([row("A2"), row("20", result="fail", codes=["APPROVAL_ANCHOR_UNAVAILABLE"])],
                                                            "--stage is required: live input names stages A2, 20"),
             "invalid row after a valid one": ([row("9"), extra], "$: unexpected field"),
-            "too many rows": ([row("9", name=f"o{i}.json") for i in range(29)], "live input has more than 28 rows"),
+            "too many rows": ([row("9", name=f"o{i}.json") for i in range(28)], "live input has more than 27 rows"),
             "not JSON": ("[{", "invalid receipt JSON"),
             "duplicate key": ('[{"stage": "9", "stage": "10"}]', "invalid receipt JSON"),
         }

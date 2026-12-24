@@ -104,7 +104,7 @@ UNREAD = ('<p role="status" class="diag">We could not read the progress. This do
           "real.</p>")
 NAMES = {"1": "Sending requests", "2": "Reading incoming email", "3": "Starting work when documents arrive",
          "4": "Downloading from agency portals", "5": "Saving documents and reading their text",
-         "6": "Reading scanned pages", "7": "Filing documents", "8": "Checks before results",
+         "6": "Reading scanned pages", "7": "Filing documents",
          "9": "Agency fact sheets", "10": "Policy comparison", "11": "Suggesting what is still missing",
          "12": "Received documents and timeline", "13": "Reply drafts for your approval",
          "14": "Follow-up drafts when an agency is late", "15": "Automatic follow-ups", "16": "Findings",

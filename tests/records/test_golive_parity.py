@@ -93,7 +93,7 @@ class ParsePageTests(Base):
         # Catches a parser keyed on catalogue order, a dropped table, or a wrong State column.
         self.assertEqual(self.page["rows"], {row["stage"]: row["state"] for row in self.rows})
         self.assertEqual(self.page["summary"], golive_ledger._summary(self.rows))
-        self.assertEqual(self.page["summary"], "2 of 22 pipeline stages live")
+        self.assertEqual(self.page["summary"], "2 of 21 pipeline stages live")
         self.assertNotEqual(list(self.page["rows"]), STAGES)  # A2 sits in the pipeline table, ahead of A1
 
     def test_c1_markup_not_text(self):
@@ -116,7 +116,7 @@ class ParsePageTests(Base):
             "no tables": "<html><body><h1>Go-live</h1></body></html>",
             "no console table": html[:pipeline_cut],
             "no summary": html.replace('<p role="status">', "<p>"),
-            "two summaries": html.replace("<h2>Pipeline", '<p role="status">1 of 22 pipeline stages live</p><h2>Pipeline', 1),
+            "two summaries": html.replace("<h2>Pipeline", '<p role="status">1 of 21 pipeline stages live</p><h2>Pipeline', 1),
             "duplicate stage": html.replace(row_3, row_3.replace(">3</td>", ">2</td>"), 1),
             "unknown stage": html.replace(row_3, row_3.replace(">3</td>", ">ZZ9</td>"), 1),
             "unknown state": html.replace('data-label="State">LIVE</td>', 'data-label="State">DONE</td>', 1),
@@ -153,7 +153,7 @@ class CompareTests(Base):
             with self.subTest(stage=stage):
                 doc = self.cli_with(stage, state)
                 doc.update(live_count=golive_ledger.live_count(doc["rows"]))
-                doc["summary"] = f"{doc['live_count']} of 22 pipeline stages live"
+                doc["summary"] = f"{doc['live_count']} of 21 pipeline stages live"
                 result = golive_parity.compare(self.page, doc)
                 diff = next(item for item in result["differences"] if item["stage"] == stage)
                 self.assertEqual(diff, {"stage": stage, "page": self.page["rows"][stage], "cli": state})
@@ -196,7 +196,7 @@ class CompareTests(Base):
         self.assertFalse(result["agree"])
         self.assertIn({"stage": "(page summary vs rows)", "page": 2, "cli": 3}, result["differences"])
         doc = copy.deepcopy(self.doc)
-        doc["summary"] = "5 of 22 pipeline stages live"
+        doc["summary"] = "5 of 21 pipeline stages live"
         result = golive_parity.compare(self.page, doc)
         self.assertEqual({item["stage"] for item in result["differences"]},
                          {"(cli summary vs rows)", "(count)"})
@@ -208,9 +208,9 @@ class CompareTests(Base):
     def test_c2_total_and_console_rows(self):
         """C2: A wrong printed total is a difference, and console LIVE rows are not counted."""
         # Catches counting every LIVE row, or ignoring the 'of M' part of the summary.
-        page = dict(self.page, summary="2 of 21 pipeline stages live")
+        page = dict(self.page, summary="2 of 20 pipeline stages live")
         self.assertEqual(golive_parity.compare(page, self.doc)["differences"],
-                         [{"stage": "(page total)", "page": 21, "cli": 22}])
+                         [{"stage": "(page total)", "page": 20, "cli": 21}])
         self.assertEqual(self.page["rows"]["A1"], "LIVE")  # console row, outside the printed 2
 
     def test_c2_rejects_malformed_cli_document(self):
@@ -235,7 +235,7 @@ class CliTests(Base):
         # The healthy control for the attended check.
         status, out, err = self.run_cli(self.html, json.dumps(self.doc))
         self.assertEqual((status, err), (0, ""))
-        self.assertEqual(out, "agree: 28 stages match; 2 of 22 pipeline stages live on both\n")
+        self.assertEqual(out, "agree: 27 stages match; 2 of 21 pipeline stages live on both\n")
         status, out, _ = self.run_cli(self.html, json.dumps(self.doc), "--json")
         self.assertEqual((status, json.loads(out)["agree"]), (0, True))
 

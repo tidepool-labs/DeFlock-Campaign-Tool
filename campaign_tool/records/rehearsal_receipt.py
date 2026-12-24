@@ -40,7 +40,6 @@ FAILED, MANUAL, EMPTY, OUTPUT, SANDBOX, ENGINE, STALE, MISMATCH, INCOMPLETE = _C
 # so without this entry its receipt could be recorded as stage 5 evidence.
 # Stage 6 needs the OCR driver's real-tool check, the CAS-verified page receipt and the native-page control; the
 # stage-5 receipt (an image only WAITING for OCR) or any other driver's receipt is not stage 6 evidence.
-# Stage 8 left the run with AGE-8517 and its driver with it: only a receipt made before that is stage 8 evidence.
 _STAGE_REQUIRED = {
     "A1": ("rehearse_host_console", ("host_export", "private_listener", "selected_board", "listener_closed")),
     "A2": ("rehearse_export", ("build_import", "selected_run", "sealed_snapshot")),
@@ -49,7 +48,6 @@ _STAGE_REQUIRED = {
                             "unreadable_status_warns", "adoption_saves_new_message", "no_sends")),
     "5": ("rehearse_extract", ("save_mail", "extract_text", "ocr_wait_is_explicit", "no_sends")),
     "6": ("rehearse_ocr", ("tools_ready", "save_mail", "ocr_page_bound", "native_page_not_counted_as_ocr", "no_sends")),
-    "8": ("rehearse_digest_gates", ("count_gated_only", "proposal_needs_review", "blocked_work_visible")),
     "9": ("rehearse_facts", ("save_mail", "extract_text", "write_factsheets", "statements_quote_source",
                              "silent_fields_not_found", "no_sends")),
     "11": ("rehearse_gap_proposals", ("seed_denial", "received_denial", "proposal_written", "proposal_is_review_only",

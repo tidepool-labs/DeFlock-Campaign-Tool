@@ -70,7 +70,7 @@ class HomeGoLiveTests(Base):
         set_stage(archive, "sync")
         self.write(self.reports / (archive["run_id"] + ".json"), archive)
         self.write_live("A1")
-        page = self.get("1 of 22 pipeline stages live; 0 pipeline stages machine-proven · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
+        page = self.get("1 of 21 pipeline stages live; 0 pipeline stages machine-proven · Next: pipeline — Rehearse offline for stage 7 (Catalogue / adoption).")
         section = re.search(r'<section id="not-working">.*?</section>', page, re.S)[0]
         self.assertNotIn('<strong>Reading incoming email</strong>', section)  # step 2 is live in the report
         self.assertNotIn('<strong>This console</strong>', section)  # A1, a console row, not a pipeline step
@@ -83,14 +83,14 @@ class HomeGoLiveTests(Base):
         """C1: An empty plan is complete, not unavailable or a missing first item error."""
         for stage in golive_catalog.STAGES:
             self.write_live(stage)
-        page = self.get("22 of 22 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
+        page = self.get("21 of 21 pipeline stages live; 2 pipeline stages machine-proven · No planned actions.")
         self.assertIn('<section id="not-working"><h2>Everything runs for real</h2></section>', page)
         self.assertNotIn('Not working yet', page)
 
     def test_c2_missing_or_invalid_inputs(self):
         """C2: Missing or invalid archives change only the Not working yet section, with no error detail."""
         self.write_live("1")
-        baseline = self.rest(self.get("1 of 22 pipeline stages live; 1 pipeline stage machine-proven · "
+        baseline = self.rest(self.get("1 of 21 pipeline stages live; 1 pipeline stage machine-proven · "
                                       "Next: pipeline — Rehearse offline for stage 2 (Email intake / sync)."))
         with self.subTest(input="unconfigured"):
             self.assertEqual(self.rest(self.get(self.UNAVAILABLE, self.start(None))), baseline)

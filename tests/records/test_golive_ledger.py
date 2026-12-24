@@ -407,10 +407,10 @@ class GoLiveLedgerTests(unittest.TestCase):
         rehearsals = {
             "2": (MISSING, "BUILT", "rehearsal"),
             "5": (PASS, "REHEARSED", "live"),
-            "8": (FAIL, "BLOCKED", "rehearsal"),
+            "9": (FAIL, "BLOCKED", "rehearsal"),
         }
         self.write_record(record("5", "rehearsal"))
-        self.write_record(record("8", "rehearsal", "fail", LATER))
+        self.write_record(record("9", "rehearsal", "fail", LATER))
         for stage in rehearsals:
             self.write_record(record(stage, "rehearsal", stamp="2026-01-04T00:00:00Z",
                                      source_schema="records-e2e-proof-v1"))
@@ -427,9 +427,9 @@ class GoLiveLedgerTests(unittest.TestCase):
                 with self.subTest(boundary=boundary, stage=stage):
                     item = by_stage[stage]
                     self.assertEqual((item["rehearsed"], item["state"], item["next"]), want)
-        self.assertEqual(payload, dict(rows=expected, live_count=1, proven_count=0, summary="1 of 22 pipeline stages live"))
+        self.assertEqual(payload, dict(rows=expected, live_count=1, proven_count=0, summary="1 of 21 pipeline stages live"))
         code, out, err = self.invoke()
-        self.assertEqual((code, err, out.splitlines()[-1]), (0, "", "1 of 22 pipeline stages live"))
+        self.assertEqual((code, err, out.splitlines()[-1]), (0, "", "1 of 21 pipeline stages live"))
         self.assertIn(f"A1 | Console on the box | no | missing | not needed | evidence {STAMP} | LIVE | rehearsal",
                       out.splitlines())
 
@@ -440,7 +440,7 @@ class GoLiveLedgerTests(unittest.TestCase):
         lines = run.stdout.splitlines()
         self.assertEqual((run.returncode, run.stderr, lines[0], lines[-1]),
                          (0, "", "Stage | Label | Pipeline | Rehearsed | Gate | Live | State | Next",
-                          "0 of 22 pipeline stages live"))
+                          "0 of 21 pipeline stages live"))
 
     def test_c4_refuses_unreadable_and_invalid_inputs(self):
         """C4: Surface either loader's diagnostic and never print a partial ledger."""
@@ -499,40 +499,28 @@ class GoLiveLedgerTests(unittest.TestCase):
         self.assertEqual(rows["14"], row("14", labels["14"], live=AGGREGATE))
 
     def test_c5_idle_skipped_partial_and_snapshot_rows_are_not_live(self):
-        """C5: Reject skipped, idle and partial adoption/gates, including a nonzero historical snapshot."""
-        for case in ("skipped", "idle", "partial", "snapshot", "pending"):
+        """C5: Reject skipped, idle and partial adoption."""
+        for case in ("skipped", "idle", "partial", "pending"):
             with self.subTest(case=case):
                 data = report()
                 if case == "idle":
                     set_stage(data, "adoption")
-                    set_stage(data, "digest_gates")
                 elif case == "partial":
                     set_stage(data, "adoption", "warn", count=2, output=1, skipped=1, code="ADOPTION_CODED_GAPS")
-                    set_stage(data, "digest_gates", "warn", count=2, output=1, failed=1, code="GATE_REVIEW_REQUIRED")
-                elif case == "snapshot":
-                    set_stage(data, "digest_gates", count=20, output=20)
                 elif case == "pending":
                     set_stage(data, "adoption", count=2, output=1, skipped=1)
-                    set_stage(data, "digest_gates", count=2, output=1, skipped=1)
                 self.write_report(data)
                 rows = self.loaded()
-                self.assertEqual((rows["7"], rows["8"]),
-                                 (row("7", "Catalogue / adoption", live=NOT_POSITIVE),
-                                  row("8", "Digest gates", live=NOT_POSITIVE)))
-        self.write_record(record("8", "live"))
-        self.assertEqual(self.loaded()["8"], row("8", "Digest gates", live=RECEIPT, state="LIVE"))
+                self.assertEqual(rows["7"], row("7", "Catalogue / adoption", live=NOT_POSITIVE))
 
-    def test_gate_event_proves_only_its_own_report(self):
-        # Even a positive old snapshot is not a completion for this run.
-        data = report()
-        set_stage(data, 'digest_gates', count=2, output=1, skipped=1)
-        gate = next(s for s in data['stages'] if s['name'] == 'digest_gates')
-        gate['outcomes'] = [dict(code='GATE_COMPLETED_THIS_RUN', count=1), dict(code='GATE_OTHER', count=1)]
-        self.write_report(data)
-        self.assertEqual(self.loaded()['8']['live'], REPORT)
-        del gate['outcomes']
-        self.write_report(data)
-        self.assertEqual(self.loaded()['8']['live'], NOT_POSITIVE)
+    def test_what_was_recorded_of_stage_8_loads_and_changes_nothing(self):
+        """The run has no gates any more. Its old reports and evidence stay in the folder that both pages read."""
+        self.write_report(report())
+        before = self.loaded()
+        for kind in ("rehearsal", "live"):
+            self.write_record(record("8", kind))
+        self.assertEqual(self.loaded(), before)
+        self.assertNotIn("8", before)
 
     def test_mixed_new_and_previously_adopted_requires_a_consistent_partition(self):
         # Unknown skips, gaps not reported as an accepted-gap warning, idle work,
