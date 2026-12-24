@@ -94,11 +94,13 @@ class LetterDelivery(unittest.TestCase):
             ask()
             self.assertEqual(Rows.passes, 2)
 
-    def test_no_other_page_reads_the_histories(self):
-        """Another question: every send (Calendar), the newest copy of all (Settings), the project's or the copy's log (denials)."""
-        found = {path.name for path in Path(console_snapshot.__file__).parent.glob("console_*.py")
+    def test_no_other_module_reads_the_histories(self):
+        """Each of the others asks another question: every send (Calendar), the newest copy of all (Settings), what the button may still do
+        (letter_send), one exact version (denials, also from the project's own log), one export against its manifest (golive)."""
+        found = {path.name for path in Path(console_snapshot.__file__).parent.glob("*.py")
                  if re.search(r"\.(send_results|mail_drafts)\(", path.read_text(encoding="utf-8"))}
-        self.assertEqual(found, {"console_snapshot.py", "console_calendar.py", "console_settings.py"})
+        self.assertEqual(found, {"console_snapshot.py", "console_calendar.py", "console_settings.py", "letter_send.py",
+                                 "denial_log.py", "golive_followup_join.py"})
 
 
 if __name__ == "__main__":
