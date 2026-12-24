@@ -10,14 +10,37 @@ reads the export folder: it never connects to a mailbox, runs an exporter, sends
     python3 -m campaign_tool.records adopt-mail \
         --root <private processing root> \
         --mail-history <frozen export root containing receipts/> \
-        [--config <owner-only adoption config>] [--apply]
+        [--config <owner-only adoption config>] [--apply [--run-id <name of the backup>]]
 
 - Without `--apply` it is a dry run. With `--config` the dry run shows the gate decision an apply would get.
 - `--apply` needs a config that opens the gate.
 - The export root must not be inside the records root, and neither path may be a symlink.
 
-The daily run does the same in its `delta` and `adoption` stages, with a backup of the ledger and the intake
-catalog before the first write.
+The daily run starts the dry run in its `delta` stage and the apply, once, in its `adoption` stage.
+
+## One apply
+
+All of it happens under one hold of the records-root lock:
+
+1. The config and the gate are read again.
+2. Every receipt is looked at once: the rows of saved mail are compared and every stored original is hashed.
+3. If anything will be written (a message to save or to resume, or a dead run to close), the ledger and the intake
+   catalog are backed up into `<root>/backups/<name>/`, checked, and listed with their hashes in `manifest.json`.
+   Nothing is written before this backup is whole. If it fails, the apply ends with `adoption_backup_failed` (exit 2).
+4. Dead runs are closed, then the messages are saved, one by one.
+5. The messages of this apply are looked at again. The others were looked at in step 2; what happens to them later,
+   and mail that arrives meanwhile, is seen by the next run.
+
+If a stopped writer left a WAL or a journal beside one of the two databases, the backup is taken before step 2, also
+when nothing is new: settling it writes into the file. The backup reads a WAL without moving it, so after a failed
+backup both files are byte for byte as they were. A rollback journal is the exception: SQLite has to undo the broken-off
+transaction before anybody can read the file.
+
+The daily run names the backup by its run id. An apply by hand names it `mail-history-<32 hex digits>`, which is also the
+`run_id` of its report if it had messages to save; `--run-id` gives another name. The newest nine whose name begins with `mail-history-` and the newest nine others are
+kept. A name given with `--run-id` counts among those of the daily runs, and a backup that has this name already is
+replaced. A backup is made as `.half-<name>` and gets its name when it is whole; one that was cut off is removed by the
+stage, or by the next backup. It holds the two databases only, not the stored files (docs/RECORDS_BACKUP_V2.md).
 
 ## The gate (configuration, never file deletion)
 
@@ -135,9 +158,9 @@ The dry run changes no file, not even a `-shm` beside a database. With a non-emp
 before it opens anything (`ledger_wal_not_checkpointed`, `intake_wal_not_checkpointed`, exit 2); a file that changes
 during the read gives `ledger_changed_during_read` or `intake_changed_during_read`.
 
-Apply holds the records-root lock and first lets SQLite recover a non-empty WAL (`ledger_wal_recovered`). If the WAL
-stays, a writer outside the lock is live: `ledger_active_writer` or `intake_active_writer`. With nothing pending and no
-dead run, apply starts no run and leaves every byte as it was.
+Apply holds the records-root lock (`root_locked` if another writer has it) and first, after a backup, lets SQLite recover
+a non-empty WAL (`ledger_wal_recovered`). If the WAL stays, a writer outside the lock is live: `ledger_active_writer` or
+`intake_active_writer`. With nothing pending and no dead run, apply starts no run and leaves every byte as it was.
 
 ## Report (counts, codes and hashes; no path, account or header)
 
@@ -160,8 +183,9 @@ dead run, apply starts no run and leaves every byte as it was.
 | `gaps` | receipts that could not be loaded, by code; `duplicate_receipt_identity` is one |
 | `gate` | `state`, `open`, `marker_present`, `marker_sha256` |
 | `adopted_messages` / `adopted_attachments` / `resumed_messages` / `failures` | what this apply did; failures by code |
+| `backup_bytes` | apply only: size of the backup; `0` if nothing was to be written |
 | `run_id`, `recovered_runs`, `ledger_wal_recovered` | only when they apply |
-| `after` | apply only: the counts again, read under the lock after the run |
+| `after` | apply only: the counts again, with the messages of this apply looked at again under the lock |
 
 Exit `0`: clean, accepted coded gaps may be present. Exit `2`: refused, `{"status": "refused", "code": ...}`.
 Exit `3`: something blocks: `failures`, `gaps`, `identity_conflicts` or `unaccepted_coded_gaps`; a dry run with
@@ -184,4 +208,4 @@ is G's written decision.
 
     python3 -B -m unittest tests.records.test_mail_adoption tests.records.test_mail_path_parity tests.records.test_original_store \
         tests.records.test_mail_adoption_regression tests.records.test_mail_adoption_recovery \
-        tests.records.test_mail_adoption_bindings tests.records.test_mail_adoption_coded_gaps
+        tests.records.test_mail_adoption_bindings tests.records.test_mail_adoption_coded_gaps tests.records.test_adoption_one_pass

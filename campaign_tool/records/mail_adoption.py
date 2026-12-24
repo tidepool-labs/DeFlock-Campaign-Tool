@@ -2,6 +2,10 @@
 
 Dry-run by default. ``--apply`` saves the message of each pending receipt
 through ``original_store.Store`` and tags the run ``source=mail-history``.
+It does all of it under one hold of the records-root lock: look at every
+receipt once, back up the ledger and the intake catalog if anything will be
+written (``run_stages.backup_adoption_dbs``), save, look again at the messages
+it touched.
 
 The adoption gate is configuration, never file deletion: when the records root
 holds ``.adoption-disabled-v1.json`` the apply step is refused unless an
@@ -527,6 +531,11 @@ def _snapshot_ledger(ledger_path):
         yield con
 
 
+def _left_open(path):
+    """True when a stopped writer left something beside this database that the next writer moves into it."""
+    return _wal_pending(path) or os.path.lexists(str(path) + "-journal")
+
+
 def _settle_ledger(ledger_path):
     """Writer-side WAL recovery, only under the records-root lock (apply).
 
@@ -621,12 +630,17 @@ def classify_receipts(ledger_path, receipts, blobs, mail_root):
     return states, unfinalized
 
 
-def _classify(root, mail_root):
-    receipts, gaps = discover(mail_root, root / "intake")
+def _look(root, mail_root, receipts):
+    """Give each of these receipts its state; returns the unfinalized runs."""
     states, unfinalized = classify_receipts(root / "ledger.sqlite", receipts, root / "intake" / "blobs",
                                             mail_root=mail_root)
     for item in receipts:
         item["state"], item["coded_gap"] = states[item["identity"]]
+    return unfinalized
+
+
+def _count(receipts, gaps, unfinalized):
+    """(the counts of a report, the receipts that an apply would save) from the states of all receipts."""
     new = [r for r in receipts if r["state"] == "new"]
     coded = [r for r in new if r["coded_gap"]]
     eligible = [r for r in new if not r["coded_gap"]]
@@ -665,7 +679,7 @@ def _classify(root, mail_root):
               "identity_conflicts": dict(sorted(conflicts.items())),
               "unfinalized_runs": len(unfinalized),
               "gaps": dict(sorted(gaps.items()))}
-    return report, pending, unfinalized
+    return report, pending
 
 
 def _after(report):
@@ -681,6 +695,23 @@ def _identity(config_sha256):
                 sort_keys=True).encode()).hexdigest(),
             "mode": "preparation",
             "runtime": code_fingerprint("local:" + sys.platform)}
+
+
+def _back_up(root, name, note):
+    """Back up ledger and intake catalog as ``backups/<name>``; the byte count, or a refusal before anything is written.
+
+    The file ``note`` is there from the first step until the backup is whole, so it outlives a process that is killed.
+    """
+    from . import run_stages
+    try:
+        if note:
+            os.close(os.open(note, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))  # never a file that is there
+        size = run_stages.backup_adoption_dbs(root, name)
+        if note:
+            os.unlink(note)
+        return size
+    except (run_stages.BackupFailure, OSError, sqlite3.Error):
+        raise AdoptionError("adoption_backup_failed") from None
 
 
 def _recover_runs(backend, unfinalized):
@@ -709,8 +740,11 @@ def _recover_runs(backend, unfinalized):
     return dict(sorted(recovered.items()))
 
 
-def adopt(root, mail_root, *, config_path=None, apply=False, backend_factory=None):
-    """Dry-run (default) or apply. Returns a count-only report."""
+def adopt(root, mail_root, *, config_path=None, apply=False, run_id=None, note=None, backend_factory=None):
+    """Dry-run (default) or apply. Returns a count-only report.
+
+    ``run_id`` names the backup of an apply; without one it has the id of the ledger run that the apply starts.
+    """
     root = Path(os.path.abspath(root))
     mail_root = Path(os.path.abspath(mail_root))
     if root.resolve() != root or mail_root.resolve() != mail_root:
@@ -720,7 +754,8 @@ def adopt(root, mail_root, *, config_path=None, apply=False, backend_factory=Non
     config, config_sha = load_config(config_path) if config_path is not None else (None, None)
     decision = gate(root, config)
     if not apply:
-        report = _classify(root, mail_root)[0]
+        receipts, gaps = discover(mail_root, root / "intake")
+        report, _ = _count(receipts, gaps, _look(root, mail_root, receipts))
         report.update(mode="dry-run", gate=decision, adopted_messages=0, resumed_messages=0,
                       adopted_attachments=0, failures={})
         return report
@@ -728,18 +763,26 @@ def adopt(root, mail_root, *, config_path=None, apply=False, backend_factory=Non
         raise AdoptionError("adoption_gate_closed:" + decision["state"])
     from .run import root_lock
     from .original_store import Store
-    ledger_path = root / "ledger.sqlite"
+    ledger_path, intake_path = root / "ledger.sqlite", root / "intake" / "intake.sqlite"
     factory = backend_factory or Store
+    identity = _identity(config_sha)
+    name = identity["run_id"] if run_id is None else run_id
     with root_lock(root):
         # Gate re-checked and the ledger classified only under the writer lock.
         locked_config, locked_sha = load_config(config_path)
         if locked_sha != config_sha or not gate(root, locked_config)["open"]:
             raise AdoptionError("adoption_gate_changed")
+        # Settling what a stopped writer left writes into the files, so the backup comes first.
+        backup_bytes = _back_up(root, name, note) if _left_open(ledger_path) or _left_open(intake_path) else 0
         settled = _settle_ledger(ledger_path)
-        _settle_intake(root / "intake" / "intake.sqlite")
-        report, pending, unfinalized = _classify(root, mail_root)
+        _settle_intake(intake_path)
+        receipts, gaps = discover(mail_root, root / "intake")
+        unfinalized = _look(root, mail_root, receipts)
+        report, pending = _count(receipts, gaps, unfinalized)
+        if (pending or unfinalized) and not backup_bytes:
+            backup_bytes = _back_up(root, name, note)
         report.update(mode="apply", gate=decision, adopted_messages=0, resumed_messages=0,
-                      adopted_attachments=0, failures={})
+                      adopted_attachments=0, failures={}, backup_bytes=backup_bytes)
         if settled:
             report["ledger_wal_recovered"] = True
         backend = None
@@ -747,10 +790,9 @@ def adopt(root, mail_root, *, config_path=None, apply=False, backend_factory=Non
             backend = factory(mail_root, root / "intake", ledger_path)
             report["recovered_runs"] = _recover_runs(backend, unfinalized)
         if not pending:
-            report["after"] = _after(_classify(root, mail_root)[0] if unfinalized else report)
+            report["after"] = _after(_count(receipts, gaps, _look(root, mail_root, []))[0] if unfinalized else report)
             return report
         backend = backend or factory(mail_root, root / "intake", ledger_path)
-        identity = _identity(config_sha)
         backend.start_run(identity)
         failures = Counter()
         adopted = resumed = attachments = 0
@@ -782,11 +824,10 @@ def adopt(root, mail_root, *, config_path=None, apply=False, backend_factory=Non
             raise
         report.update(run_id=identity["run_id"], adopted_messages=adopted, resumed_messages=resumed,
                       adopted_attachments=attachments, failures=dict(sorted(failures.items())))
-        # Read the post-run state while still holding the writer lock.
+        # The messages of this apply are looked at again, still under the lock; the others were just now.
         _settle_ledger(ledger_path)
-        _settle_intake(root / "intake" / "intake.sqlite")
-        remaining = _classify(root, mail_root)[0]
-    report["after"] = _after(remaining)
+        _settle_intake(intake_path)
+        report["after"] = _after(_count(receipts, gaps, _look(root, mail_root, pending))[0])
     return report
 
 
@@ -814,11 +855,14 @@ def main():
     parser.add_argument("--root", required=True, help="existing private records processing root")
     parser.add_argument("--mail-history", required=True, help="frozen export root containing receipts/")
     parser.add_argument("--config", help="owner-only mail-history-adoption-v1/v2 config (required for --apply)")
-    parser.add_argument("--apply", action="store_true", help="write to the canonical ledger (default: dry-run)")
+    parser.add_argument("--apply", action="store_true", help="write to the canonical ledger, after a backup of it (default: dry-run)")
+    parser.add_argument("--run-id", help="with --apply: name of the backup folder (default: the id of the ledger run)")
+    parser.add_argument("--backup-note", help=argparse.SUPPRESS)  # for the stage: a new file that is there while a backup is made
     args = parser.parse_args()
+    from .run import RunError
     try:
-        report = adopt(args.root, args.mail_history, config_path=args.config, apply=args.apply)
-    except AdoptionError as error:
+        report = adopt(args.root, args.mail_history, config_path=args.config, apply=args.apply, run_id=args.run_id, note=args.backup_note)
+    except (AdoptionError, RunError) as error:  # RunError: another writer holds the root
         print(json.dumps({"source": SOURCE, "status": "refused", "code": str(error)}, sort_keys=True))
         return 2
     except (mail_delta.Rejected, ValueError, OSError, sqlite3.Error):

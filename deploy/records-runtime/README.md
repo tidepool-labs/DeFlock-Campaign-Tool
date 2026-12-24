@@ -153,15 +153,17 @@ enables and starts nothing; installing the rendered files and switching the
 timer are separate owner-approved cutover steps.
 
 The pre-adoption ledger+intake database backup is implemented (T17 prep). Before
-an adoption apply the adopt stage backs up `ledger.sqlite` and
+its first write the adoption apply backs up `ledger.sqlite` and
 `intake/intake.sqlite` with the SQLite backup API and an integrity check into
 `processing-v1/backups/<run_id>/` (directories 0700, files 0600), writes a
 `manifest.json`, and keeps the newest nine run directories. Reports carry only
-codes and counts. If the backup cannot be made (missing or corrupt database,
-full disk, lock contention) the stage fails with `ADOPT_BACKUP_FAILED` and the
-adoption apply is never attempted. Only a positive no-write proof from the
-adoption dry-run skips it, reported as `ADOPT_BACKUP_SKIPPED`; an
-indeterminate dry-run takes the backup. This is not a whole-project backup and
+codes and counts. The look at the mail, the backup and the save happen in one
+start under one hold of the root lock. If the backup cannot be made (a copy that
+fails its integrity check, full disk, lock contention) or is cut off, the stage
+fails with `ADOPT_BACKUP_FAILED` and nothing is written. Only when nothing will
+be written is there no backup, reported as `ADOPT_BACKUP_SKIPPED`. A ledger that
+is missing, damaged or a link, a missing intake catalog, or a lock file that
+cannot be opened is `ADOPTION_REFUSED`. This is not a whole-project backup and
 does not qualify disaster recovery: the attended operator still decides what
 cutover or recovery backup is required before the first live run.
 

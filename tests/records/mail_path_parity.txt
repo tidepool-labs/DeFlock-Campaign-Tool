@@ -59,6 +59,9 @@ all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", 
 all, 2 first apply: + 13 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
 all, 2 first apply: + 13 x stage_transitions {"event_sequence": "<event_sequence>", "input_receipts": {"original": "<original>"}, "receipt_sha256": "<receipt_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "status": "done", "subject_sha256": "<subject_sha256>", "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
 all, 2 first apply: + 13 x stage_validation_authority {"claim_id": "<claim_id>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "test_only": 0, "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+all, 2 first apply: + file backups/<run_id>/intake.sqlite, mode 600
+all, 2 first apply: + file backups/<run_id>/ledger.sqlite, mode 600
+all, 2 first apply: + file backups/<run_id>/manifest.json, mode 600
 all, 2 first apply: + file intake/blobs/26794d23, mode 400, 548 bytes, sha256 26794d23
 all, 2 first apply: + file intake/blobs/2c3ee7e7, mode 400, 977 bytes, sha256 2c3ee7e7
 all, 2 first apply: + file intake/blobs/3c6e4aae, mode 400, 730 bytes, sha256 3c6e4aae
@@ -82,6 +85,8 @@ all, 2 first apply: + file intake/verification-receipts/d92d2ef8, mode 400, 944 
 all, 2 first apply: + file intake/verification-receipts/dd3621c9, mode 400, 945 bytes, sha256 dd3621c9
 all, 2 first apply: + file intake/verification-receipts/fd113c4d, mode 400, 373 bytes, sha256 fd113c4d
 all, 2 first apply: + file intake/writer.lock, mode 600, 0 bytes, sha256 e3b0c442
+all, 2 first apply: + folder backups, mode 700
+all, 2 first apply: + folder backups/<run_id>, mode 700
 all, 2 first apply: + folder intake/verification-receipts, mode 700
 all, 2 first apply: + ledger_meta {"key": "extension:stage_authority_v1", "value": "0d61d412"}
 all, 2 first apply: + ledger_meta {"key": "extension:stage_controller_v1", "value": "45ebf80a"}
@@ -225,6 +230,7 @@ all, 2 first apply: report adopted_messages 9
 all, 2 first apply: report after {"already_adopted": 9, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 5, "pending_messages": 0, "unaccepted_coded_gaps": {"ambiguous_inline_body_part": 1}, "unfinalized_runs": 0}
 all, 2 first apply: report already_adopted 0
 all, 2 first apply: report attachments 17
+all, 2 first apply: report backup_bytes "<backup_bytes>"
 all, 2 first apply: report coded_gap_attachments 2
 all, 2 first apply: report coded_gap_messages 5
 all, 2 first apply: report coded_gaps {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
@@ -253,6 +259,7 @@ all, 3 apply without news: report adopted_messages 0
 all, 3 apply without news: report after {"already_adopted": 9, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 5, "pending_messages": 0, "unaccepted_coded_gaps": {"ambiguous_inline_body_part": 1}, "unfinalized_runs": 0}
 all, 3 apply without news: report already_adopted 9
 all, 3 apply without news: report attachments 17
+all, 3 apply without news: report backup_bytes 0
 all, 3 apply without news: report coded_gap_attachments 2
 all, 3 apply without news: report coded_gap_messages 5
 all, 3 apply without news: report coded_gaps {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
@@ -273,8 +280,12 @@ all, 3 apply without news: report source "mail-history"
 all, 3 apply without news: report unaccepted_coded_gaps {"ambiguous_inline_body_part": 1}
 all, 3 apply without news: report unfinalized_runs 0
 all, 3 apply without news: rows in intake.sqlite {"meta": 1, "runs": 1}
+all, 4 apply with one more: + file backups/<run_id>/intake.sqlite, mode 600
+all, 4 apply with one more: + file backups/<run_id>/ledger.sqlite, mode 600
+all, 4 apply with one more: + file backups/<run_id>/manifest.json, mode 600
 all, 4 apply with one more: + file intake/blobs/2a8fe3ac, mode 400, 510 bytes, sha256 2a8fe3ac
 all, 4 apply with one more: + file intake/verification-receipts/81050366, mode 400, 659 bytes, sha256 81050366
+all, 4 apply with one more: + folder backups/<run_id>, mode 700
 all, 4 apply with one more: + mail_messages 4516987d headers {"fields": [["From", "clerk.roe@agency.example.invalid"], ["To", "organizer@campaign.example.invalid"], ["Subject", "Synthetic late"], ["Date", "Fri, 02 Jan 2026 03:04:05 +0000"], ["Message-ID", "<late@parity.example.invalid>"], ["MIME-Version", "1.0"], ["Content-Type", "multipart/mixed; boundary=\"late\""]], "message_id_status": "single_declared_header", "parser_defects": [], "provider_attested": false, "received_at_source": "exporter_declared_internaldate", "schema": "verified-eml-headers-v1", "source_original_sha256": "2a8fe3ac"}
 all, 4 apply with one more: + mail_messages 4516987d {"account": "fixture-account", "account_provenance_status": "configured_namespace_unattested", "eml_sha256": "2a8fe3ac", "folder": "Records", "id": "4516987d", "message_id": "<late@parity.example.invalid>", "received_at": "2026-01-02T03:04:05Z", "uid": 15, "uidvalidity": 900}
 all, 4 apply with one more: + occurrences {"acquired_at": "<acquired_at>", "acquisition_method": "verified_mail_export", "evidence": {"bytes": 36, "cas_sha256": "d6055f63", "export_receipt_path": "<base>/saved mail/receipts/e39dffb5.json", "receipt_sha256": "81050366", "verification_receipt_path": "<base>/processing/intake/verification-receipts/81050366"}, "id": "4c762945", "kind": "attachment", "original_sha256": "d6055f63", "parent_occurrence_id": "4516987d", "source_ref": {"account": "fixture-account", "folder": "Records", "mime_path": "1.2", "uid": 15, "uidvalidity": 900}}
@@ -318,6 +329,7 @@ all, 4 apply with one more: report adopted_messages 1
 all, 4 apply with one more: report after {"already_adopted": 10, "coded_gap_messages": 5, "coded_gaps": {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 5, "pending_messages": 0, "unaccepted_coded_gaps": {"ambiguous_inline_body_part": 1}, "unfinalized_runs": 0}
 all, 4 apply with one more: report already_adopted 9
 all, 4 apply with one more: report attachments 18
+all, 4 apply with one more: report backup_bytes "<backup_bytes>"
 all, 4 apply with one more: report coded_gap_attachments 2
 all, 4 apply with one more: report coded_gap_messages 5
 all, 4 apply with one more: report coded_gaps {"ambiguous_inline_body_part": 1, "delivery_status_report": 1, "original_scope_unresolved": 2, "unsupported_rfc822_part": 1}
@@ -447,10 +459,15 @@ refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>
 refused, 2 first apply: + 2 x stage_state {"original_sha256": "<original_sha256>", "owner": "runner-preserver", "reason": null, "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "stage": "preserve", "status": "done", "updated_at": "<updated_at>"}
 refused, 2 first apply: + 2 x stage_transitions {"event_sequence": "<event_sequence>", "input_receipts": {"original": "<original>"}, "receipt_sha256": "<receipt_sha256>", "revision": 1, "run_id": "<run_id>", "stage": "preserve", "status": "done", "subject_sha256": "<subject_sha256>", "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
 refused, 2 first apply: + 2 x stage_validation_authority {"claim_id": "<claim_id>", "owner": "runner-preserver", "profile_sha256": "<profile_sha256>", "receipt_sha256": "<receipt_sha256>", "run_id": "<run_id>", "test_only": 0, "validator_id": "wp2-mail-cas-preserver-v3:<folders>"}
+refused, 2 first apply: + file backups/<run_id>/intake.sqlite, mode 600
+refused, 2 first apply: + file backups/<run_id>/ledger.sqlite, mode 600
+refused, 2 first apply: + file backups/<run_id>/manifest.json, mode 600
 refused, 2 first apply: + file intake/blobs/0e4de91a, mode 400, 539 bytes, sha256 0e4de91a
 refused, 2 first apply: + file intake/blobs/d6055f63, mode 400, 36 bytes, sha256 d6055f63
 refused, 2 first apply: + file intake/verification-receipts/8623e451, mode 400, 658 bytes, sha256 8623e451
 refused, 2 first apply: + file intake/writer.lock, mode 600, 0 bytes, sha256 e3b0c442
+refused, 2 first apply: + folder backups, mode 700
+refused, 2 first apply: + folder backups/<run_id>, mode 700
 refused, 2 first apply: + folder intake/verification-receipts, mode 700
 refused, 2 first apply: + ledger_meta {"key": "extension:stage_authority_v1", "value": "0d61d412"}
 refused, 2 first apply: + ledger_meta {"key": "extension:stage_controller_v1", "value": "45ebf80a"}
@@ -480,6 +497,7 @@ refused, 2 first apply: report adopted_messages 1
 refused, 2 first apply: report after {"already_adopted": 1, "coded_gap_messages": 8, "coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 0, "unaccepted_coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "unfinalized_runs": 0}
 refused, 2 first apply: report already_adopted 0
 refused, 2 first apply: report attachments 8
+refused, 2 first apply: report backup_bytes "<backup_bytes>"
 refused, 2 first apply: report coded_gap_attachments 7
 refused, 2 first apply: report coded_gap_messages 8
 refused, 2 first apply: report coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}
@@ -508,6 +526,7 @@ refused, 3 apply after the saved mail was quarantined: report adopted_messages 0
 refused, 3 apply after the saved mail was quarantined: report after {"already_adopted": 1, "coded_gap_messages": 8, "coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "identity_conflicts": {}, "incomplete_messages": 0, "new_messages": 8, "pending_messages": 0, "unaccepted_coded_gaps": {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}, "unfinalized_runs": 0}
 refused, 3 apply after the saved mail was quarantined: report already_adopted 1
 refused, 3 apply after the saved mail was quarantined: report attachments 8
+refused, 3 apply after the saved mail was quarantined: report backup_bytes 0
 refused, 3 apply after the saved mail was quarantined: report coded_gap_attachments 7
 refused, 3 apply after the saved mail was quarantined: report coded_gap_messages 8
 refused, 3 apply after the saved mail was quarantined: report coded_gaps {"mail_wire_receipt_mismatch": 1, "quarantined_hash": 1, "quarantined_path": 2, "rfc822_missing_receipt": 1, "source_hash_mismatch": 2, "unlisted_mime_attachment": 1}

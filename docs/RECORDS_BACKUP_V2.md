@@ -77,8 +77,8 @@ These are dependency-consistency checks, not semantic approval of a policy,
 verification receipt, occurrence or owner authorization. Other application
 dependencies still require caller completeness review.
 
-The unattended `run_stages._backup_under_lock` pre-adoption step
-(`backup_adoption_dbs`) snapshots only ledger and intake databases. It is NOT full
+The pre-adoption step of `adopt-mail --apply`
+(`run_stages.backup_adoption_dbs`) snapshots only ledger and intake databases. It is NOT full
 immutable-resolution rollback closure: it does
 not capture CAS, verification receipts or resolution policy bytes. Immutable rows
 cannot be rolled back by deleting/updating them. TEST and live application each
