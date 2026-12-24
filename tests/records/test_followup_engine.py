@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, case_builder, console_home
-from campaign_tool.records import draft_templates, followup_clock as fc, followup_engine as fe
+from campaign_tool.records import draft_templates, followup_advisories, followup_clock as fc, followup_engine as fe, followup_route as fr
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records.outcomes import response_items, timeline
 from tests.records.test_case_builder import DAY, ask, items, request
@@ -302,6 +302,29 @@ class EngineTests(Base):
         self.fixture("r5", received=[self.source(item_id=received_items.item_id(EML))])
         self.assertEqual(fe.run(self.project, "r5", apply=True)["queued"], 1)
         self.assertEqual(len(self.queued()), 4)
+
+    def test_a_letter_that_another_run_queued_meanwhile_is_a_duplicate(self):
+        """Right after this run has read the queue, and right before it adds; with the same and with other evidence."""
+        self.build_ledger()
+        self.settings()
+        for number, (where, name) in enumerate(((fr, "same_run_denials"), (case_builder, "build"), (aq, "add_draft"))):
+            for limits in ([], ["another run said more"]):
+                with self.subTest(name, limits=limits):
+                    self.fixture()
+                    (self.project / "approvals/queue.jsonl").unlink(missing_ok=True)
+                    real, seen = getattr(where, name), []
+
+                    def between(*args, **kwargs):
+                        if not seen:
+                            seen.append(1)
+                            with mock.patch.object(followup_advisories, "notes", return_value=limits):
+                                seen.append(fe.run(self.project, "r1", apply=True))
+                            seen.append((self.project / "approvals/queue.jsonl").read_bytes())
+                        return real(*args, **kwargs)
+                    with mock.patch.object(where, name, between):
+                        late = fe.run(self.project, "r1", apply=True)
+                    self.assertEqual([(s["queued"], s["duplicate"]) for s in (seen[1], late)], [(1, 0), (0, 1)])
+                    self.assertEqual((self.project / "approvals/queue.jsonl").read_bytes(), seen[2])
 
     def test_autonomy_off_and_other_handlers(self):
         self.fixture(closed=True)

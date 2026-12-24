@@ -179,8 +179,8 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
         existing.add(qid)
     for draft in planned:
         if apply:
-            aq.add_draft(project, **draft)
-            summary["queued"] += 1
+            added = aq.add_draft(project, **draft, new_only=True)  # another run may have queued it since we read
+            summary["queued" if added else "duplicate"] += 1
         else:
             summary["would_queue"] += 1
     return summary

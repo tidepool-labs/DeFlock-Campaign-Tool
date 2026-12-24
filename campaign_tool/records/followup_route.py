@@ -306,8 +306,7 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
     states = ask(followup_state.classify_run, project, run_id, ask)
     project = followup_state.received_items._safe_dir(project)
     root = project / "run-outputs" / run_id
-    register = followup_clock.read_register(
-        project, run_id, partial(ask, followup_state.response_items._read_bytes))
+    register = followup_clock.read_register(project, run_id, partial(ask, followup_state.response_items._read_bytes))
     if register is None or register["as_of"] != states["as_of"]:
         raise ValueError("followup_route_register")
     queue = ask(approval_queue.load_queue, project)

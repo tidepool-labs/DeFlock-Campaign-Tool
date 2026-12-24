@@ -763,12 +763,14 @@ def _add(root, store, rows, draft):
     return rows[ident], True
 
 
-def add_draft(root, *, item_id, kind, agency_id, request_id, body, evidence, source_run_id):
+def add_draft(root, *, item_id, kind, agency_id, request_id, body, evidence, source_run_id, new_only=False):
     _check_draft(item_id, kind, agency_id, request_id, body, evidence, source_run_id)
     draft = {"item_id": item_id, "kind": kind, "agency_id": agency_id, "request_id": request_id, "body": body,
              "evidence": evidence, "source_run_id": source_run_id}
     with _Store(root, True) as store:
         rows = _fold(root, store.raw(), verify=False)
+        if new_only and _snapshot_id(draft) in rows:
+            return None  # there already, whatever its evidence
         row, _ = _add(root, store, rows, draft)
         rows = _fold(root, store.raw())
         return _public(rows[row["id"]])
