@@ -86,7 +86,7 @@ class E2EProofTests(unittest.TestCase):
             self.assertIs(report["sent"], False)
             self.assertIs(report["published"], False)
             self.assertEqual([s["stage"] for s in report["stages"]], [
-                "arrival_trigger", "save_mail", "extract", "digest_gates", "outputs", "next_steps",
+                "arrival_trigger", "save_mail", "extract", "outputs", "next_steps",
                 "telegram_text", "console"])
         self.assertTrue((self.tmp / "out" / "one" / "telegram-summary.txt").is_file())
         self.assertTrue((self.tmp / "out" / "one" / "proof-report.md").is_file())
@@ -290,7 +290,7 @@ class SeededReplayTests(unittest.TestCase):
         report = self.replay("items")
         self.assertEqual((report["result"], report["manual_steps"]), ("PASS", []), report["stages"])
         detail = next(s for s in report["stages"] if s["stage"] == "console")["detail"]
-        self.assertEqual(detail["items"], {"inbox": 1, "documents": 1, "run_health": 8, "findings": 2, "deadlines": 1,
+        self.assertEqual(detail["items"], {"inbox": 1, "documents": 1, "run_health": 6, "findings": 2, "deadlines": 1,
                                            "drafts": 4, "next_steps": 3})
         self.assertEqual(detail["pages"], sorted(e2e_proof.PAGES))
         project = self.tmp / "out" / "items" / "project"
@@ -327,7 +327,7 @@ class SeededReplayTests(unittest.TestCase):
                 ("CONSOLE_INBOX_PAGE_404", items, lambda: without(raw)),
                 ("CONSOLE_DOCUMENTS_NOT_SHOWN", items, lambda: without(text_pdf())),
                 ("CONSOLE_RUN_HEALTH_PAGE_404", items, lambda: change(saved, lambda d: d["stages"].pop(3))),
-                ("CONSOLE_RUN_HEALTH_NOT_SHOWN", items, lambda: change(saved, lambda d: d["stages"][3].update(
+                ("CONSOLE_RUN_HEALTH_NOT_SHOWN", items, lambda: change(saved, lambda d: d["stages"][2].update(
                     status="ok", error_code=None, duration_seconds=0))),
                 ("CONSOLE_FINDINGS_NOT_SHOWN", items, lambda: change(received, lambda d: [i.update(findings=[]) for i in d["items"]])),
                 ("CONSOLE_FINDINGS_NOT_SHOWN", items, lambda: change(proposals, lambda d: d.update(agencies=[]))),

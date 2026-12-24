@@ -1,6 +1,6 @@
 """Stage 7: rehearse catalogue and adoption in a sandbox, from one synthetic mail export to one held message.
 
-The real ``delta`` and ``adoption`` stage adapters run on a fictional export (e2e_proof's account and folder), then the
+The real ``adoption`` stage adapter runs on a fictional export (e2e_proof's account and folder), then the
 sandbox ledger is checked by SHA-256. A control changes one byte of a second copy after its receipt is written; the real
 adoption stage must refuse it (ADOPTION_NOT_REFUSED if it adopts). A send or any socket connection (loopback included) fails the driver.
 
@@ -33,7 +33,7 @@ from . import e2e_proof, run_orchestrator
 from .run_stages import SANDBOX_MARKER
 
 STAGES = ("7",)
-TITLE = "Catalogue and adoption: one synthetic mail export through delta and adoption"
+TITLE = "Catalogue and adoption: one synthetic mail export through adoption"
 
 _RUN = "run_20261115T120000Z_00000001"
 _NOW = datetime(2026, 11, 15, 12, 0, 0, tzinfo=timezone.utc)
@@ -239,11 +239,6 @@ def _prepare_export(c):
     return [c.root_marker, marker, *files]
 
 
-def _delta(c):
-    _counted(c.project, "delta")
-    return []
-
-
 def _adoption(c):
     _counted(c.project, "adoption", "--config", str(c.project / e2e_proof.ADOPTION_CONFIG))
     return [c.project / "processing-v1" / "ledger.sqlite"]
@@ -342,7 +337,7 @@ def run(sandbox):
     c = SimpleNamespace(sandbox=sandbox, raw=_message(), attempts=[], project=None, root_marker=_marker(sandbox))
     result = {"stages": list(STAGES), "steps": [], "manual_steps": [], "codes": []}
     with _fenced(c.attempts, sandbox):
-        for action in (_prepare_export, _delta, _adoption, _message_held, _tampered_export_refused, _no_sends):
+        for action in (_prepare_export, _adoption, _message_held, _tampered_export_refused, _no_sends):
             name = action.__name__.lstrip("_")
             step = {"name": name, "code": "OK", "outputs": []}
             try:

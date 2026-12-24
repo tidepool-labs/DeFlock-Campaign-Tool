@@ -1,4 +1,4 @@
-"""AGE-8220: every reader of a stored run report takes one with eight stages or with the six that stay.
+"""Every reader of a stored run report takes one with the six stages of a run, or with the eight it had until AGE-8517.
 
 ``answers`` asks each reader once. Without a line about delta or digest_gates, a run must read the same in both shapes."""
 import copy
@@ -119,11 +119,11 @@ class Readers(Panel):
 
 class SixStages(Readers):
     SHOW_STAGES = ("golive_stages", "arrival message", "run_report_check", "run_report_review", "notify-suppressed",
-                   "notify-fallback", "notify.py", "/runs", "/run", "/automation", "/stages")
+                   "notify-fallback", "notify.py", "stage_stale_check", "/runs", "/run", "/automation", "/stages")
 
     def test_only_the_two_lists_pass_each_in_its_order(self):
         self.assertEqual(run_report.STAGE_ORDERS, (EIGHT, SIX))
-        self.assertEqual(run_report.STAGE_ORDER, EIGHT)  # the run still writes eight
+        self.assertEqual(run_report.STAGE_ORDER, SIX)  # what a run writes
         forms = run_report.load_schema()["properties"]["stages"]["oneOf"]
         self.assertEqual([tuple(entry["properties"]["name"]["const"] for entry in form["prefixItems"]) for form in forms],
                          [EIGHT, SIX])
@@ -174,7 +174,8 @@ class SixStages(Readers):
         self.assertNotIn("no stage evidence", six["/automation"])
         self.assertRegex(six["golive_stages"], r"\n5 \| Save \+ extract text \| proven \| run_20260101T120000Z")
         self.assertRegex(six["golive_stages"], r"\n8 \| Digest gates \| not reported \| - ")
-        self.assertIn(" alerts=0 ", six["stage_stale_check"])
+        self.assertIn(" stages=5 alerts=0 ", six["stage_stale_check"])
+        self.assertIn(" stages=7 alerts=0 ", eight["stage_stale_check"])
         for verb, end in (("notify-suppressed", "skipped NOTIFY_SUPPRESSED_ATTENDED"), ("notify-fallback", "fail NOTIFY_HELPER_FAILED"),
                           ("notify.py", "fail NOTIFY_API_BASE_NOT_ALLOWED")):
             self.assertEqual(six[verb].splitlines()[0], "exit 0")
@@ -193,7 +194,7 @@ class SixStages(Readers):
 
     def test_a_run_that_failed_with_a_skipped_tail(self):
         eight, six = self.both("failed")
-        self.assert_same(eight, six, *self.SHOW_STAGES, "stage_stale_check")
+        self.assert_same(eight, six, *self.SHOW_STAGES)
         self.assertIn("failed at stage adoption (ADOPTION_FAILED, exit 12)", six["message"])
         self.assertIn("repeated_failures", six["pipeline_health"])
         shown = visible_text(six["/run"])

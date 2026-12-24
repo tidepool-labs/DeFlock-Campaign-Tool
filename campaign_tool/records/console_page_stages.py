@@ -140,7 +140,8 @@ def _why(row):
     if row.get("state") == "not proven":
         return last.strip() or "It has not passed in any real update yet."
     rule = golive_stages.STAGES.get(row.get("stage"))
-    if row.get("state") == "not reported" and rule and rule.source in run_report.STAGE_ORDER:  # the last update ran without it
+    if row.get("state") == "not reported" and rule and any(rule.source in order for order in run_report.STAGE_ORDERS):
+        # A step that a run has, or had before: the last update ran without it.
         return "The last real update did not check it." + (last or " It has not passed in any real update yet.")
     return WHY.get(row.get("state"), "It did not pass its check.") + last
 

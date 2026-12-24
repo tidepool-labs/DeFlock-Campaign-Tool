@@ -19,7 +19,8 @@
     # Re-pin after AGE-7945: a comment in run_stages no longer names a script that left.
     # Re-pin after AGE-8134: run_stages makes no catalog; the extract flag for it is accepted and named.
     # Re-pin after AGE-8431: run_stages starts the mail adoption once; the backup is made inside it.
-    '0000000000000000000000000000000000000000000000000000000000000007': '6ab1499cb18bede8f7c665812962e2b981ff963ebcd8cc3dcaf3fcb0b3b93ae2',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
+    # Re-pin after AGE-8517: run_stages loses its stages delta and digest_gates.
+    '0000000000000000000000000000000000000000000000000000000000000007': 'ac94a4c13c8a9f2863f257157aed81247500469f891b25c12f053e57734ccb3c',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000008': '4dbba442fd931c7f589a1dafe8c3dd6c440a2cd58a39fadfbb2a0ac0ce3f71e6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000009': '593e07418bb7c85c3cd806d5d795872da1e6cc4cf07eaf169908ef6ed94299af',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '000000000000000000000000000000000000000000000000000000000000000a': '5ed0b87eece77d6792f057e7bb006c3ef139b4cf11970ffceee9772759479f39',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash

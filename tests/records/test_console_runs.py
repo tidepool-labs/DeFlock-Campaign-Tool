@@ -78,7 +78,7 @@ class RunHistory(unittest.TestCase):
         fail = rows[0]  # the arrival run that failed: 2026-11-02 18:00Z finish, started 18:00-60s = 10:59 PST
         for fragment in ("<td>2026-11-02 09:59 PST</td><td>arrival</td><td>fail</td><td>1m 0s</td>", "sync: fail</span>",
                          "adoption: skipped</span>", "<br>".join(["sync " + STAGE_CODE] + ["%s UPSTREAM_FAILED" % n
-                                                                                       for n in model.run_report.STAGE_ORDER[1:]])):
+                                                                                       for n in model.run_report.EARLIER_ORDER[1:]])):
             self.assertIn(fragment, fail)
         self.assertIn('%s">Nov 2, 9:59 AM</a> · <strong>Failed at fetching mail and files.</strong><br>'
                       "<span>New mail arrived · took\u00a01\u00a0min</span></li>" % make(30)["run_id"], listed)

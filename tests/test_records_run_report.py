@@ -32,7 +32,7 @@ class RunReportSchemaTests(unittest.TestCase):
         self.assertEqual(self.schema["type"], "object")
         self.assertIs(self.schema["additionalProperties"], False)
         self.assertEqual(self.schema["properties"]["schema_version"], {"const": 1})
-        self.assertEqual(tuple(self.schema["$defs"]["stage_name"]["enum"]), run_report.STAGE_ORDER)
+        self.assertEqual(tuple(self.schema["$defs"]["stage_name"]["enum"]), run_report.EARLIER_ORDER)
 
     def test_synthetic_example_validates(self):
         self.assertIs(run_report.validate_run_report(self.report, self.schema), self.report)

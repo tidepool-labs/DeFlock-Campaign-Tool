@@ -97,9 +97,9 @@ class Project:
                              "--run-id", "{run_id}", *extra]}
         config = run_orchestrator.validate_target_config({
             "target_config_version": 1, "target": "PARITY", "mode": "live", "portal": {"fetch": PORTAL_FETCH}, "stages": [
-                stage("sync"), stage("delta"), stage("adoption", "--config", str(self.adoption), on_fail="continue"),
+                stage("sync"), stage("adoption", "--config", str(self.adoption), on_fail="continue"),
                 stage("portal", "--approval-file", "/synthetic", "--portal-egress-file", "/synthetic", on_fail="continue"),
-                stage("extract"), stage("digest_gates"), stage("outputs")]})
+                stage("extract"), stage("outputs")]})
 
         def in_process(argv, timeout, schema, work_dir, env):
             out = io.StringIO()

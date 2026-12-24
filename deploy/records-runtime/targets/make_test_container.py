@@ -48,14 +48,12 @@ EXEC = ["@DOCKER@", "exec", "-u", "@CONTAINER_USER@", "@CONTAINER@",
 STAGES = (
     # name, timeout, on_fail, extra adapter arguments
     ("sync", 120, "stop", []),
-    ("delta", 600, "stop", []),
     # Adoption is fail-closed per identity; other stages work on already-ledgered data.
     ("adoption", 900, "continue", ["--config", "@ADOPTION_CONFIG@"]),
     ("portal", 300, "continue", ["--approval-file", "@CONTAINER_APPROVAL_FILE@"]),
     # Native-text extraction (T11k) works through the backlog under its own
     # deadline and per-run document cap; the rest is counted as deferred.
     ("extract", 600, "stop", ["--max-documents", "200", "--document-timeout", "120"]),
-    ("digest_gates", 120, "stop", []),
     ("outputs", 120, "stop", []),
 )
 

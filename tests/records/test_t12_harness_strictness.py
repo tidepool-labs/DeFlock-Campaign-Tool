@@ -236,17 +236,15 @@ class RealAdapterHarnessTests(unittest.TestCase):
     def test_every_stage_of_every_run_shows_exactly_what_happened(self):
         ok, gaps = ("ok", None), ("warn", "ADOPTION_CODED_GAPS")
         gone, damaged = ("warn", "PORTAL_HTTP_404"), ("warn", "EXTRACT_DOCUMENT_FAILURES")
-        gate = tuple(self.runs[0]["stages"]["digest_gates"][key] for key in ("status", "error_code"))
-        self.assertIn(gate, (ok, ("warn", "GATE_REVIEW_REQUIRED")))
         expected = [
-            (0, ok, ok, gaps, ok, ok, gate, ok),
-            (0, ok, ok, gaps, ok, ok, gate, ok),
-            (0, ok, ok, gaps, ok, ok, gate, ok),
+            (0, ok, gaps, ok, ok, ok),
+            (0, ok, gaps, ok, ok, ok),
+            (0, ok, gaps, ok, ok, ok),
             # Adoption writes nothing when an identity comes twice; its on_fail is "continue", the exit names it.
-            (12, ok, ("warn", "DELTA_BLOCKING_CONFLICTS"), ("fail", "ADOPTION_BLOCKED"), ok, ok, gate, ok),
-            (0, ok, ok, gaps, gone, ok, gate, ok),
-            (0, ok, ok, gaps, gone, damaged, gate, ok),  # a coded document is no stage failure
-            (0, ("warn", "SYNC_STATUS_UNREADABLE"), ok, gaps, gone, damaged, gate, ok),
+            (12, ok, ("fail", "ADOPTION_BLOCKED"), ok, ok, ok),
+            (0, ok, gaps, gone, ok, ok),
+            (0, ok, gaps, gone, damaged, ok),  # a coded document is no stage failure
+            (0, ("warn", "SYNC_STATUS_UNREADABLE"), gaps, gone, damaged, ok),
         ]
         names = [stage["name"] for stage in self.config["stages"]]
         self.assertEqual([(run["exit"], *((run["stages"][n]["status"], run["stages"][n]["error_code"]) for n in names))
@@ -262,7 +260,6 @@ class RealAdapterHarnessTests(unittest.TestCase):
         # 4 receipts, 1 of them a coded gap; the duplicate is no fifth one, the damaged PDF is.
         self.assertEqual(counts("adoption"), [(4, 3, 0, 1), (4, 0, 0, 4), (4, 0, 0, 4), (4, 0, 0, 4), (4, 0, 0, 4),
                                               (5, 1, 0, 4), (5, 0, 0, 5)])
-        self.assertEqual([c[1] for c in counts("delta")], [3, 0, 0, 0, 0, 1, 0])
         self.assertEqual([run["report"]["new_data"]["documents"] for run in self.runs], [3, 0, 0, 0, 0, 1, 0])
         self.assertEqual([run["ledger"] for run in self.runs],
                          [([(n,)], [("ok",)], []) for n in (3, 3, 3, 3, 3, 4, 4)])

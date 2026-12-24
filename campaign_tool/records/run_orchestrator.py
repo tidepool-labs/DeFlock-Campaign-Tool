@@ -2,7 +2,7 @@
 
 The host wrapper ``deploy/records-runtime/run-records.sh`` takes the overlap
 lock, waits for Docker and then calls ``run`` here. This module runs the
-seven work stages from a per-target stage plan and writes a run report v1
+five work stages from a per-target stage plan and writes a run report v1
 (``schemas/records-run-report-v1.json``). The report starts with the notify
 stage pending (``skipped``/``NOTIFY_PENDING``). The notify helper or the
 ``notify-fallback`` command fills it in afterwards.
@@ -25,8 +25,8 @@ dropped. The stage reports them in ``counts.skipped``, in an info needs-G item
 ``outcomes`` list. That list has one outcome code per document considered, and
 its counts sum to ``counts.input``.
 
-Run exit codes: 0 when every work stage is ok/warn/skipped, otherwise
-``10 + index`` of the first failed work stage (sync=10 ... outputs=16).
+Run exit codes: 0 when every work stage is ok/warn/skipped, otherwise the
+number in ``STAGE_EXIT`` of the first failed work stage.
 70 means an internal error and 78 an invalid target config. A notify outcome
 never changes the exit code. Machine-valid reports are review-required, not
 semantic acceptance of the run.
@@ -49,7 +49,8 @@ from campaign_tool import law
 from campaign_tool.records import run_report
 
 WORK_STAGES = run_report.STAGE_ORDER[:-1]
-STAGE_EXIT_BASE = 10
+# The number a stage was given stays its own. 11 and 15 meant delta and digest_gates until AGE-8517: never give them again.
+STAGE_EXIT = {"sync": 10, "adoption": 12, "portal": 13, "extract": 14, "outputs": 16}
 EXIT_INTERNAL = 70
 EXIT_CONFIG = 78
 EXIT_NOT_NEEDED = 3
@@ -73,10 +74,6 @@ class TargetConfigError(ValueError):
 
 def utc_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def stage_exit_code(name):
-    return STAGE_EXIT_BASE + WORK_STAGES.index(name)
 
 
 def zero_counts():
@@ -484,7 +481,7 @@ def load_arrivals(path):
 def first_failed_exit(stages):
     for stage in stages:
         if stage["name"] in WORK_STAGES and stage["status"] == "fail":
-            return stage_exit_code(stage["name"])
+            return STAGE_EXIT[stage["name"]]
     return 0
 
 
@@ -530,7 +527,7 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
             code = "RUN_DEADLINE_REACHED"
         stages.append(stage_entry(name, status, counts, seconds, code))
         if result and "outcomes" in result and (result["outcomes"] or name in run_report.GAP_STAGES) \
-                and dict(result["counts"]) == counts and (name != 'digest_gates' or result.get('gate_event_run') == run_id):
+                and dict(result["counts"]) == counts:
             stages[-1]["outcomes"] = [dict(item) for item in result["outcomes"]]
         if result and code == "STAGE_INTERNAL_ERROR" == result.get("error_code") and "internal" in result:
             # Schema-valid class and function names only; never exception text, args, paths or lines.
@@ -667,7 +664,7 @@ def cmd_plan(args):
             print(f"stage {index}/{total} {name}: disabled (reported skipped STAGE_DISABLED)")
             continue
         argv = expand_argv(entry["argv"], "{run_id}", config["target"])
-        print(f"stage {index}/{total} {name}: exit-on-fail={stage_exit_code(name)} "
+        print(f"stage {index}/{total} {name}: exit-on-fail={STAGE_EXIT[name]} "
               f"timeout={entry['timeout_seconds']}s on_fail={entry.get('on_fail', 'stop')} "
               f"argv={shlex.join(argv)}")
     print(f"stage {total}/{total} notify: non-fatal; never changes the exit code")

@@ -12,7 +12,6 @@ the run report.
 * ``sync``: inventory of the mail-history export. With ``--sync-script`` the
   existing Flock mail sync runs first, bounded; without it (TEST) the frozen
   export is only counted. No network is opened by this module.
-* ``delta``: ``records adopt-mail`` dry run: what adoption would change.
 * ``adoption``: ``records adopt-mail --apply`` with the owner-only config.
   Coded gaps (G option c) are counted, never dropped; identity conflicts and
   unaccepted gaps fail the stage (the adopter is fail-closed per identity).
@@ -56,12 +55,10 @@ the run report.
   ``--catalog-new-adoptions`` does nothing any more: a plan that still passes it
   gets the information item ``EXTRACT_CATALOG_FLAG_IGNORED``. It goes once no
   live plan names it.
-* ``digest_gates``: ledger stage-state roll-up for the gated stages; anything
-  past privacy needs the owner, so it is review-required, never accepted.
 * ``outputs``: writes a counts-only snapshot under ``DIR/run-outputs/``.
   Nothing is published or sent.
 
-``digest_gates`` and ``outputs`` read the ledger (and portal
+``outputs`` reads the ledger (and portal
 queue) with ``immutable=1``, like ``adopt-mail``'s dry run, so counting never
 creates ``-wal``/``-shm`` sidecars. A non-empty WAL or rollback journal (an
 active or crashed writer) is reported as ``*_LEDGER_BUSY`` and not read. The
@@ -102,8 +99,7 @@ import traceback
 
 from . import run_report
 
-STAGES = ("sync", "delta", "adoption", "portal", "extract", "digest_gates", "outputs")
-GATED = ("catalog", "detect", "review", "compare", "privacy")
+STAGES = ("sync", "adoption", "portal", "extract", "outputs")
 MAX_EML_BYTES = 64 * 1024 * 1024
 MAX_NOTICE_BODY = 2 * 1024 * 1024
 BACKUP_KEEP = 9
@@ -319,14 +315,13 @@ def stage_sync(args):
     return result("ok", {"input": count, "output": count}), 0
 
 
-# --- delta / adoption -------------------------------------------------------
+# --- adoption ---------------------------------------------------------------
 
-def adopt_mail(args, apply, note=None):
+def adopt_mail(args, note):
     mail, processing, _ = paths(args.project)
     argv = [sys.executable, "-B", "-m", "campaign_tool.records", "adopt-mail",
-            "--root", str(processing), "--mail-history", str(mail)]
-    if apply:
-        argv += ["--config", args.config, "--apply", "--run-id", args.run_id, "--backup-note", str(note)]
+            "--root", str(processing), "--mail-history", str(mail),
+            "--config", args.config, "--apply", "--run-id", args.run_id, "--backup-note", str(note)]
     code, out = run_child(argv, args.child_timeout)
     return code, last_json(out)
 
@@ -345,26 +340,12 @@ def _adoption_needs(report):
 
 
 def _gap_partition(res, report):
-    """Attach the coded-gap partition (DF1117L-05) to a classified delta/adoption result."""
+    """Attach the coded-gap partition (DF1117L-05) to a classified adoption result."""
     from .mail_adoption import ACCEPTED_GAP_CODES
     rows = run_report.gap_partition(report, ACCEPTED_GAP_CODES)
     if rows is not None:
         res["outcomes"] = rows
     return res
-
-
-def stage_delta(args):
-    code, report = adopt_mail(args, apply=False)
-    if report is None or report.get("status") == "refused" or "receipts" not in report:
-        return result("fail", {"failed": 1}, "DELTA_REFUSED"), 1
-    conflicts, unaccepted, items = _adoption_needs(report)
-    counts = {"input": report["receipts"], "output": report.get("eligible_new_messages", 0),
-              "skipped": report.get("already_adopted", 0) + report.get("coded_gap_messages", 0),
-              "failed": conflicts + unaccepted}
-    if code not in (0, 3):
-        return _gap_partition(result("fail", counts, "DELTA_FAILED", needs_g=items), report), 1
-    status, error = ("warn", "DELTA_BLOCKING_CONFLICTS") if code == 3 else ("ok", None)
-    return _gap_partition(result(status, counts, error, needs_g=items), report), 0
 
 
 # --- adoption backup --------------------------------------------------------
@@ -630,7 +611,7 @@ def stage_adoption(args):
     with tempfile.TemporaryDirectory() as folder:
         note = Path(folder) / "backup"  # there while the child makes its backup; a killed child cannot say it otherwise
         try:
-            code, report = adopt_mail(args, apply=True, note=note)
+            code, report = adopt_mail(args, note)
         except StageTimeout as error:
             code, report, late = None, None, error
         cut_off = report is None and note.exists()
@@ -821,7 +802,7 @@ def stage_portal(args):
     return result("ok", counts, needs_g=items), 0
 
 
-# --- extract / digest_gates / outputs ----------------------------------------
+# --- extract / outputs --------------------------------------------------------
 
 def stage_counts(db):
     rows = db.execute("SELECT stage, status, COUNT(*) FROM stage_state GROUP BY stage, status").fetchall()
@@ -977,59 +958,6 @@ def extract_result(summary):
         return result("warn", counts, "EXTRACT_BACKLOG_DEFERRED", **extra), 0
     # Phase 1: documents awaiting OCR are an expected, counted deferral (info item).
     return result("ok", counts, **extra), 0
-
-
-def _gate_completions(db, run_id):
-    """Count current slots backed by a production transition from THIS invocation.
-
-    Older stores predate the controller. Their inventory remains readable,
-    but without immutable transition and authority rows it earns no proof.
-    """
-    if not isinstance(run_id, str) or not re.fullmatch(r"run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}", run_id):
-        return 0
-    if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
-                  "('stage_transitions','stage_validation_authority')").fetchone()[0] != 2:
-        return 0
-    return db.execute("""
-        SELECT count(*) FROM stage_state s
-        JOIN stage_transitions t ON t.receipt_sha256=s.receipt_sha256 AND t.stage=s.stage
-          AND t.subject_sha256=s.original_sha256 AND t.run_id=s.run_id AND t.status=s.status
-        JOIN stage_events e ON e.sequence=t.event_sequence AND e.receipt_sha256=t.receipt_sha256
-          AND e.original_sha256=t.subject_sha256 AND e.stage=t.stage AND e.status=t.status AND e.run_id=t.run_id
-        JOIN receipts r ON r.sha256=t.receipt_sha256 AND r.subject_sha256=t.subject_sha256 AND r.stage=t.stage
-        JOIN stage_validation_authority a ON a.receipt_sha256=t.receipt_sha256 AND a.run_id=t.run_id
-          AND a.validator_id=t.validator_id AND a.test_only=0
-        WHERE s.run_id=? AND s.status='done' AND s.stage IN (?,?,?,?,?)
-        """, (run_id, *GATED)).fetchone()[0]
-
-
-def stage_digest_gates(args):
-    _, processing, _ = paths(args.project)
-    try:
-        with ledger_ro(processing) as db:
-            counts = stage_counts(db)
-            # A G-signed packet proposal (packet_staging) is not a gate output; it never asks the owner again here.
-            proposals = db.execute("SELECT COUNT(*) FROM proposals WHERE substr(id,1,9)!='prop_pkt_'").fetchone()[0]
-            completed = 0 if proposals else _gate_completions(db, getattr(args, 'run_id', None))
-    except LedgerBusy:
-        return busy("GATES_LEDGER_BUSY")
-    except sqlite3.Error:
-        return result("fail", {"failed": 1}, "GATES_LEDGER_UNREADABLE"), 1
-    pending = sum(counts.get(stage, {}).get("pending", 0) for stage in GATED)
-    blocked = sum(counts.get(stage, {}).get("blocked", 0) for stage in GATED)
-    done = sum(counts.get(stage, {}).get("done", 0) for stage in GATED)
-    out = {"input": pending + blocked + done, "output": done, "failed": blocked, "skipped": pending}
-    # Every proposal past privacy needs the owner: review-required, never accepted here.
-    items = needs(("GATE_BLOCKED", "action", blocked))
-    if proposals or blocked:
-        return result("warn", out, "GATE_REVIEW_REQUIRED", review_required=proposals, needs_g=items), 0
-    line = result("ok", out, needs_g=items)
-    if 0 < completed <= done:
-        line['gate_event_run'] = args.run_id
-        line['outcomes'] = [{'code': 'GATE_COMPLETED_THIS_RUN', 'count': completed}]
-        if out['input'] > completed:
-            line['outcomes'].append({'code': 'GATE_OTHER', 'count': out['input'] - completed})
-    return line, 0
 
 
 CAMPAIGN_ROOT_POINTER = ".campaign-root"
@@ -1216,9 +1144,8 @@ def stage_outputs(args):
                   draft_queue_counts=draft_counts), 0
 
 
-HANDLERS = {"sync": stage_sync, "delta": stage_delta, "adoption": stage_adoption,
-            "portal": stage_portal, "extract": stage_extract,
-            "digest_gates": stage_digest_gates, "outputs": stage_outputs}
+HANDLERS = {"sync": stage_sync, "adoption": stage_adoption, "portal": stage_portal,
+            "extract": stage_extract, "outputs": stage_outputs}
 
 
 def arrival_run():

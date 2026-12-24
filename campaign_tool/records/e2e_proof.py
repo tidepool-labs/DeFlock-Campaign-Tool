@@ -4,8 +4,8 @@ The message (an .eml already in a local mail store, attachments included) is cop
 under ``--out``; the live project, mailbox and ledger are never opened for writing. Nothing is fetched, sent,
 posted or published, and no credential or environment file is read. The stages run in order and each is timed:
 
-  arrival_trigger -> [adoption_setup -> delta -> adoption, with --with-adoption] -> save_mail -> extract ->
-  digest_gates -> outputs (inventory, classify, policy comparison,
+  arrival_trigger -> [adoption_setup -> adoption, with --with-adoption] -> save_mail -> extract ->
+  outputs (inventory, classify, policy comparison,
   gap proposals, follow-up drafts, next steps) -> next_steps check -> telegram_text (a file, never sent) ->
   console pages (each must show this replay's own message, documents, step states, findings, stated dates and drafts)
   -> deny one next step through the real panel POST (writes the decision to the queue journal and sends nothing).
@@ -45,7 +45,7 @@ MARKER = run_stages.SANDBOX_MARKER
 PAGES = {"inbox": "/documents", "documents": "/documents", "run_health": "/runs", "findings": "/documents",
          "deadlines": "/documents", "drafts": "/drafts", "next_steps": "/next-steps"}
 NEXT_KINDS = ("next-social-post", "next-site-update", "next-followup-probe")
-ARRIVAL_DONE = ("sync", "delta", "adoption", "portal")  # the live mailbox-side stages; a replay starts after them
+ARRIVAL_DONE = ("sync", "adoption", "portal")  # the live mailbox-side stages; a replay starts after them
 # Extract outcomes that leave an original unread because of THIS host/pipeline (a missing parser, decoder or
 # workbook policy, an OCR wait, a timeout or error): each is a manual step. CORRUPT_DOCUMENT and EXTRACT_INCOMPLETE are
 # agency-side (the supplied bytes are damaged or partial): they are listed as unread but do not fail the proof.
@@ -71,7 +71,6 @@ OUTPUTS_UNFINISHED = re.compile(r"^(OUTPUTS_[A-Z_]+_UNAVAILABLE|OUTPUTS_DIGEST_U
 # --with-adoption: fixed fictional identity of the synthetic export (never read from a message, setting or mailbox)
 ADOPTION_ACCOUNT, ADOPTION_FOLDER = "owner@adoption.example.invalid", "Sandbox.example.invalid/INBOX"
 ADOPTION_CONFIG, ADOPTION_CONFIG_SCHEMA = ".e2e-adoption-config.json", "mail-history-adoption-v1"
-ADOPTION_STAGES = ("delta", "adoption")  # actually run (not skipped) when the rehearsal is on
 
 
 class ProofError(Exception):
@@ -382,7 +381,7 @@ def _mime_payload(raw, locator):
 def _adoption_receipt(raw, now):
     """(receipt dict, {relative object path: bytes}) for ``raw``, laid out as the real exporter does: the exact EML
     plus one object per attachable MIME part, listed by the real ``mail_delta`` classification. A message the real
-    classifier rejects gets no part list, so the real delta/adoption adapter refuses it with its own code."""
+    classifier rejects gets no part list, so the real adoption adapter refuses it with its own code."""
     from .intake import mail_delta
     sha = hashlib.sha256(raw).hexdigest()
     where = lambda digest: "objects/%s/%s" % (digest[:2], digest)  # noqa: E731
@@ -438,16 +437,11 @@ def _prepare_adoption(project, raw, now):
 
 
 def _rehearse_adoption(project, run_id, config, timeline):
-    """Run the real ``delta`` then ``adoption`` stage adapters on the sandbox and return their timeline entries.
-
-    Each stage rechecks the sandbox gate first; an earlier failure leaves the next stage ``not_run``."""
-    def stage(name, *extra):
-        def run():
-            _adoption_guard(project)
-            return _adapter(name, project, run_id, *extra)
-        return run
-    return (timeline.run("delta", stage("delta"), []),
-            timeline.run("adoption", stage("adoption", "--config", str(config)), ["project/processing-v1/ledger.sqlite"]))
+    """Run the real ``adoption`` stage adapter on the sandbox, after another look at the gate; its timeline entry."""
+    def run():
+        _adoption_guard(project)
+        return _adapter("adoption", project, run_id, "--config", str(config))
+    return timeline.run("adoption", run, ["project/processing-v1/ledger.sqlite"])
 
 
 def _followup_check(project, run_id, target):
@@ -557,7 +551,7 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
            with_adoption=False):
     """Replay one message; return the proof report dict. ``out/label`` must not exist yet.
 
-    ``with_adoption`` (sandbox only) rehearses the real delta and adoption stages on a synthetic export first."""
+    ``with_adoption`` (sandbox only) rehearses the real adoption stage on a synthetic export first."""
     now = now or datetime.now(timezone.utc)
     base = Path(os.path.abspath(out)) / label
     if base.exists():
@@ -630,15 +624,15 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
         return "ok", None, {"queued_by_kind": kinds}
 
     def telegram_text():
-        rehearsed = ADOPTION_STAGES if with_adoption else ()  # delta and adoption report what they actually did
+        rehearsed = ("adoption",) if with_adoption else ()  # it reports what it actually did
         actual = {s["stage"]: run_orchestrator.stage_entry(
             s["stage"], s["status"] if s["status"] != "not_run" else "skipped", _counts(s), s["seconds"],
             s["code"] if s["status"] != "ok" else None)
-            for s in line.stages if s["stage"] in rehearsed + ("extract", "digest_gates", "outputs")}
+            for s in line.stages if s["stage"] in rehearsed + ("extract", "outputs")}
         stages = [actual[name] if name in rehearsed else
                   run_orchestrator.stage_entry(name, "skipped", None, None, "REPLAY_STARTS_AFTER_MAILBOX_SYNC")
                   for name in ARRIVAL_DONE]
-        stages += [actual[name] for name in ("extract", "digest_gates", "outputs") if name in actual]
+        stages += [actual[name] for name in ("extract", "outputs") if name in actual]
         stages.append(run_orchestrator.pending_notify())
         started = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         summary = {"received_by_kind": None, "pending_drafts": None}
@@ -704,7 +698,6 @@ def replay(message, out, campaign_root, *, label="replay", as_of=None, now=None,
         extract_args = ("--ocr", "--timeout", str(OCR_STAGE_TIMEOUT), "--ocr-page-timeout", str(OCR_PAGE_TIMEOUT),
                         "--document-timeout", str(OCR_DOCUMENT_TIMEOUT)) if ocr else ()
         line.run("extract", lambda: _adapter("extract", project, run_id, *extract_args), ["project/processing-v1/extract"])
-        line.run("digest_gates", lambda: _adapter("digest_gates", project, run_id))
         line.run("outputs", outputs, [f"project/run-outputs/{run_id}/outcomes/{name}" for name in (
             "received-items.json", "comparison.json", "gap-proposals.json", "response-items.json",
             "register.json", "release-links.json", "textstate.json")] + ["project/approvals"])
@@ -816,7 +809,7 @@ def render_markdown(report):
               for u in report.get("unread") or []]
     unread = (["| Original (sha256 prefix) | Kind | Outcome | Classification |", "| --- | --- | --- | --- |", *unread]
               if unread else ["- none"])
-    note = (["Adoption rehearsal: the real delta and adoption stages ran on a synthetic, fictional export built for "
+    note = (["Adoption rehearsal: the real adoption stage ran on a synthetic, fictional export built for "
              "this replay. Mailbox sync, portal transport, live credentials and owner approval were not rehearsed.", ""]
             if report.get("with_adoption") else [])
     follow = next((s for s in report["stages"] if s["stage"] == "followups"), None)
@@ -848,7 +841,7 @@ def main(argv=None):
     parser.add_argument("--as-of", help="YYYY-MM-DD clock of the console that is asked")
     parser.add_argument("--seed", help="records-e2e-seed-v1 JSON: synthetic agency, request and typed joins for the sandbox ONLY")
     parser.add_argument("--ocr", action="store_true", help="run extract with local OCR (stage 600 s, document budget fits one page)")
-    parser.add_argument("--with-adoption", action="store_true", help="rehearse the real delta and adoption stages on a "
+    parser.add_argument("--with-adoption", action="store_true", help="rehearse the real adoption stage on a "
                         "synthetic fictional export and owner config in the sandbox ONLY")
     args = parser.parse_args(argv)
     try:
