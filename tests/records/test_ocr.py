@@ -350,6 +350,22 @@ class OCRTests(unittest.TestCase):
         current = json.loads((self.output / self.sha / "page-000001" / "current.json").read_text())
         self.assertEqual(current["receipt_id"], again["receipt_id"])
 
+    def test_writer_failure_of_an_ocr_successor_gets_one_more_attempt(self):
+        page_dir = self.root / "page"
+        def publish(identity, reason):
+            target = page_dir / ocr._hash(ocr._json(identity))
+            target.mkdir(parents=True)
+            (target / "receipt.json").write_text(json.dumps({"status": "blocked", "blocked_reason": reason}))
+        original = {"attempt_id": "first"}
+        publish(original, "page_eligibility_unresolved")
+        successor = ocr.page_identity(page_dir, original)
+        publish(successor, "page_writer_failed")
+        retry = ocr.page_identity(page_dir, original)
+        self.assertTrue(retry["attempt_id"].startswith("writer-2-"))
+        self.assertNotEqual(retry, successor)
+        publish(retry, "page_writer_failed")
+        self.assertEqual(ocr.page_identity(page_dir, original), retry)
+
     def test_cleanup_failure_is_persisted_and_next_page_continues(self):
         real_publish = ocr._publish_directory
         real_cleanup = ocr.shutil.rmtree

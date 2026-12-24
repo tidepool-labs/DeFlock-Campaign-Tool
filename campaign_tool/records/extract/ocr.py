@@ -624,24 +624,24 @@ def _page_selectors(pages, fidelity_holds) -> tuple[tuple[int, ...] | None, froz
 
 
 def page_identity(page_dir: Path, identity: dict) -> dict:
-    """The receipt identity that serves this page: ``identity`` itself, or its OCR successor.
+    """The receipt identity that serves this page: ``identity`` itself, or its last successor.
 
     Receipts published before unresolved X6 pages were OCRed are blocked
     ``page_eligibility_unresolved`` markers with no OCR output, and they are immutable. For such a
     page the OCR receipt is published under a derived attempt id, and the newer receipt supersedes
-    the marker in ``current.json``. A ``page_writer_failed`` receipt gets one successor the same
-    way, so a page blocked before ``_page_pdf`` could write it is tried again. Reads only the
-    receipt published under ``identity``.
+    the marker in ``current.json``. A ``page_writer_failed`` receipt, the original or that OCR
+    successor, gets one successor the same way, so a page blocked before ``_page_pdf`` could write
+    it is tried again. Each step is taken once and reads only the receipt of the identity before it.
     """
-    try:
-        published = json.loads(_read(page_dir / _hash(_json(identity)) / "receipt.json", 1024 * 1024))
-    except FileNotFoundError:
-        return identity
-    prefix = {"page_eligibility_unresolved": "x6-ocr-", "page_writer_failed": "writer-2-"}
-    if (not isinstance(published, dict) or published.get("status") != "blocked"
-            or published.get("blocked_reason") not in prefix):
-        return identity
-    return {**identity, "attempt_id": prefix[published["blocked_reason"]] + _hash(_json(identity))[:24]}
+    for reason, prefix in (("page_eligibility_unresolved", "x6-ocr-"), ("page_writer_failed", "writer-2-")):
+        try:
+            published = json.loads(_read(page_dir / _hash(_json(identity)) / "receipt.json", 1024 * 1024))
+        except FileNotFoundError:
+            break
+        if (isinstance(published, dict) and published.get("status") == "blocked"
+                and published.get("blocked_reason") == reason):
+            identity = {**identity, "attempt_id": prefix + _hash(_json(identity))[:24]}
+    return identity
 
 
 def _page_pdf(reader, raw: bytes, number: int) -> bytes:
