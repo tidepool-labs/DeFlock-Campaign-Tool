@@ -183,7 +183,7 @@ MODULE_FUNCTIONS = {
     'records.writer_lease': ('wake',),  # one empty 0600 dot-file created and removed in RUNTIME/arrival; nothing persists
     'records.holds': ('_commit', '_write_receipt',),  # HOLD-RELEASE-1: one new 0600 receipt (sha256 prefixes and codes) in an owner-only dir outside the project; the ledger write is attempt counters only
     'records.native_extract': ('_write_private', 'run', 'write_awaiting_ocr', 'write_failure_manifest', 'write_private_list',),
-    'records.ocr_closure': ('load_cas_page', 'load_cas_vision',),
+    'records.ocr_closure': ('_replay',),
     'records.ocr_model_check': ('_write_new', 'correct', 'prepare', 'verify',),  # AGE-2698: page PNGs, exported OCR text and checks.json into one new 0700 operator dir outside the project; AGE-2758: corrections.json in that same dir
     'records.ocr_review': ('_append', 'export',),  # AGE-2758: mark and correct append through _append (reviews.jsonl, corrections.jsonl)
     'records.ocr_stage': (

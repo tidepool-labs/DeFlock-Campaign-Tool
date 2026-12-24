@@ -310,15 +310,15 @@ class Behavior(Fixture):
                         == "extract_image_only_pages":
                     keywords = {k.arg: ast.unparse(k.value) for k in node.keywords if k.arg in ("pages", "fidelity_holds")}
                     found.append((path.relative_to(package).as_posix(), keywords))
-        # Each value is a tuple: page_numbers is tuple(...) in _ocr_pages; the CLI's argparse lists are tupled.
+        # Each value is a tuple: a batch of _ocr_pages is tuple(page_numbers) or (page,); the CLI's argparse lists are tupled.
         self.assertEqual(found, [
             ("records/extract/ocr.py", {"pages": "tuple(args.page) if args.page else None",
                                         "fidelity_holds": "tuple(args.hold_page)"}),
-            ("records/extraction_routes.py", {"pages": "page_numbers"}),
-            ("records/extraction_routes.py", {"pages": "(page,)"}),
+            ("records/extraction_routes.py", {"pages": "batch"}),
         ])
         routes = (package / "records" / "extraction_routes.py").read_text(encoding="utf-8")
         self.assertIn("page_numbers=tuple(page_numbers)", routes)
+        self.assertIn("for batch in [page_numbers] if remaining is None else [(page,) for page in page_numbers]:", routes)
 
 
 def control_module():

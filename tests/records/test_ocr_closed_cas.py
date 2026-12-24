@@ -96,6 +96,42 @@ class ClosedOCRTests(unittest.TestCase):
         self.assertFalse(ocr_closure.artifact_name('ocr_asset:'+'a'*64+':../receipt.json'))
         self.assertFalse(ocr_closure.artifact_name('ocr_asset:'+'a'*64+':original.pdf'))
 
+    def test_each_refusal_keeps_its_word_and_its_place(self):
+        rid, subject, page = self.entry['receipt_id'], self.h.subject, self.entry['page']
+        receipt, manifest = 'ocr_receipt:' + rid, 'ocr_asset:' + rid + ':manifest.json'
+        good = ocr_closure.closure_artifacts(self.root, subject, page, rid)
+        png = 'ocr_asset:' + rid + ':page.png'
+        absent = {key: raw for key, raw in good.items() if key != png}
+        total = sum(map(len, good.values()))
+        # (word, artifacts, subject, page, receipt id): the later ones also carry a fault that is checked after theirs.
+        cases = [('invalid_hash', good, 'x', 0, rid), ('ocr_closure_page_invalid', good, subject, 0, 'x'),
+                 ('ocr_closure_page_invalid', good, subject, True, rid), ('invalid_hash', list(good), subject, page, 'x'),
+                 ('ocr_closure_incomplete', list(good), subject, page, rid),
+                 ('ocr_closure_incomplete', {**absent, receipt: b'{'}, subject, page, rid),
+                 ('ocr_closure_resource_bound', {**good, png: 'text', receipt: b'{'}, subject, page, rid),
+                 ('invalid_json', {**good, receipt: b'{'}, 'a' * 64, page, rid),
+                 ('invalid_json', {**good, manifest: b'{'}, 'a' * 64, page, rid),
+                 ('ocr_closure_source_mismatch', {**good, png: b'changed'}, 'a' * 64, page, rid),
+                 ('existing_ocr_artifact_mismatch', {**good, png: b'changed'}, subject, page, rid)]
+        for word, artifacts, *place in cases:
+            with self.subTest(word=word, place=place), self.assertRaisesRegex(ValueError, '^' + word + '$'):
+                ocr_closure.load_cas_page(artifacts, *place)
+        for name, limit in (('MAX_FILE', max(map(len, good.values()))), ('MAX_TOTAL', total)):
+            with patch.object(ocr_closure, name, limit):
+                self.load(good)
+            with patch.object(ocr_closure, name, limit - 1), \
+                    self.assertRaisesRegex(ValueError, '^ocr_closure_resource_bound$'):
+                self.load(good)
+        with patch.object(ocr_closure, 'MAX_TOTAL', total - 1), \
+                self.assertRaisesRegex(ValueError, '^ocr_closure_resource_bound$'):
+            ocr_closure.closure_artifacts(self.root, subject, page, rid)
+        with self.assertRaisesRegex(ValueError, '^ocr_closure_page_invalid$'):
+            ocr_closure.closure_artifacts(self.root, subject, 0, rid)
+        extra = self.root / subject / f'page-{page:06d}' / rid / 'notes.txt'
+        extra.write_text('unexpected')
+        with self.assertRaisesRegex(ValueError, '^ocr_closure_source_asset_set$'):
+            ocr_closure.closure_artifacts(self.root, subject, page, rid)
+
     def test_duplicate_or_nonfinite_json_and_limits_refuse(self):
         for body in (b'{"identity":{},"identity":{}}', b'{"identity":NaN}'):
             copy = dict(self.artifacts);copy['ocr_receipt:'+self.entry['receipt_id']]=body
