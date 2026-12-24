@@ -437,15 +437,18 @@ def _render(candidate, register, run_id, signoff=draft_templates.SIGNOFF):
     return body, evidence
 
 
-def read_register(project, run_id):
-    """This run's register only, or None when it is absent. Never falls back to another run."""
+def read_register(project, run_id, read=None):
+    """This run's register only, or None when it is absent. Never falls back to another run.
+    ``read``: path -> bytes already read in this step; every check here is made on them too."""
     if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
         raise ValueError("run_id")
     path = checked_path(os.path.join(project, "run-outputs", run_id, REGISTER_NAME), existing=False)
     try:
-        raw = _read_bounded(path, MAX_REGISTER)
+        raw = read(path) if read else _read_bounded(path, MAX_REGISTER)
     except FileNotFoundError:
         return None
+    if len(raw) > MAX_REGISTER:
+        raise ValueError("input_size")
     try:
         doc = _strict(raw)
     except SettingsError as error:

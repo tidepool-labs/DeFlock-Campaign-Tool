@@ -757,6 +757,22 @@ def _safe_dir(path):
     return path
 
 
+def put_outcome(target, encoded, taken=None):
+    """Put one private outcome file in place, whole or not at all. The caller has already judged a file that is there;
+    ``taken`` is its refusal when one turned up since (the stage holds the run lock), None replaces it."""
+    temporary = target.with_name("." + target.name + ".tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _need(taken is None or not os.path.lexists(target), taken)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def write_run_received_items(project, run_id):
     """Outputs-stage hook, called after write_run_comparison. Returns the report.
 
@@ -799,21 +815,7 @@ def write_run_received_items(project, run_id):
             _need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "received_items_existing_output")
             _need(read_pinned(target, sha(encoded), MAX_OUTPUT_BYTES) == encoded, "received_items_existing_output")
             return report
-        temporary = outcomes / ".received-items.json.tmp"
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(encoded)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if os.path.lexists(target):  # the stage holds the run lock; re-check just before installing
-                raise ValueError("received_items_existing_output")
-            os.replace(temporary, target)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+        put_outcome(target, encoded, "received_items_existing_output")
         return report
     except (ValueError, sqlite3.Error, LedgerBusy) as error:
         raise OSError("RECEIVED_ITEMS_UNAVAILABLE") from error

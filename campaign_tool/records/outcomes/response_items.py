@@ -263,8 +263,7 @@ def analyse(register, received, page_text, *, run_id):
 
 # ---------------------------------------------------------------- IO
 
-def _read_json(path, *, dir_fd=None):
-    """Regular, single-link, bounded, duplicate-key-free JSON or ValueError/FileNotFoundError."""
+def _read_bytes(path, dir_fd=None):
     info = path.lstat() if dir_fd is None else os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
     _need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= MAX_INPUT_BYTES,
           "response_items_input_file")
@@ -275,7 +274,15 @@ def _read_json(path, *, dir_fd=None):
               "response_items_input_file")
         raw = stream.read(MAX_INPUT_BYTES + 1)
     _need(len(raw) <= MAX_INPUT_BYTES, "response_items_input_file")
+    return raw
 
+
+def _read_json(path, *, dir_fd=None):
+    """Regular, single-link, bounded, duplicate-key-free JSON or ValueError/FileNotFoundError."""
+    return _parse(_read_bytes(path, dir_fd))
+
+
+def _parse(raw):
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -337,21 +344,7 @@ def write_run_response_items(project, run_id):
                 same = False
             _need(same, "response_items_run_already_exists")
             return report
-        temporary = outcomes / ".response-items.json.tmp"
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(encoded)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if os.path.lexists(target):
-                raise ValueError("response_items_run_already_exists")
-            os.replace(temporary, target)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+        _ri.put_outcome(target, encoded, "response_items_run_already_exists")
         return report
     except (ValueError, sqlite3.Error, LedgerBusy) as error:
         if isinstance(error, ValueError) and str(error) == "response_items_run_already_exists":
