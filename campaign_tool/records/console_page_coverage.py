@@ -11,8 +11,6 @@ from datetime import datetime, timezone
 from . import console_layout, console_page_runs as runs, console_runs_model as model, run_coverage
 from .outcomes.reading import esc
 
-PATHS = ("/coverage",)
-NAV = ("Coverage", 15)
 COUNTS = (("adopted", "Adopted", "Records adopted in total, not counting those held with a recorded adoption gap."),
           ("adopted_this_run", "Adopted this run", "Records the adoption step produced in this run."),
           ("coded_gap", "Coded gaps", "Messages held back with a recorded adoption-gap code."),
@@ -139,13 +137,10 @@ def render(history):
         tech.append('<p role="status">Older valid runs not listed: %d. Reports not shown: %d (invalid or finished in the future).</p>' % (
             max(0, len(reports) - runs.SHOWN), skipped))
         body.append(_tech(tech))
-    return (console_layout.start("Coverage", NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+    return (console_layout.start("Coverage", "Coverage", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
             console_layout.run_details("<p>These are counts of what the computer handled. They do not mean anyone "
                                        "checked or approved the records.</p>") + console_layout.END + "\n")
 
 
 def serve(handler):
-    if handler.path != "/coverage":  # a query is not part of this page
-        return False
     handler._send(200, render(model.load_history(handler.options.get("run_report_path"))))
-    return True

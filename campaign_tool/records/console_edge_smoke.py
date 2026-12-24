@@ -22,9 +22,9 @@ ACCESS_SUFFIX = ".cloudflareaccess.com"
 MAX_BODY = 64 * 1024
 URL_RE = re.compile(r"https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")
 
-GET_PATHS = ("/", "/board", "/board?filter=overdue", "/agency?agency=x", "/documents", "/next-steps",
-             "/oversight", "/public-updates", "/manual-event", "/send?id=" + "0" * 64, "/healthz",
-             "/does-not-exist", "/%2e%2e/etc/passwd")
+# Beside every address of console_pages.PAGES: two with a query, and some that no page has.
+GET_PATHS = ("/board?filter=overdue", "/agency?agency=x", "/send?id=" + "0" * 64, "/healthz", "/does-not-exist",
+             "/%2e%2e/etc/passwd")
 POST_PATHS = ("/approvals/approve", "/approvals/reject", "/approvals/edit", "/manual-event",
               "/public-updates/off", "/public-updates/kill", "/send")
 JUNK = {"Cookie": "CF_Authorization=x.y.z", "Cf-Access-Jwt-Assertion": "x.y.z"}
@@ -42,9 +42,8 @@ def _connect(scheme, host, timeout):
 
 
 def _probes():
-    # Keep the fixed inventory separate: the registry reserves those paths.
-    get_paths = dict.fromkeys((*GET_PATHS, *sorted(console_pages._ROUTES)))
-    base = [("GET", p, None) for p in get_paths] + [("HEAD", "/", None), ("OPTIONS", "/", None)]
+    pages = sorted(page.path for page in console_pages.PAGES)
+    base = [("GET", p, None) for p in (*pages, *GET_PATHS)] + [("HEAD", "/", None), ("OPTIONS", "/", None)]
     base += [("POST", p, "a=b") for p in POST_PATHS]
     plain = [("https", m, p, b, {}, "anonymous HTTPS") for m, p, b in base]
     junk = [("https", m, p, b, dict(JUNK), "synthetic-junk HTTPS") for m, p, b in base]

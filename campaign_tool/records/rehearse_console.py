@@ -19,20 +19,18 @@ STAGES = ("A3",)
 TITLE = "New console on loopback"
 _RUN_ID = "run_20200101T000000Z_00000001"
 _HOST = "127.0.0.1"
-_PAGES = (
-    ("/runs", "Run history"),
-    ("/documents", "Documents and findings"),
-    ("/findings", "All findings"),
-    ("/drafts", "Draft history"),
-    ("/decisions", "Decisions"),
-    ("/health", "System health"),
-    ("/stages", "Go-live stages"),
-    ("/golive", "Go-live"),
-    ("/comparison", "Policy comparison"),
-)
-# Headings of navigation pages not in _PAGES, keyed by route. A nav label can differ from the page's <h1>
-# (/changes shows "What changed"), so a registered page needs an entry here, pinned by a test against the wire.
-_NAV_HEADINGS = {
+# What each page must say at its top, asked in this order. A page with menu words in console_pages needs its line here:
+# without one the rehearsal stops. A menu word can differ from the page's <h1> (/changes shows "What changed").
+_HEADINGS = {
+    "/runs": "Run history",
+    "/documents": "Documents and findings",
+    "/findings": "All findings",
+    "/drafts": "Draft history",
+    "/decisions": "Decisions",
+    "/health": "System health",
+    "/stages": "Go-live stages",
+    "/golive": "Go-live",
+    "/comparison": "Policy comparison",
     "/motion": "Oversight",
     "/coverage": "Coverage",
     "/facts": "Agency fact sheets",
@@ -44,14 +42,8 @@ _COMPARISON_NOTICE = b"Policy comparison: unavailable: missing. The comparison h
 
 
 def _pages():
-    """The fixed routes plus every navigation route, de-duplicated; a nav route without a heading gets None."""
-    pages = list(_PAGES)
-    seen = {route for route, _ in pages}
-    for _label, route in console_pages.nav_links():
-        if route not in seen:
-            seen.add(route)
-            pages.append((route, _NAV_HEADINGS.get(route)))
-    return pages
+    """[(route, heading)]: these pages, then any other page with menu words in the table, with None."""
+    return [*_HEADINGS.items(), *((route, None) for _words, route in console_pages.nav_links() if route not in _HEADINGS)]
 
 
 def _build_export(sandbox):

@@ -17,8 +17,6 @@ from . import console_board as cb, console_layout
 from .outcomes import timeline as _tl
 from .outcomes.reading import esc
 
-PATHS = ("/timeline",)
-NAV = None  # the Messages tab links here until it has its own page.
 # 25 rows is about two phone screens; 100 made the live page 10.6 screens long at 390 px (AGE-3184 census 12-15).
 PAGE_SIZE = 25
 PARAMS = ("agency", "month", "kind", "page")
@@ -381,21 +379,17 @@ def serve(handler):
     try:
         model = cb.load(options["project"], options["run_id"], options.get("source"))
     except ValueError:
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     ok = model["timeline"]["state"] == "ok"
     agencies = set(cb.agencies(model)) | {m["agency_id"] for m in _history(model)} if ok else None
     filters = parse(urllib.parse.urlsplit(handler.path).query, agencies)
     if filters is None:
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     chosen = [r for r in rows(model) if not (
         (filters["agency"] and r["agency_key"] != filters["agency"]) or (filters["kind"] and r["kind"] != filters["kind"])
         or (filters["month"] and not (r["day"] and r["day"].isoformat().startswith(filters["month"]))))] if ok else []
     joined = repeats(chosen)
     if filters["page"] > max(1, math.ceil(len(joined) / PAGE_SIZE)):
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     start = (filters["page"] - 1) * PAGE_SIZE
     handler._send(200, render(model, filters, joined[start:start + PAGE_SIZE], len(chosen), len(joined)))
-    return True

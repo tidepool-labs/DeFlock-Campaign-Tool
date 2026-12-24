@@ -13,8 +13,6 @@ from . import approval_queue as aq, console_export as ce, console_layout, consol
 from .outcomes import factsheets as fs
 from .outcomes.reading import esc
 
-PATHS = ("/facts",)
-NAV = ("Agency fact sheets", 21)
 CAP = 300
 BASIS = "NOT FOUND means no supported page-cited statement, not absence of conduct"
 TITLE = "Agency fact sheets"
@@ -288,7 +286,7 @@ def _page(title, body, basis):
     # AGE-3184 census 12-16: "About this data" read "Exact source excerpts; NOT FOUND means no supported page-cited
     # statement, not absence of conduct." The page already says what "no quote found" means (NOT_FOUND_WORDS) and shows
     # no "NOT FOUND"; the fact sheets' own wording stays for checking, folded.
-    return (console_layout.start(title, NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+    return (console_layout.start(title, "Agency fact sheets", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
             console_layout.run_details(_tech(["<p>%s</p>" % basis])) + console_layout.END + "\n")
 
 
@@ -316,11 +314,8 @@ def render(loaded, agency=None):
 
 
 def serve(handler):
-    if handler.path.partition("?")[0] != "/facts":
-        return False
     ok, agency = parse_agency(handler.path)
     if not ok:
         handler._fail(400, "Unknown filter", "The agency filter is not valid. Nothing was changed. Go back and pick a listed agency.")
     else:
         handler._send(*render(load_facts(handler.options["project"], handler.options["run_id"]), agency))
-    return True

@@ -11,8 +11,6 @@ from zoneinfo import ZoneInfo
 from . import console_layout, console_runs_model as model
 from .outcomes.reading import esc
 
-PATHS = ("/runs",)
-NAV = ("Run history", 10)
 SHOWN = 30
 ZONE = ZoneInfo("America/Los_Angeles")
 HEADERS = ("Started (Pacific)", "Trigger", "State", "Duration", "Stages", "Error codes", "Run")
@@ -202,12 +200,9 @@ def render(history):
         tech.append('<p role="status">Older valid runs not listed: %d. Reports not shown: %d (invalid or finished in the future).</p>' % (
             older, skipped))
         body.append(_tech(tech))
-    return (console_layout.start("Run history", NAV[0], page_style=STYLE, task=True) + "\n".join(body) + "\n" +
+    return (console_layout.start("Run history", "Run history", page_style=STYLE, task=True) + "\n".join(body) + "\n" +
             console_layout.run_details("") + console_layout.END + "\n")
 
 
 def serve(handler):
-    if handler.path != "/runs":  # a query is not part of this page
-        return False
     handler._send(200, render(model.load_history(handler.options.get("run_report_path"))))
-    return True

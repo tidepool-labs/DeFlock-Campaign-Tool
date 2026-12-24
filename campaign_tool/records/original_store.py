@@ -649,25 +649,30 @@ class Store:
         """Save one document of a drop folder. True if its row was there already.
 
         An original that an old import only declared, without a copy, is settled by the document's own receipt; the
-        import row stays as it is.
+        import row stays as it is. The quarantine list is asked before anything is written, for a saved document too: its
+        file was moved away and must not come back.
         """
-        receipt, receipt_sha, receipt_path = document_drop.capture(self.output, path, manifest, entry)
-        row, mime = document_drop.occurrence_row(receipt, receipt_sha, receipt_path)
-        row_id, sha, kind, source, parent, evidence = row
-        with self._transaction() as con:
-            stamp = self._require_live_run(con)
-            original = effective_original(con, sha)
-            declared = bool(original) and original["role"] == original["scope"] == "unresolved" \
-                and original["storage_path"] is None and original["bytes"] == receipt["bytes"]
-            prior = con.execute("SELECT original_sha256,kind,source_ref,parent_occurrence_id,acquisition_method,evidence "
-                                "FROM occurrences WHERE id=?", (row_id,)).fetchone()
-            mail_delta.require(prior is None or tuple(prior) == (sha, kind, source, parent, "verified_local_document_drop", js(evidence)),
-                               "canonical_document_identity_conflict")
-            self._add(con, row, receipt["bytes"], mime, "verified_local_document_drop",
-                      {"method": "verified_local_document_drop", "receipt_sha256": receipt_sha}, stamp, declared=declared)
-            if declared:
-                append_document(con, subject=sha, capture_receipt_sha256=receipt_sha, capture_occurrence_id=row_id,
-                                storage_path=str(self.output / "blobs" / sha))
+        drop = Path(path).absolute()
+        with self._writer_lock():
+            with closing(sqlite3.connect(self.output / "intake.sqlite", timeout=0)) as con:
+                mail_delta.refuse_quarantined(con, drop, [{"sha": entry["sha256"], "resolved": drop / entry["name"]}])
+            receipt, receipt_sha, receipt_path = document_drop.capture(self.output, path, manifest, entry)
+            row, mime = document_drop.occurrence_row(receipt, receipt_sha, receipt_path)
+            row_id, sha, kind, source, parent, evidence = row
+            with self._transaction() as con:
+                stamp = self._require_live_run(con)
+                original = effective_original(con, sha)
+                declared = bool(original) and original["role"] == original["scope"] == "unresolved" \
+                    and original["storage_path"] is None and original["bytes"] == receipt["bytes"]
+                prior = con.execute("SELECT original_sha256,kind,source_ref,parent_occurrence_id,acquisition_method,evidence "
+                                    "FROM occurrences WHERE id=?", (row_id,)).fetchone()
+                mail_delta.require(prior is None or tuple(prior) == (sha, kind, source, parent, "verified_local_document_drop", js(evidence)),
+                                   "canonical_document_identity_conflict")
+                self._add(con, row, receipt["bytes"], mime, "verified_local_document_drop",
+                          {"method": "verified_local_document_drop", "receipt_sha256": receipt_sha}, stamp, declared=declared)
+                if declared:
+                    append_document(con, subject=sha, capture_receipt_sha256=receipt_sha, capture_occurrence_id=row_id,
+                                    storage_path=str(self.output / "blobs" / sha))
         self._preserve(sha, receipt_sha, "Exact CAS bytes and local acquisition receipt verified")
         return prior is not None
 

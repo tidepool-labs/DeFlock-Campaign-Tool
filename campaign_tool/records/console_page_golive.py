@@ -6,8 +6,6 @@ from datetime import datetime, timezone
 from . import console_layout, console_runs_model, golive_catalog, golive_evidence, golive_ledger, golive_stages
 from .outcomes.reading import esc
 
-PATHS = ("/golive",)
-NAV = None
 _HEADINGS = ("Stage", "Name", "Rehearsed", "Gate", "Live", "State", "Next")
 # Keep the same table and cells for the ledger reader and desktop. On phones,
 # read each row vertically rather than putting Next behind two scroll areas.
@@ -73,7 +71,7 @@ def _reports(directory, now):
 
 def _evidence(run_report_path, *, reply_id=None, mail=None):
     """(plain words, Technical details) for the page: the plain progress first, the old ledger kept for checking."""
-    from .console_oversight import _target  # Use the same target without a registry import cycle.
+    from .console_oversight import _target
 
     target = _target(run_report_path)
     if target is None:
@@ -213,8 +211,6 @@ def _plain(rows, *, reply_id=None, mail=None):
 
 
 def serve(handler):
-    if handler.path.partition("?")[0] not in PATHS:
-        return False
     reply = _reply_to_review(handler.options.get("source"))
     from . import mail_coverage
     mail = mail_coverage.for_page(handler.options)
@@ -225,4 +221,3 @@ def serve(handler):
             % (esc(PURPOSE), plain, tech))
     handler._send(200, console_layout.start("Go-live", page_style=_STYLE, task=True) + body +
                   console_layout.run_details("<p>Progress is read when this page opens.</p>") + console_layout.END + "\n")
-    return True

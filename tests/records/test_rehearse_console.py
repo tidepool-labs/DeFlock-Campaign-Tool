@@ -217,8 +217,8 @@ class RehearseConsoleTests(unittest.TestCase):
                 finally:
                     self.sandbox = original
 
-    def test_nav_c1_every_nav_route_is_requested_after_the_fixed_nine(self):
-        """DFS1123-2312-15 C1: the page list is the fixed nine plus each nav route once, in a stable order.
+    def test_nav_c1_every_nav_route_is_requested_once(self):
+        """DFS1123-2312-15 C1: the page list has each nav route once, in a stable order.
 
         Fails if the driver goes back to the fixed list (/coverage, /facts, /changes never requested), if a nav
         route that is also fixed is requested twice, or if a pinned <h1> drifts from the page itself.
@@ -226,7 +226,6 @@ class RehearseConsoleTests(unittest.TestCase):
         nav = [path for _, path in console_pages.nav_links()]
         self.assertTrue({"/coverage", "/facts", "/asks", "/changes"} <= set(nav))
         pages = rehearse_console._pages()
-        self.assertEqual(pages[:len(rehearse_console._PAGES)], list(rehearse_console._PAGES))
         routes = [route for route, _ in pages]
         self.assertEqual(len(routes), len(set(routes)))
         self.assertTrue(set(nav) <= set(routes))

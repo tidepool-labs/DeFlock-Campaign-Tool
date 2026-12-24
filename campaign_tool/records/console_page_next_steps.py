@@ -4,8 +4,6 @@ Reads the approval queue; its forms post to the approval routes of admin_panel. 
 from . import approval_queue, console_layout
 from .outcomes.reading import esc
 
-PATHS = ("/next-steps",)
-NAV = None  # console_layout has it in the menu
 NEXT_SECTIONS = (("social", "next-social-post", "approved-to-publish"),
                  ("site", "next-site-update", "approved-to-publish"),
                  ("followup", "next-followup-probe", "approved-to-send"))
@@ -207,4 +205,3 @@ def _step_card(d, number, approved_word, token):
 def serve(handler):
     handler._send(200, render_next_steps({"queue": _load_queue(handler.options["source"])},
                                          csrf_token=handler.csrf_token()))
-    return True

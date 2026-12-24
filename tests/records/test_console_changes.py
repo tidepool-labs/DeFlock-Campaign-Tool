@@ -71,7 +71,7 @@ class Base(unittest.TestCase):
         pinner = snap.Pinner(str(self.root))
         pin = pinner.pin()
         handler = Handler(pin=pin, pinner=pinner, project=pin.path, run_id=pin.run_id)
-        self.assertTrue(page.serve(handler))
+        page.serve(handler)
         self.assertEqual(handler.sent[0][0], 200)
         return html.unescape(handler.sent[0][1])
 
@@ -264,7 +264,7 @@ class Plain(unittest.TestCase):
 class Registered(unittest.TestCase):
     def test_route_is_a_registered_get_page_with_a_nav_entry(self):
         self.assertIn(("Changes", "/changes"), console_pages.nav_links())
-        self.assertFalse(page.serve(Handler(path="/changes?x=1")))
+        self.assertIsNone(console_pages.find("/changes?x=1"))
 
     def test_a_late_email_already_filed_is_a_plain_line_not_a_red_alert(self):
         """AGE-3184 census of main af90c9b8 (12-17): What changed opened with a red alert, "Every email from an agency
@@ -283,7 +283,7 @@ class Registered(unittest.TestCase):
             with self.subTest(name), mock.patch.object(page, "build", return_value=(200, "<h1>What changed</h1>")), \
                     mock.patch.object(mail_coverage, "for_page", return_value=check):
                 handler = Handler()
-                self.assertTrue(page.serve(handler))
+                page.serve(handler)
                 body = handler.sent[0][1]
                 words = mail_coverage.words(check)
                 self.assertEqual(body.count(words), 1)
