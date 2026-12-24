@@ -31,52 +31,64 @@ def _names(receipt_id):
         "ocr_asset:" + receipt_id + ":" + name: name for name in NAMES}}
 
 
-def closure_artifacts(root, subject, page, receipt_id):
+def _checked_page(kind, subject, page):
     api = _api()
     api.checked_sha(subject)
     if type(page) is not int or page < 1:
-        raise api.ExtractionBindingError("ocr_closure_page_invalid")
+        raise api.ExtractionBindingError(kind + "_closure_page_invalid")
+    return api
+
+
+def _bounded(kind, artifacts, names):
+    """The (file name, bytes) pairs that ``names`` selects, within the size limits."""
+    files = [(name, artifacts[key]) for key, name in names.items()]
+    if (any(type(raw) is not bytes or len(raw) > MAX_FILE for _, raw in files)
+            or sum(len(raw) for _, raw in files) > MAX_TOTAL):
+        raise _api().ExtractionBindingError(kind + "_closure_resource_bound")
+    return files
+
+
+def _replay(load, files, place, scratch_root):
+    """``load`` (a public receipt verifier) over a disposable tree that holds only ``files``.
+
+    Only verified CAS bytes populate the tree. Receipt-selected paths/tools are never
+    opened; the original OCR tree is not consulted.
+    """
+    with tempfile.TemporaryDirectory(prefix="ocr-cas-verify-", dir=scratch_root) as tmp:
+        directory = Path(tmp) / place
+        directory.mkdir(mode=0o700, parents=True)
+        for name, raw in files:
+            target = directory / name
+            target.write_bytes(raw)
+            target.chmod(0o400)
+        return load(Path(tmp))
+
+
+def closure_artifacts(root, subject, page, receipt_id):
+    api = _checked_page("ocr", subject, page)
     directory = api.private_dir(Path(root) / subject / f"page-{page:06d}" / receipt_id)
     names = _names(receipt_id)
     if {entry.name for entry in directory.iterdir()} != set(names.values()):
         raise api.ExtractionBindingError("ocr_closure_source_asset_set")
     artifacts = {key: api.read_file(directory / name, MAX_FILE) for key, name in names.items()}
-    if sum(map(len, artifacts.values())) > MAX_TOTAL:
-        raise api.ExtractionBindingError("ocr_closure_resource_bound")
-    # Verify the bounded snapshot rather than reopening mutable source files.
+    # Bound and verify the snapshot rather than reopening mutable source files.
     load_cas_page(artifacts, subject, page, receipt_id)
-
     return artifacts
 
 
 def load_cas_page(artifacts, subject, page, receipt_id, *, scratch_root=None):
-    api = _api()
-    api.checked_sha(subject)
-    if type(page) is not int or page < 1:
-        raise api.ExtractionBindingError("ocr_closure_page_invalid")
+    api = _checked_page("ocr", subject, page)
     names = _names(receipt_id)
     if type(artifacts) is not dict or not set(names) <= set(artifacts):
         raise api.ExtractionBindingError("ocr_closure_incomplete")
-    selected = {key: artifacts[key] for key in names}
-    if (any(type(raw) is not bytes or len(raw) > MAX_FILE for raw in selected.values())
-            or sum(map(len, selected.values())) > MAX_TOTAL):
-        raise api.ExtractionBindingError("ocr_closure_resource_bound")
-    receipt = api.decode(selected["ocr_receipt:" + receipt_id])
-    api.decode(selected["ocr_asset:" + receipt_id + ":manifest.json"])
+    files = _bounded("ocr", artifacts, names)
+    receipt = api.decode(artifacts["ocr_receipt:" + receipt_id])
+    api.decode(artifacts["ocr_asset:" + receipt_id + ":manifest.json"])
     identity = receipt.get("identity") if isinstance(receipt, dict) else None
     if not isinstance(identity, dict) or identity.get("source_sha256") != subject:
         raise api.ExtractionBindingError("ocr_closure_source_mismatch")
-    # Only verified CAS bytes populate this disposable tree. Receipt-selected
-    # paths/tools are never opened; the original OCR tree is not consulted.
-    with tempfile.TemporaryDirectory(prefix="ocr-cas-verify-", dir=scratch_root) as tmp:
-        root = Path(tmp)
-        directory = root / subject / f"page-{page:06d}" / receipt_id
-        directory.mkdir(mode=0o700, parents=True)
-        for key, name in names.items():
-            target = directory / name
-            target.write_bytes(selected[key])
-            target.chmod(0o400)
-        return ocr.load_page_receipt(root, subject, page, receipt_id)
+    return _replay(lambda root: ocr.load_page_receipt(root, subject, page, receipt_id),
+                   files, f"{subject}/page-{page:06d}/{receipt_id}", scratch_root)
 
 
 # --- local-vision-1 fallback receipts (extract.vision) ------------------------------
@@ -104,10 +116,7 @@ def _vision_names(artifacts, receipt_id):
 
 
 def vision_closure_artifacts(root, subject, page, receipt_id):
-    api = _api()
-    api.checked_sha(subject)
-    if type(page) is not int or page < 1:
-        raise api.ExtractionBindingError("vision_closure_page_invalid")
+    api = _checked_page("vision", subject, page)
     api.checked_sha(receipt_id)
     directory = api.private_dir(Path(root) / "vision" / subject / f"page-{page:06d}" / receipt_id)
     present = {entry.name for entry in directory.iterdir()}
@@ -116,18 +125,13 @@ def vision_closure_artifacts(root, subject, page, receipt_id):
     names = {"vision_receipt:" + receipt_id: "receipt.json", **{
         "vision_asset:" + receipt_id + ":" + name: name for name in sorted(present - {"receipt.json"})}}
     artifacts = {key: api.read_file(directory / name, MAX_FILE) for key, name in names.items()}
-    if sum(map(len, artifacts.values())) > MAX_TOTAL:
-        raise api.ExtractionBindingError("vision_closure_resource_bound")
     load_cas_vision(artifacts, subject, page, receipt_id)
     return artifacts
 
 
 def load_cas_vision(artifacts, subject, page, receipt_id, *, scratch_root=None):
     """Verified ``vision.load_vision_receipt`` over CAS bytes only (never the original tree)."""
-    api = _api()
-    api.checked_sha(subject)
-    if type(page) is not int or page < 1:
-        raise api.ExtractionBindingError("vision_closure_page_invalid")
+    api = _checked_page("vision", subject, page)
     if type(artifacts) is not dict:
         raise api.ExtractionBindingError("vision_closure_incomplete")
     names = _vision_names(artifacts, receipt_id)
@@ -135,16 +139,5 @@ def load_cas_vision(artifacts, subject, page, receipt_id, *, scratch_root=None):
             or "vision_asset:" + receipt_id + ":manifest.json" not in artifacts
             or any(name not in VISION_NAMES + ("receipt.json",) for name in names.values())):
         raise api.ExtractionBindingError("vision_closure_incomplete")
-    selected = {key: artifacts[key] for key in names}
-    if (any(type(raw) is not bytes or len(raw) > MAX_FILE for raw in selected.values())
-            or sum(map(len, selected.values())) > MAX_TOTAL):
-        raise api.ExtractionBindingError("vision_closure_resource_bound")
-    with tempfile.TemporaryDirectory(prefix="vision-cas-verify-", dir=scratch_root) as tmp:
-        root = Path(tmp)
-        directory = root / "vision" / subject / f"page-{page:06d}" / receipt_id
-        directory.mkdir(mode=0o700, parents=True)
-        for key, name in names.items():
-            target = directory / name
-            target.write_bytes(selected[key])
-            target.chmod(0o400)
-        return vision.load_vision_receipt(root, subject, page, receipt_id)
+    return _replay(lambda root: vision.load_vision_receipt(root, subject, page, receipt_id),
+                   _bounded("vision", artifacts, names), f"vision/{subject}/page-{page:06d}/{receipt_id}", scratch_root)

@@ -249,6 +249,36 @@ class VisionFallbackTests(unittest.TestCase):
             with self.subTest(changed=key), self.assertRaises((ValueError, OSError)):
                 ocr_closure.load_cas_vision(dict(artifacts, **{key: artifacts[key] + b" "}),
                                             result["original_sha256"], 2, entry["receipt_id"])
+        rid, subject = entry["receipt_id"], result["original_sha256"]
+        receipt, asset = "vision_receipt:" + rid, "vision_asset:" + rid + ":"
+        no_manifest = {k: v for k, v in artifacts.items() if k != asset + "manifest.json"}
+        no_receipt = {k: v for k, v in artifacts.items() if k != receipt}
+        # (word, artifacts, subject, page, receipt id): most also carry a fault that is checked after theirs.
+        for word, given, *place in (
+                ("invalid_hash", artifacts, "x", 0, rid), ("vision_closure_page_invalid", list(artifacts), subject, 0, "x"),
+                ("vision_closure_incomplete", list(artifacts), subject, 2, "x"), ("invalid_hash", {}, subject, 2, "x"),
+                ("vision_closure_incomplete", dict(no_manifest, **{receipt: "text"}), subject, 2, rid),
+                ("vision_closure_incomplete", no_receipt, subject, 2, rid),
+                ("vision_closure_incomplete", dict(artifacts, **{asset + "notes.txt": "text"}), subject, 2, rid),
+                ("vision_closure_resource_bound", dict(artifacts, **{asset + "page.png": "text"}), "a" * 64, 2, rid),
+                ("vision_receipt_identity_mismatch", artifacts, "a" * 64, 2, rid),
+                ("existing_vision_artifact_mismatch", dict(artifacts, **{asset + "page.png": b"x"}), subject, 2, rid)):
+            with self.subTest(word=word, place=place), self.assertRaisesRegex(ValueError, "^" + word + "$"):
+                ocr_closure.load_cas_vision(given, *place)
+        with mock.patch.object(ocr_closure, "MAX_TOTAL", sum(map(len, artifacts.values())) - 1), \
+                self.assertRaisesRegex(ValueError, "^vision_closure_resource_bound$"):
+            ocr_closure.vision_closure_artifacts(self.ocr_root, subject, 2, rid)
+        for word, *place in (("vision_closure_page_invalid", subject, 0, rid), ("invalid_hash", subject, 2, "x")):
+            with self.subTest(word=word), self.assertRaisesRegex(ValueError, "^" + word + "$"):
+                ocr_closure.vision_closure_artifacts(self.ocr_root, *place)
+        folder = self.vision_dir(result)
+        (folder / "notes.txt").write_text("unexpected")
+        with self.assertRaisesRegex(ValueError, "^vision_closure_source_asset_set$"):
+            ocr_closure.vision_closure_artifacts(self.ocr_root, subject, 2, rid)
+        (folder / "notes.txt").unlink()
+        (folder / "manifest.json").unlink()
+        with self.assertRaisesRegex(ValueError, "^vision_closure_source_asset_set$"):
+            ocr_closure.vision_closure_artifacts(self.ocr_root, subject, 2, rid)
         self.assertTrue(ocr_closure.vision_artifact_name("vision_asset:" + "a" * 64 + ":sidecar.txt"))
         self.assertFalse(ocr_closure.vision_artifact_name("vision_asset:" + "a" * 64 + ":confidence.tsv"))
 
