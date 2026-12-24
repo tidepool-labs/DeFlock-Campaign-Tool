@@ -1,7 +1,7 @@
 # Engine switch check, schedule, and what a save leaves in the ledger
 
-The runner that this page was written for (`python -m campaign_tool.records.runner`) is gone. `records run` does the daily
-run, `records adopt-mail` saves mail ([RECORDS-MAIL-ADOPTION.md](RECORDS-MAIL-ADOPTION.md)).
+The runner that this page was written for (`python -m campaign_tool.records.runner`) is gone. `campaign_tool.records.run_orchestrator`
+does the daily run, started by `run-records.sh`; `records adopt-mail` saves mail ([RECORDS-MAIL-ADOPTION.md](RECORDS-MAIL-ADOPTION.md)).
 
 ## Pre-switch dependency, stage-flag and form check
 
