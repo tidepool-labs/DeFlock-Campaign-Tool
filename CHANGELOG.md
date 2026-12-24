@@ -7,6 +7,8 @@
 - The console's System health and Oversight pages judge the update schedule from the same host
   snapshot and timer calendar as the health check. They no longer report a planned update as not
   started when it ran. The console unit carries the calendar; render and install it again.
+- The console finds each page in one table, `campaign_tool/records/console_pages.py`; no page, address or answer changes.
+  The anonymous sweep `console_edge_smoke` now asks for every address of the console, not only for some of them.
 - Every reader of a run report (console, health check, message, go-live rows, tools) also takes one with six stages: sync,
   adoption, portal, extract, outputs, notify. The run still writes eight, and any other list is refused as before.
 - The daily run makes no catalog cards any more; cards, receipts and rows that exist stay and are backed up. `--catalog-new-adoptions`

@@ -12,8 +12,6 @@ from .outcomes import comparison as cmp
 from .outcomes.reading import esc
 from .outcomes.response_items import MAX_OUTPUT_BYTES
 
-PATHS = ("/comparison",)
-NAV = ("Policy comparison", 20)
 STATUSES = ("meets", "gap", "unknown")
 NO_INPUT = "No reviewed comparison input is installed; every row is unknown"
 REVIEW = "needs attorney review; not a legal conclusion"
@@ -358,7 +356,7 @@ def render(loaded, agency=None, status=None, names=None):
     """names: console_page_facts.agency_names(), so each agency reads by its own name; None or {} keeps the key
     read as words (the agency key itself stays in the filter links)."""
     from .console_page_facts import agency_name  # imported here: console_page_facts reaches console_export
-    out = [console_layout.start("Policy comparison", NAV[0], task=True, page_style=STYLE), "<h1>Policy comparison</h1>",
+    out = [console_layout.start("Policy comparison", "Policy comparison", task=True, page_style=STYLE), "<h1>Policy comparison</h1>",
            '<p class="purpose">%s</p>' % esc(PURPOSE)]
     if loaded["state"] != "ok":
         sentence = ("The policy comparison has not been made for this records update yet." if loaded["code"] == "missing"
@@ -425,8 +423,6 @@ def render(loaded, agency=None, status=None, names=None):
 
 
 def serve(handler):
-    if handler.path.partition("?")[0] != "/comparison":
-        return False
     filters = parse_filters(handler.path)
     loaded = None if filters is None else load_comparison(handler.options["project"], handler.options["run_id"])
     if filters is None or (loaded["state"] == "ok" and filters[0] is not None
@@ -444,4 +440,3 @@ def serve(handler):
             for e in (e for r in loaded["report"]["rows"] for e in r["evidence"]):
                 e["begins"] = begins.get((e["source_id"].removeprefix("sha256:"), e["locator"]))
         handler._send(200, render(loaded, *filters, names=agency_names(*run)))
-    return True

@@ -1,8 +1,5 @@
 """Loopback packet decisions only: no site-change writer, switch changes or transport."""
 import hmac
-import urllib.parse
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from . import console_journal, public_packets as pp
 from .console_snapshot import SnapshotSource
@@ -28,21 +25,12 @@ def _count(n, one, many=None):
     return "%d %s" % (n, one if n == 1 else (many or one + "s"))
 
 
-def _day(value):
-    """An ISO time as a Pacific calendar day ("Dec 10"); None when it is not a time."""
-    try:
-        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return None if moment.tzinfo is None else console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")), year=False)
-
-
 def _ends(row):
     """The signing deadline, from the hours left (newer rows) or the end time (older ones)."""
     hours = row.get("hours_to_expiry")
     if type(hours) is int:
         return "sign today" if hours < 24 else "sign within " + _count(hours // 24, "day")
-    day = _day(row.get("expires_at"))
+    day = console_layout.pacific_day(row.get("expires_at"), year=False)
     return "sign by " + day if day else ""
 
 
@@ -132,7 +120,7 @@ def _packet(row, number, token, source, names=None, signed_line='You signed this
     what = kind + (" about " + agency_name(row['agency_key'], names) if row.get('agency_key') else "")
     if row.get('request_id'):
         what += ", request " + str(row['request_id'])
-    proposed = _day(row.get('proposed_at'))
+    proposed = console_layout.pacific_day(row.get('proposed_at'), year=False)
     when = "; ".join(bit for bit in ("proposed " + proposed if proposed else "",
                                      _ends(row) if row['status'] == 'proposed' else "") if bit)
     when = when[:1].upper() + when[1:] + "." if when else ""
@@ -196,9 +184,6 @@ def _names(options):
 
 
 def serve(handler):
-    path = urllib.parse.urlsplit(handler.path)
-    if path.path != '/packets' or path.query:
-        return False
     try:
         options = handler.options
         page = render(handler.csrf_token(), options['source'], _names(options))
@@ -209,7 +194,6 @@ def serve(handler):
                       + console_layout.END + '\n')
     else:
         handler._send(200, page)
-    return True
 
 
 def post(handler):

@@ -52,7 +52,8 @@ class Handler:
 
 def get(source, path="/drafts"):
     handler = Handler(path, source)
-    assert drafts.serve(handler) is True and handler.sent is not None
+    drafts.serve(handler)
+    assert handler.sent is not None
     return handler.sent
 
 

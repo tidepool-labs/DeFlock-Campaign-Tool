@@ -24,7 +24,7 @@ class ProposalNavigation(unittest.TestCase):
     def page(self, agency=None):
         handler = Mock(path='/documents' + ('?agency=' + agency if agency else ''),
                        options={'project': self.project, 'run_id': RUN})
-        self.assertTrue(console_documents.serve(handler))
+        console_documents.serve(handler)
         handler._fail.assert_not_called()
         handler._send.assert_called_once()
         status, html = handler._send.call_args.args

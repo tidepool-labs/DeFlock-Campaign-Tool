@@ -12,8 +12,6 @@ import urllib.parse
 from . import analysis_config as ac, console_findings as cf, console_layout
 from .outcomes.reading import esc
 
-PATHS = ("/findings",)
-NAV = ("Findings", 50)
 CLAIM_CHARS, MAX_FACTS = 200, 20
 # AGE-3184 live census 12-18: rows ended "review required; not publishable" (also under rejected and on-hold findings,
 # which need no review) and "review complete; publication is a separate approval". Plain sentences; the review state
@@ -238,8 +236,7 @@ def serve(handler):
             if name != "state" or selected_state not in STATES:
                 raise ValueError("invalid finding state filter")
     except ValueError:
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     root = getattr(handler.server, "analysis_root", None)
     held, pending_ok = frozenset(), True
     if root is not None and handler.server.decisions_dir is not None:
@@ -255,4 +252,3 @@ def serve(handler):
         body = render_body({"state": "unavailable", "code": "finding_rows_invalid"})
     handler._send(200, console_layout.start("All findings", "Findings", task=True, page_style=STYLE) + body +
                   console_layout.END + "\n")
-    return True

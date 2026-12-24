@@ -280,11 +280,9 @@ def _page(title, body):
 
 
 def serve(handler):
-    parts = urllib.parse.urlsplit(handler.path)
-    if parts.path != "/manual-event":
-        return False
+    query = urllib.parse.urlsplit(handler.path).query
     try:
-        args = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+        args = urllib.parse.parse_qs(query, keep_blank_values=True)
         _require(set(args) == {"agency", "request"} and all(len(v) == 1 for v in args.values()))
         agency, request = args["agency"][0], args["request"][0]
         options = handler.options
@@ -298,7 +296,6 @@ def serve(handler):
         handler._fail(error.status)
     except (OSError, ValueError, aq.ApprovalQueueError):
         handler._fail(503)
-    return True
 
 
 def post(handler, fields):

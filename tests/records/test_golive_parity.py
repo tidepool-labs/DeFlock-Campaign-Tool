@@ -35,7 +35,7 @@ def render_page(rows):
     with mock.patch.object(console_page_golive, "_reports", return_value=[]), \
             mock.patch.object(golive_evidence, "load", return_value=[]), \
             mock.patch.object(golive_ledger, "build", return_value=rows):
-        assert console_page_golive.serve(handler)
+        console_page_golive.serve(handler)
     assert sent[0][0] == 200
     return sent[0][1]
 

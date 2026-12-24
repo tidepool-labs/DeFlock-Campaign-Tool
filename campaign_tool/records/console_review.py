@@ -495,7 +495,7 @@ def saved_status(row, status):
         return status
     if note.startswith("not applied"):
         return status + esc(" " + console_layout.not_used(note))
-    from .console_page_approve import _saved  # lazy: Home builds the nav at import
+    from .console_page_approve import _saved
     if _saved(row):
         return esc(APPROVED_WAITING)
     return status + esc(" " + SAVED_WAITING)
@@ -1157,14 +1157,10 @@ def navigation(row, rows):
 def serve(handler):
     from . import admin_panel as ap
 
-    path, _, query = handler.path.partition("?")
-    if path != "/review":
-        return False
-    args = urllib.parse.parse_qs(query, keep_blank_values=True)
+    args = urllib.parse.parse_qs(handler.path.partition("?")[2], keep_blank_values=True)
     ids, choices = args.get("id", []), args.get("choice", [])
     if not set(args) <= {"id", "choice"} or len(ids) != 1 or len(choices) > 1 or not ap.DRAFT_ID.fullmatch(ids[0]):
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     return _show(handler, ids[0], 200, None, choices[0] if choices else None)
 
 

@@ -10,8 +10,6 @@ from .console_page_golive import NAMES
 from .console_page_runs import UNAVAILABLE
 from .outcomes.reading import esc
 
-PATHS = ("/stages",)
-NAV = None
 COLUMNS = (
     ("stage", "Stage"), ("name", "Name"), ("state", "State"),
     ("last_proven_run", "Last proven run"), ("runs_since_last_proof", "Runs since proof"),
@@ -54,7 +52,7 @@ def _table(rows):
 
 
 def _evidence(run_report_path, since_values):
-    from .console_oversight import _target  # same resolution as load_history; defer until after registry import
+    from .console_oversight import _target  # same resolution as load_history
 
     target = _target(run_report_path)
     if target is None:
@@ -178,14 +176,10 @@ def _plain(rows, problem, when=None):
 
 
 def serve(handler):
-    path, _, query = handler.path.partition("?")
-    if path not in PATHS:
-        return False
-    since = parse_qs(query, keep_blank_values=True).get("since", ())
+    since = parse_qs(handler.path.partition("?")[2], keep_blank_values=True).get("since", ())
     rows, tech, problem, when = _evidence(handler.options.get("run_report_path"), since)
     body = ('<h1>Go-live stages</h1><p class="purpose">%s</p>%s<p><a href="/golive">All go-live progress</a></p>'
             '<details class="tech"><summary>Technical details</summary>%s</details>'
             % (esc(PURPOSE), _plain(rows, problem, when), INTRO + tech))
     handler._send(200, console_layout.start("Go-live stages", page_style=STYLE, task=True) + body +
                   console_layout.run_details("<p>Proof is read when this page opens.</p>") + console_layout.END + "\n")
-    return True
