@@ -624,21 +624,51 @@ def _page_selectors(pages, fidelity_holds) -> tuple[tuple[int, ...] | None, froz
 
 
 def page_identity(page_dir: Path, identity: dict) -> dict:
-    """The receipt identity that serves this page: ``identity`` itself, or its OCR successor.
+    """The receipt identity that serves this page: ``identity`` itself, or its last successor.
 
     Receipts published before unresolved X6 pages were OCRed are blocked
     ``page_eligibility_unresolved`` markers with no OCR output, and they are immutable. For such a
     page the OCR receipt is published under a derived attempt id, and the newer receipt supersedes
-    the marker in ``current.json``. Reads only the receipt published under ``identity``.
+    the marker in ``current.json``. A ``page_writer_failed`` receipt, the original or that OCR
+    successor, gets one successor the same way, so a page blocked before ``_page_pdf`` could write
+    it is tried again. Each step is taken once and reads only the receipt of the identity before it.
     """
+    for reason, prefix in (("page_eligibility_unresolved", "x6-ocr-"), ("page_writer_failed", "writer-2-")):
+        try:
+            published = json.loads(_read(page_dir / _hash(_json(identity)) / "receipt.json", 1024 * 1024))
+        except FileNotFoundError:
+            break
+        if (isinstance(published, dict) and published.get("status") == "blocked"
+                and published.get("blocked_reason") == reason):
+            identity = {**identity, "attempt_id": prefix + _hash(_json(identity))[:24]}
+    return identity
+
+
+def _page_pdf(reader, raw: bytes, number: int) -> bytes:
+    """One-page PDF of page ``number``, for rasterizing.
+
+    pypdf also tries to decrypt what an encrypted PDF stores in the clear: a signature's
+    ``/Contents`` and a metadata stream under the Identity crypt filter. Neither is drawn, so a
+    page of an encrypted PDF that fails to copy is copied again without ``/V`` and ``/Metadata``.
+    """
+    from pypdf import PdfReader, PdfWriter
+
+    def copy(source, **options) -> bytes:
+        writer = PdfWriter()
+        writer.add_page(source.pages[number - 1], **options)
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        return buffer.getvalue()
+
     try:
-        published = json.loads(_read(page_dir / _hash(_json(identity)) / "receipt.json", 1024 * 1024))
-    except FileNotFoundError:
-        return identity
-    if (not isinstance(published, dict) or published.get("status") != "blocked"
-            or published.get("blocked_reason") != "page_eligibility_unresolved"):
-        return identity
-    return {**identity, "attempt_id": "x6-ocr-" + _hash(_json(identity))[:24]}
+        return copy(reader)
+    except Exception:
+        if not reader.is_encrypted:
+            raise
+    # A fresh reader: the failed copy leaves half-decrypted objects behind.
+    again = PdfReader(io.BytesIO(raw), strict=False)
+    again.decrypt("")
+    return copy(again, excluded_keys=["/V", "/Metadata"])
 
 
 def extract_image_only_pages(
@@ -681,7 +711,7 @@ def extract_image_only_pages(
     raw = _read(Path(intake_root) / "blobs" / source_sha256)
     if _hash(raw) != source_sha256:
         raise ValueError("preserved_blob_hash_mismatch")
-    from pypdf import PdfReader, PdfWriter
+    from pypdf import PdfReader
     reader = PdfReader(io.BytesIO(raw), strict=False)
     if reader.is_encrypted and not reader.decrypt(""):
         raise ValueError("encrypted_pdf_requires_user_password")
@@ -749,13 +779,10 @@ def extract_image_only_pages(
                             raise PageFailure("page_raster_bound")
                         page_pdf = temporary / "page.pdf"
                         try:
-                            writer = PdfWriter()
-                            writer.add_page(reader.pages[number - 1])
-                            buffer = io.BytesIO()
-                            writer.write(buffer)
+                            one_page = _page_pdf(reader, raw, number)
                         except Exception as error:
                             raise PageFailure("page_writer_failed") from error
-                        _write_new(page_pdf, buffer.getvalue())
+                        _write_new(page_pdf, one_page)
                         artifacts["page.pdf"] = _hash(_read(page_pdf))
                         _run(runner, [tool_paths["pdftoppm"], "-f", "1", "-l", "1", "-singlefile",
                                       "-r", str(RASTER_DPI), "-png", str(page_pdf),

@@ -138,7 +138,7 @@ MODULE_FUNCTIONS = {
     'records.agency_policy_matrix': ('main', '_write_new'),  # one new 0600 --out TSV (O_EXCL, no symlink); empty verdict columns; sends and publishes nothing
     'records.extract.ocr': (
         '_hold', '_index', '_link_new', '_page_lock', '_prune_unrecorded', '_publish_blocked_disposition',
-        '_reconcile_page', '_write_new', 'extract_image_only_pages'
+        '_page_pdf.copy', '_reconcile_page', '_write_new', 'extract_image_only_pages'
     ),
     'records.extract.vision': ('run_fallback',),
     'records.extraction_ledger': ('store_blob',),

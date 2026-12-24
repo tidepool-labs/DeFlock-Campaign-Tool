@@ -317,6 +317,55 @@ class OCRTests(unittest.TestCase):
         self.assertEqual(receipts[1]["status"], "visual_check_queued")
         self.assertEqual(len(calls), 2)
 
+    def test_encrypted_page_is_copied_again_without_signature_and_metadata(self):
+        writer = PdfWriter()
+        writer.add_blank_page(width=72, height=72)
+        writer.encrypt("", algorithm="RC4-128")
+        stream = io.BytesIO()
+        writer.write(stream)
+        self.raw = stream.getvalue()
+        self.sha = hashlib.sha256(self.raw).hexdigest()
+        (self.root / "blobs" / self.sha).write_bytes(self.raw)
+        real_add = PdfWriter.add_page
+        excluded = []
+        def add_page(target, page, excluded_keys=()):
+            excluded.append(list(excluded_keys))
+            if not excluded_keys:
+                raise ValueError("Data must be padded to 16 byte boundary in CBC mode")
+            return real_add(target, page, excluded_keys=excluded_keys)
+        with patch.object(PdfWriter, "add_page", add_page):
+            receipt = self.call(FakeRunner(), pages=(1,))[0]
+        self.assertEqual(excluded, [[], ["/V", "/Metadata"]])
+        self.assertEqual(receipt["status"], "visual_check_queued")
+        self.assertEqual(len(PdfReader(self.final(receipt) / "page.pdf").pages), 1)
+
+    def test_writer_failure_gets_one_successor_attempt(self):
+        with patch.object(PdfWriter, "add_page", side_effect=ValueError("synthetic writer failure")):
+            blocked = self.call(FakeRunner(), pages=(1,))[0]
+            again = self.call(FakeRunner(), pages=(1,))[0]
+            self.assertEqual(self.call(FakeRunner(), pages=(1,)), [again])
+        self.assertEqual([r["blocked_reason"] for r in (blocked, again)], ["page_writer_failed"] * 2)
+        self.assertNotEqual(blocked["receipt_id"], again["receipt_id"])
+        self.assertTrue(again["identity"]["attempt_id"].startswith("writer-2-"))
+        current = json.loads((self.output / self.sha / "page-000001" / "current.json").read_text())
+        self.assertEqual(current["receipt_id"], again["receipt_id"])
+
+    def test_writer_failure_of_an_ocr_successor_gets_one_more_attempt(self):
+        page_dir = self.root / "page"
+        def publish(identity, reason):
+            target = page_dir / ocr._hash(ocr._json(identity))
+            target.mkdir(parents=True)
+            (target / "receipt.json").write_text(json.dumps({"status": "blocked", "blocked_reason": reason}))
+        original = {"attempt_id": "first"}
+        publish(original, "page_eligibility_unresolved")
+        successor = ocr.page_identity(page_dir, original)
+        publish(successor, "page_writer_failed")
+        retry = ocr.page_identity(page_dir, original)
+        self.assertTrue(retry["attempt_id"].startswith("writer-2-"))
+        self.assertNotEqual(retry, successor)
+        publish(retry, "page_writer_failed")
+        self.assertEqual(ocr.page_identity(page_dir, original), retry)
+
     def test_cleanup_failure_is_persisted_and_next_page_continues(self):
         real_publish = ocr._publish_directory
         real_cleanup = ocr.shutil.rmtree
