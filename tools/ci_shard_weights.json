@@ -589,7 +589,6 @@
   "tests.records.test_rehearse_adoption": 37,
   "tests.records.test_rehearse_comparison": 49,
   "tests.records.test_rehearse_console": 12,
-  "tests.records.test_rehearse_digest_gates": 1,
   "tests.records.test_rehearse_engine_switch": 1,
   "tests.records.test_rehearse_export": 1,
   "tests.records.test_rehearse_extract": 14,
