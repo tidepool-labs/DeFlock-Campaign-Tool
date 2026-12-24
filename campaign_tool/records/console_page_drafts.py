@@ -9,7 +9,8 @@ import urllib.parse
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, console_layout, draft_templates, letter_send, mail_send
+from . import approval_queue, console_layout, draft_templates, letter_send, mail_drafts, mail_send
+from .console_snapshot import deliveries
 from .outcomes.reading import esc
 
 STATES = ("pending", "approved", "rejected", "superseded", "sent")  # the last two: reserved, shown only when supplied
@@ -60,41 +61,21 @@ def _said(row):
 
 
 # AGE-3184 live 12-18 13:2x (after G sent Paso Robles and Santa Maria from his mail at 13:05): their rows here read
-# "Approved" while each letter's own page opened with "Already sent from your mail." An approved row now says what
-# the letter page says, through the same check (console_review.delivery_context) on the same send history.
-SENT_WORDS = {"sent": "Sent", "mail": "Sent from your mail"}
+# "Approved" while each letter's own page opened with "Already sent from your mail." An approved row now says so too.
+SENT_WORDS = {"here": "Sent", "mail": "Sent from your mail"}
 
 
 def _mark_sent(rows, source):
     """Set row["sent"] on each approved row whose letter page starts "Already sent" (from here or from G's mail).
     History this page cannot read, or a source without it, leaves every row's words as they were: an unread history
     must never read as sent, nor as not sent."""
-    from . import console_review, mail_drafts, mail_send  # lazy
-    if not (hasattr(source, "send_results") and hasattr(source, "mail_drafts")):
-        return rows
+    approved = [row for row in rows if row["state"] == "approved"]
     try:
-        results, placements = source.send_results(), source.mail_drafts()
-    except (mail_drafts.MailDraftError, mail_send.MailSendError, OSError, ValueError, KeyError, TypeError):
+        sent = [mail.sent for mail in deliveries(source, approved)]
+    except (mail_drafts.MailDraftError, mail_send.MailSendError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return rows
-
-    class Read:  # one read of each history for every row, as console_review.waiting_in_drafts does
-        def send_results(self):
-            return results
-
-        def mail_drafts(self):
-            return placements
-
-    try:
-        said = {row["id"]: console_review.delivery_context(Read(), row)[1]
-                for row in rows if row["state"] == "approved"}
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return rows
-    for row in rows:
-        text = said.get(row["id"]) or ""
-        if text.startswith(console_review.SENT_FROM_MAIL):
-            row["sent"] = SENT_WORDS["mail"]
-        elif text.startswith(console_review.SENT_HERE):
-            row["sent"] = SENT_WORDS["sent"]
+    for row, how in zip(approved, sent):
+        row["sent"] = SENT_WORDS.get(how)
     return rows
 
 
