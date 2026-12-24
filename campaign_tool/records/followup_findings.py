@@ -13,6 +13,7 @@ import collections
 import hashlib
 import json
 import re
+from operator import call
 
 from . import analysis_config as ac, finding_review as fr, followup_state as fs
 from .outcomes import received_items
@@ -78,7 +79,7 @@ def _descriptor(agency_key, row, received):
                 item_ids=sorted({i["item_id"] for i in items if isinstance(i.get("item_id"), str)}), valid=True)
 
 
-def load_reviewed_contradictions(project, run_id, analysis_root):
+def load_reviewed_contradictions(project, run_id, analysis_root, ask=call):
     """-> descriptors of every currently approved, unheld contradiction finding (valid or not), read fresh each call.
 
     `valid` False means the finding is approved but its citation or request mapping is not usable; such a descriptor
@@ -89,7 +90,7 @@ def load_reviewed_contradictions(project, run_id, analysis_root):
         root = fr._admit(analysis_root)
         project = received_items._safe_dir(project)
         try:
-            report = fs._read(project / "run-outputs" / run_id / "outcomes" / "received-items.json")
+            report = ask(fs._read, project / "run-outputs" / run_id / "outcomes" / "received-items.json")
         except FileNotFoundError:
             received = []
         else:

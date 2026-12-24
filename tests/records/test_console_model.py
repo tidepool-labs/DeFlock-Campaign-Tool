@@ -8,6 +8,7 @@ import time
 from tests.records.reviewed_mail import reviewed_mail
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from campaign_tool.records import approval_queue as aq
 from campaign_tool.records import console_cited_pages as cp, console_export, console_snapshot, mail_drafts, mail_send, public_packets as pp
@@ -86,6 +87,37 @@ class LiveBase(ModelBase):
 
 
 class LiveModel(LiveBase):
+    def test_the_queue_file_is_read_once_for_all_letters(self):
+        real, reads = os.open, []
+
+        def opened(path, *args, **kwargs):
+            reads.append(os.path.basename(path))
+            return real(path, *args, **kwargs)
+
+        def count(make):
+            reads.clear()
+            with mock.patch.object(os, "open", opened):
+                made = make()
+            return made, reads.count("queue.jsonl")
+        choices = [{"request_id": "req-a", "agency_id": "caltrans"}, {"request_id": "req-b", "agency_id": "caltrans"}]
+
+        def tie(n):
+            aq.add_draft(self.live, item_id=f"{n:064x}", kind="message_link", agency_id="caltrans", request_id="req-1",
+                         body="Which request?", evidence={"candidates": choices}, source_run_id=RUN)
+        tie(10)
+        _, before = count(self.export)
+        for n in (11, 12, 13):
+            tie(n)
+        aq.edit(self.live, self.pending_id, "editor", "Another text.")
+        model, reads_for_the_letters = count(lambda: console_export._model_queue(str(self.live), 0))
+        self.assertEqual((len(model["rows"]), len(model["link_payloads"]), reads_for_the_letters), (6, 4, 1))
+        self.assertEqual(count(self.export)[1], before)  # the other files of the export read it as often for six as for three
+        self.assertEqual(model["history"], {r["id"]: aq.history(self.live, r["id"]) for r in model["rows"]})
+        self.assertEqual(model["payloads"], {self.pending_id: aq.approval_payload(self.live, self.pending_id).decode()})
+        for ident, found in model["link_payloads"].items():
+            self.assertEqual(found, {c["request_id"]: aq.approval_payload(self.live, ident, choice=c["request_id"]).decode()
+                                     for c in choices})
+
     def test_rows_and_payloads_are_live_signed_and_bound_to_the_live_project(self):
         pid = aq._project_id(self.live)
         before = tree_state(self.live)

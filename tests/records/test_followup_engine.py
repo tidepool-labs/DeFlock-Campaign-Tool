@@ -3,13 +3,14 @@ import contextlib
 import csv
 import io
 import json
+import os
 from datetime import datetime, timezone
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, case_builder, console_home
-from campaign_tool.records import draft_templates, followup_clock as fc, followup_engine as fe
+from campaign_tool.records import draft_templates, followup_advisories, followup_clock as fc, followup_engine as fe, followup_route as fr
 from campaign_tool.records import mail_drafts as md
-from campaign_tool.records.outcomes import timeline
+from campaign_tool.records.outcomes import response_items, timeline
 from tests.records.test_case_builder import DAY, ask, items, request
 from tests.records.test_mail_drafts import Base, DOC, EML, received_items
 
@@ -302,6 +303,29 @@ class EngineTests(Base):
         self.assertEqual(fe.run(self.project, "r5", apply=True)["queued"], 1)
         self.assertEqual(len(self.queued()), 4)
 
+    def test_a_letter_that_another_run_queued_meanwhile_is_a_duplicate(self):
+        """Right after this run has read the queue, and right before it adds; with the same and with other evidence."""
+        self.build_ledger()
+        self.settings()
+        for number, (where, name) in enumerate(((fr, "same_run_denials"), (case_builder, "build"), (aq, "add_draft"))):
+            for limits in ([], ["another run said more"]):
+                with self.subTest(name, limits=limits):
+                    self.fixture()
+                    (self.project / "approvals/queue.jsonl").unlink(missing_ok=True)
+                    real, seen = getattr(where, name), []
+
+                    def between(*args, **kwargs):
+                        if not seen:
+                            seen.append(1)
+                            with mock.patch.object(followup_advisories, "notes", return_value=limits):
+                                seen.append(fe.run(self.project, "r1", apply=True))
+                            seen.append((self.project / "approvals/queue.jsonl").read_bytes())
+                        return real(*args, **kwargs)
+                    with mock.patch.object(where, name, between):
+                        late = fe.run(self.project, "r1", apply=True)
+                    self.assertEqual([(s["queued"], s["duplicate"]) for s in (seen[1], late)], [(1, 0), (0, 1)])
+                    self.assertEqual((self.project / "approvals/queue.jsonl").read_bytes(), seen[2])
+
     def test_autonomy_off_and_other_handlers(self):
         self.fixture(closed=True)
         self.assertEqual(fe.run(self.project, "r1", apply=True)["autonomy_off"], 1)
@@ -361,6 +385,83 @@ class EngineTests(Base):
             (out / filename).write_text(original)
         with self.assertRaisesRegex(ValueError, "vehicle_unknown"):
             fe._thread(self.project, {"vehicle": "unknown"}, [])
+
+    def test_every_refused_input_keeps_its_word_and_no_letter_is_written(self):
+        self.settings()
+        out = self.fixture(closed=True)
+        paths = {"timeline": out / "timeline.json", "ratings": out / "response-items.json", "received": out / "received-items.json",
+                 "register": out.parent / fc.REGISTER_NAME}
+        good = {name: path.read_text() for name, path in paths.items()}
+        twice = {"requests": json.loads(good["timeline"])["requests"] * 2}
+        gone, linked = None, "a second link"
+        cases = (  # input, what is wrong with it, the word of the engine, the word of the route (None: it goes on)
+            ("timeline", gone, FileNotFoundError, FileNotFoundError),
+            ("timeline", {"run_id": "old"}, "followup_state_timeline", "followup_state_timeline"),
+            ("timeline", {"as_of": "bad"}, "followup_state_timeline", "followup_state_timeline"),
+            ("timeline", {"as_of": DAY + "T00:00:00Z"}, "followup_route_register", "followup_route_register"),
+            ("timeline", twice, "followup_state_duplicate_or_invalid_request", "followup_state_duplicate_or_invalid_request"),
+            ("ratings", gone, FileNotFoundError, None),
+            ("ratings", {"run_id": "old"}, "followup_state_ratings", "followup_state_ratings"),
+            ("ratings", {"schema": "old"}, "followup_state_ratings", "followup_state_ratings"),
+            ("ratings", linked, "response_items_input_file", "response_items_input_file"),
+            ("ratings", "{", "response_items_input_json", "response_items_input_json"),
+            ("ratings", '{"a": 1, "a": 2}', "response_items_duplicate_key", "response_items_duplicate_key"),
+            ("register", gone, "followup_route_register", "followup_route_register"),
+            ("register", {"as_of": "2026-01-01"}, "followup_state_invalid_input", "followup_state_invalid_input"),
+            ("register", {"schema": "old"}, "register_shape", "register_shape"),
+            ("register", {"extra": float("nan")}, "register_json", "register_json"),
+            ("register", linked, "response_items_input_file", "response_items_input_file"),
+            ("received", {"run_id": "old"}, "followup_engine_received_stale", None),
+            ("received", {"schema": "old"}, "followup_engine_received_stale", None),
+            ("received", "{", "response_items_input_json", None))
+
+        def check(run, word):
+            if word is None:
+                return self.assertEqual(len(run()), 1)
+            with self.assertRaises(word if isinstance(word, type) else ValueError) as caught:
+                run()
+            if isinstance(word, str):
+                self.assertEqual(str(caught.exception), word)
+        engine = lambda: fe.run(self.project, "r1", apply=True)  # noqa: E731
+        route = lambda: fe.followup_route.route_run(self.project, "r1")  # noqa: E731
+        for name, wrong, engine_word, route_word in cases:
+            path = paths[name]
+            if wrong is gone:
+                path.unlink()
+            elif wrong is linked:
+                os.link(path, out / "second")
+            else:
+                path.write_text(wrong if isinstance(wrong, str) else json.dumps({**json.loads(good[name]), **wrong}))
+            with self.subTest(name, wrong=wrong):
+                check(engine, engine_word)
+                check(route, route_word)
+                self.assertFalse((self.project / "approvals").exists())
+            (out / "second").unlink(missing_ok=True)
+            path.write_text(good[name])
+        with mock.patch.object(fc, "MAX_REGISTER", 10):  # the clock's limit is the smaller one
+            check(engine, "input_size")
+            check(route, "input_size")
+        with mock.patch.object(response_items, "MAX_INPUT_BYTES", 10):
+            check(engine, "response_items_input_file")
+        real = fe.followup_route.route_run
+
+        def late(*args, **kwargs):  # ratings of another run turn up after the classifier saw none
+            rows = real(*args, **kwargs)
+            paths["ratings"].write_text(good["ratings"].replace('"r1"', '"old"'))
+            return rows
+        paths["ratings"].unlink()
+        with mock.patch.object(fe.followup_route, "route_run", late):
+            check(engine, "followup_engine_ratings_stale")
+        paths["ratings"].write_text(good["ratings"])
+        self.assertFalse((self.project / "approvals").exists())
+        paths["received"].unlink()  # no received file is no refusal
+        self.assertEqual(engine()["queued"], 1)
+        queue = self.project / "approvals" / "queue.jsonl"
+        whole = queue.read_bytes()
+        queue.write_bytes(whole[:-1])
+        with self.assertRaises(aq.ApprovalQueueError) as caught:
+            engine()
+        self.assertEqual((caught.exception.code, queue.read_bytes()), ("queue_invalid", whole[:-1]))
 
     def test_cli_summary_no_bodies_default_read_only(self):
         self.settings()

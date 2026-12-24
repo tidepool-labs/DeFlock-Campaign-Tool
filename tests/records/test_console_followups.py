@@ -179,6 +179,25 @@ class Reading(Panel):
                          ("unavailable", None, None, "unavailable"))
         self.assertIn("unknown", cf.render({"state": "ok", "run_id": RUN, "as_of": AS_OF, "requests": [row]}, "caltrans", "req-2"))
 
+    def test_each_source_is_read_once_and_must_be_a_regular_file(self):
+        real, reads = os.open, []
+
+        def opened(path, *args, **kwargs):
+            reads.append(os.path.basename(path))
+            return real(path, *args, **kwargs)
+        with mock.patch.object(os, "open", opened):
+            self.assertEqual(cf.read(self.live, RUN)["state"], "ok")
+        self.assertEqual([reads.count(p.name) for p in self.paths.values()] + [reads.count("queue.jsonl")], [1, 1, 1, 1])
+        for name, path in self.paths.items():
+            with self.subTest(name):
+                kept = path.with_name("kept")
+                path.rename(kept)
+                path.symlink_to(kept)
+                self.assertEqual(cf.read(self.live, RUN), cf.unavailable(RUN))
+                path.unlink()
+                kept.rename(path)
+        self.assertEqual(cf.read(self.live, RUN)["state"], "ok")
+
     def test_route_failure_preserves_state(self):
         (self.live / "followup-coverage").mkdir()
         (self.live / "followup-coverage" / "caltrans.tsv").write_text("bad\tcolumns\n")

@@ -257,7 +257,7 @@ def _link_payloads(project, row, budget=None):
     for candidate in candidates or open_choices:
         try:
             choice = candidate["request_id"]
-            found[choice] = approval_queue.approval_payload(project, row["id"], choice=choice).decode("utf-8")
+            found[choice] = approval_queue._payload(project, row, row["revision"], choice).decode("utf-8")
         except (approval_queue.ApprovalQueueError, KeyError, TypeError):
             continue
     if open_choices:
@@ -289,17 +289,18 @@ def _link_evidence(project):
 
 
 def _model_queue(project, now):
-    rows = approval_queue.load_queue(project)
+    folded, events = approval_queue._journal(project)  # one read: rows, payloads and histories agree
+    rows, events = [approval_queue._public(folded[k]) for k in sorted(folded)], list(events)
     pending = [r for r in rows if r["status"] == "pending"]
     from . import mail_preview
     budget = [OPEN_CHOICE_BUDGET]
     model = {"rows": rows,
              "review_context": {r["id"]: mail_preview.review_context(project, r) for r in rows},
-             "payloads": {r["id"]: approval_queue.approval_payload(project, r["id"]).decode("utf-8")
+             "payloads": {r["id"]: approval_queue._payload(project, r, r["revision"]).decode("utf-8")
                           for r in pending if r["kind"] != draft_templates.MESSAGE_LINK},
              "link_payloads": {r["id"]: _link_payloads(project, r, budget)
                                for r in pending if r["kind"] == draft_templates.MESSAGE_LINK},
-             "history": {r["id"]: approval_queue.history(project, r["id"]) for r in rows}}
+             "history": {r["id"]: approval_queue._history(folded[r["id"]], events) for r in rows}}
     links = _message_links(project)
     if links is not None:
         model["message_links"] = links

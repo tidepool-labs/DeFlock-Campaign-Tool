@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from campaign_tool.records import mail_adoption, original_store, run_stages
+from campaign_tool.records import mail_adoption, original_store
 from campaign_tool.records.intake import mail_delta, mail_wire, rfc822_adapter
 from tests.records import native_msg_fixtures
 from tests.records.mail_fixture import PDFS
@@ -245,8 +245,7 @@ class BeforeASaveTests(Case):
             self.assertEqual(report["receipts"], report["already_adopted"] + report["coded_gap_messages"])
             self.assertNotIn("run_id", report)
             self.assertTrue(mail_adoption.blocking(report))
-            self.assertFalse(run_stages._adoption_needs_backup(report))
-        self.assertEqual(project.state(), before)
+        self.assertEqual(project.state(), before)  # no backup either
 
     def test_plain_receipts(self):
         project = Project(self.directory, "plain")

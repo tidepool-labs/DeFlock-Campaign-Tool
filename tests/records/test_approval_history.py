@@ -167,6 +167,9 @@ class HistoryTests(unittest.TestCase):
             events[-1]["body"] = bad
             self.journal.write_text("".join(json.dumps(e) + "\n" for e in events))
             self.history(error="queue_invalid")
+        events[0]["snapshot"]["body"], events[-1]["body"] = 123, "New"  # only the history looks at a draft's own text
+        self.journal.write_text("".join(json.dumps(e) + "\n" for e in events))
+        self.history(error="queue_invalid")
         self.journal.write_bytes(b'{"truncated":')
         self.history(error="queue_invalid")
 
