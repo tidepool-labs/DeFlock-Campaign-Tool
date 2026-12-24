@@ -5,7 +5,7 @@ What a save leaves when all goes well is compared with a stored result in test_m
 """
 import contextlib
 import errno
-import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 from campaign_tool.records import document_import, mail_adoption
-from campaign_tool.records.intake import document_drop, folder, mail_delta
+from campaign_tool.records.intake import document_drop, folder, mail_delta, scope_quarantine
 from campaign_tool.records.ledger import stages, store
 from campaign_tool.records.original_store import Store, load_item
 from campaign_tool.records.run import Pipeline
@@ -287,8 +287,7 @@ class QuarantinedDocumentTests(Case):
 
     def make(self, name):
         self.root, self.entry, self.import_it = self.documents(name)
-        self.source, self.lock = self.base / (name + " drop") / "table.csv", self.root / "intake/writer.lock"
-        self.lock.touch(0o600)
+        self.source = self.base / (name + " drop") / "table.csv"
 
     def list_it(self, path="", sha=""):
         with contextlib.closing(sqlite3.connect(self.root / "intake/intake.sqlite")) as con, con:
@@ -323,33 +322,22 @@ class QuarantinedDocumentTests(Case):
         self.list_it(sha=self.entry["sha256"])
         self.refused()
 
-    def test_no_quarantine_fits_between_the_question_and_the_rows(self):
-        """The list is asked under the lock of the quarantine command, and the lock is held until the rows are there."""
-        real_lock, real_add, seen = fcntl.flock, Store._add, []
+    def test_the_quarantine_command_cannot_run_during_an_import(self):
+        """So nothing is listed between the question and the rows: both take the lock of the records root."""
+        self.make("running")
+        real, refused = document_drop.capture, []
 
-        def lock_just_after_a_quarantine(fd, how):
-            real_lock(fd, how)
-            if isinstance(fd, int) and os.readlink("/proc/self/fd/%d" % fd) == str(self.lock):
-                self.list_it(sha=self.entry["sha256"])
-
-        def add(*args, **kwargs):
-            with self.lock.open("a") as other:
-                try:
-                    real_lock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    seen.append("free")
-                except BlockingIOError:
-                    seen.append("held")
-            return real_add(*args, **kwargs)
-        self.make("listed a moment before")
-        with mock.patch.object(fcntl, "flock", lock_just_after_a_quarantine):
-            self.refused()
-        self.make("a quarantine is running")
-        with self.lock.open("a") as other:
-            real_lock(other, fcntl.LOCK_EX)
-            self.refused()
-        with mock.patch.object(Store, "_add", add):
+        def capture(*args):
+            with self.assertRaisesRegex(scope_quarantine.Refused, "^ledger_busy") as error:
+                scope_quarantine.quarantine(self.root / "intake", [str(self.source)])
+            refused.append(error)
+            return real(*args)
+        with mock.patch.object(document_drop, "capture", capture):
             self.assertEqual(self.import_it()["status"], "completed")
-        self.assertEqual(seen, ["held"])
+        self.assertEqual(len(refused), 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            scope_quarantine.quarantine(self.root / "intake", [str(self.source)])
+        self.refused()
 
 
 class SharedFileTests(Case):
