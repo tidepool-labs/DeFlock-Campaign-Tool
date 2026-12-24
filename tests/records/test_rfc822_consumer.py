@@ -153,8 +153,8 @@ class RFC822ConsumerTests(unittest.TestCase):
 
     def test_changed_capture_rejects_and_rolls_back_staging(self):
         path=self.exported();receipt=json.loads(path.read_text())
-        capture=self.root/receipt['attachments'][0]['path'];capture.write_bytes(b'changed')
-        with self.assertRaises(mail_delta.Rejected):self.import_file(path)
+        capture=self.root/receipt['attachments'][0]['path'];capture.write_bytes(capture.read_bytes()[:-1]+b'!')
+        with self.assertRaisesRegex(mail_delta.Rejected,'^source_hash_mismatch$'):self.import_file(path)
         self.pristine()
 
     def test_sealing_failure_removes_only_new_blobs_and_keeps_baseline(self):

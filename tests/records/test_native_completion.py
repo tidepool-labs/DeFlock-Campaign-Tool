@@ -8,7 +8,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from campaign_tool.records.intake import eml_export,mail_delta,mail_wire,native_msg
+from campaign_tool.records.intake import eml_export,mail_delta,mail_wire
 from tests.records import native_msg_fixtures as native
 from tests.records.test_mail_wire_intake import chain,mixed,leaf,binary
 from contextlib import closing
