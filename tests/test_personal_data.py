@@ -251,7 +251,7 @@ MODULE_FUNCTIONS = {
     'records.pipeline_health': ('_put', 'main', 'write_alerts'),
     'records.console_check': ('_record_alerts',),
     'records.rehearse_console': ('_build_export', '_get'),
-    'records.original_store': ('Store._keep_receipt', 'Store._writer_lock', 'Store.save', 'Store.save_document',),
+    'records.original_store': ('Store._keep_receipt', 'Store._writer_lock', 'Store.save',),
     'records.runtime': ('check',),
     'records.schedule_snapshot': ('main',),  # validated metadata-only host snapshot, mode 0600 + atomic replace
     'records.site_prs': ('_write', 'snapshot',),  # DF2007-09: validated captured-PR metadata only, mode 0600 + atomic replace
