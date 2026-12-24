@@ -226,6 +226,7 @@ class BackupTests(Case):
         if not os.fork():
             con = sqlite3.connect(intake)
             con.execute("PRAGMA cache_size=2")
+            con.execute("BEGIN")
             con.execute("CREATE TABLE cut_off(x)")
             con.executemany("INSERT INTO cut_off VALUES(?)", [("x" * 3000,)] * 200)
             os._exit(0)
