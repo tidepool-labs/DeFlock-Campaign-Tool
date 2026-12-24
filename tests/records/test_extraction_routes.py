@@ -154,7 +154,7 @@ class ExtractionRoutesTests(unittest.TestCase):
             path.write_text(json.dumps(digest))
 
         for key in ("parent_sha256", "derived_sha256", "missing", "file"):
-            with self.subTest(key=key), patch.object(er, "_ocr_pages_within_budget", return_value=({}, 0, [1])) as pages:
+            with self.subTest(key=key), patch.object(er, "_ocr_pages", return_value=({}, 0, [1])) as pages:
                 self.expect_rejected_output(
                     source.getvalue(), "png", change_wrapper, ocr_output_root=ocr,
                     ocr_tools=ocr_fixtures.TOOLS, tool_signature="stub-v1",
@@ -388,7 +388,9 @@ class PerPageOCRTests(unittest.TestCase):
         self.ocr_root=self.root/'ocr';self.ocr_root.mkdir(mode=0o700)
     def tearDown(self):self.tmp.cleanup()
     def ocr_pages(self,pages=(2,),runner=None,attempt='initial'):
-        return er._ocr_pages(self.sha,self.intake,self.ocr_root,pages,ocr_fixtures.TOOLS,'stub-v1',attempt,timeout=10,runner=runner or ocr_fixtures.FakeOCRRunner())
+        results,_,pending=er._ocr_pages(self.sha,self.intake,self.ocr_root,pages,ocr_fixtures.TOOLS,'stub-v1',attempt,page_timeout=10,vision_timeout=10,runner=runner or ocr_fixtures.FakeOCRRunner())
+        self.assertEqual(pending,[])
+        return results
     def native(self):
         return [{'kind':'pdf_page','locator':{'page':1},'text':'Synthetic native text','data':{'ocr_needed':False,'visual_review':'not_done'}},
                 {'kind':'pdf_page','locator':{'page':2},'text':'','data':{'ocr_needed':True,'visual_review':'not_done'}}]

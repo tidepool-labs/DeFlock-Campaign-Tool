@@ -400,26 +400,6 @@ def _page_result(ocr_root, pinned_sha, receipt, loaded, attempt_id, vision, visi
         vision_sidecar=seen['sidecar']
     return {'summary':summary,'text':page_text(summary,loaded['sidecar'],vision_sidecar)}
 
-def _ocr_pages(pinned_sha, intake_root, ocr_root, page_numbers, tools, tool_signature, attempt_id, *, timeout=180, runner=subprocess.run, vision=None, vision_timeout=None):
-    """Per-page OCR (the only OCR path) for the given non-ok pages, without a document budget.
-
-    Tesseract always runs first. With a vision adapter configured, a page whose Tesseract
-    receipt is empty or low confidence (``page_vision.needs_fallback``) is sent to it once.
-    ``timeout`` bounds each pdftoppm/tesseract child, ``vision_timeout`` (default ``timeout``)
-    each vision child. Returns page -> {'summary': page-manifest receipt summary, 'text': page text or None}.
-    """
-    page_numbers=tuple(page_numbers)
-    vision_timeout=timeout if vision_timeout is None else vision_timeout
-    receipts=page_ocr.extract_image_only_pages(intake_root,pinned_sha,ocr_root,tool_signature=tool_signature,
-        tools=tools,attempt_id=attempt_id,pages=page_numbers,timeout=timeout,runner=runner)
-    if tuple(r['locator']['page'] for r in receipts)!=page_numbers:raise ValueError('ocr_receipt_page_mismatch')
-    results={}
-    for receipt in receipts:
-        page=receipt['locator']['page']
-        loaded=page_ocr.load_page_receipt(ocr_root,pinned_sha,page,receipt['receipt_id'])
-        results[page]=_page_result(ocr_root,pinned_sha,receipt,loaded,attempt_id,vision,vision_timeout,runner)
-    return results
-
 # extract.ocr's receipt identity defaults (the routes never override them), read from its signature.
 _OCR_DEFAULTS=inspect.signature(page_ocr.extract_image_only_pages).parameters
 OCR_LANGUAGE=_OCR_DEFAULTS['language'].default
@@ -448,39 +428,49 @@ def _vision_receipt_published(ocr_root, pinned_sha, page, loaded, vision, attemp
               'engine':vision['engine'],'model':vision['model'],'adapter_signature':vision['signature'],'attempt_id':attempt_id}
     return (Path(ocr_root)/'vision'/pinned_sha/f'page-{page:06d}'/page_ocr._hash(page_ocr._json(identity))/'receipt.json').is_file()
 
-def _ocr_pages_within_budget(pinned_sha, intake_root, ocr_root, page_numbers, tools, tool_signature, attempt_id, *, remaining, page_timeout, vision_timeout, runner=subprocess.run, vision=None):
-    """Per-page OCR under a per-document wall-clock budget (``remaining()`` -> seconds left).
+def _ocr_pages(pinned_sha, intake_root, ocr_root, page_numbers, tools, tool_signature, attempt_id, *, page_timeout, vision_timeout, remaining=None, runner=subprocess.run, vision=None):
+    """Per-page OCR (the only OCR path) for the given non-ok pages, in order.
 
+    Tesseract always runs first. With a vision adapter configured, a page whose Tesseract
+    receipt is empty or low confidence (``page_vision.needs_fallback``) is sent to it once.
+    ``page_timeout`` bounds each pdftoppm/tesseract child, ``vision_timeout`` each vision child.
+
+    Without ``remaining`` (no document budget) all pages are one batch: Tesseract for every
+    page, then the vision children. ``remaining()`` -> seconds left of the per-document
+    wall-clock budget; with it each page is its own batch.
     Child timeouts are never shrunk to fit the budget: ``extract.ocr`` caches a blocked page
     receipt (e.g. ``local_ocr_timeout``) permanently, so a shortened child would turn a slow
-    page into a lasting gap. Instead pages run one at a time, in order, and a page without a
+    page into a lasting gap. Instead a page without a
     published receipt starts only when its full allowance fits the remaining budget:
     2 x ``page_timeout`` (pdftoppm + tesseract) plus ``vision_timeout`` with a vision adapter.
     A page whose Tesseract receipt is already published costs nothing; if it still needs an
     unpublished vision receipt it needs ``vision_timeout`` of budget.
-    Returns ``(results, done, pending)``: ``done`` counts pages that received a new receipt in
-    this call, ``pending`` lists the pages left without a result (empty when every page has one).
+    Returns ``(results, done, pending)``: ``results`` maps page -> {'summary': page-manifest receipt
+    summary, 'text': page text or None}, ``done`` counts pages that received a new receipt in
+    this call (only known with a budget), ``pending`` lists the pages left without a result
+    (empty when every page has one).
     """
-    pages=tuple(page_numbers)
+    page_numbers=tuple(page_numbers)
     allowance=2*page_timeout+(vision_timeout if vision is not None else 0)
     results={};done=0
-    for index,page in enumerate(pages):
-        published=_ocr_receipt_published(ocr_root,pinned_sha,page,tool_signature,attempt_id)
-        if not published and remaining()<allowance:
-            return results,done,list(pages[index:])
+    for batch in [page_numbers] if remaining is None else [(page,) for page in page_numbers]:
+        published=remaining is not None and _ocr_receipt_published(ocr_root,pinned_sha,batch[0],tool_signature,attempt_id)
+        if remaining is not None and not published and remaining()<allowance:
+            return results,done,list(page_numbers[len(results):])
         receipts=page_ocr.extract_image_only_pages(intake_root,pinned_sha,ocr_root,tool_signature=tool_signature,
-            tools=tools,attempt_id=attempt_id,pages=(page,),timeout=page_timeout,runner=runner)
-        if tuple(r['locator']['page'] for r in receipts)!=(page,):raise ValueError('ocr_receipt_page_mismatch')
-        receipt=receipts[0]
-        loaded=page_ocr.load_page_receipt(ocr_root,pinned_sha,page,receipt['receipt_id'])
-        new=not published
-        if (published and vision is not None and page_vision.needs_fallback(loaded['receipt'])
-                and not _vision_receipt_published(ocr_root,pinned_sha,page,loaded,vision,attempt_id)):
-            if remaining()<vision_timeout:
-                return results,done,list(pages[index:])
-            new=True
-        results[page]=_page_result(ocr_root,pinned_sha,receipt,loaded,attempt_id,vision,vision_timeout,runner)
-        done+=new
+            tools=tools,attempt_id=attempt_id,pages=batch,timeout=page_timeout,runner=runner)
+        if tuple(r['locator']['page'] for r in receipts)!=batch:raise ValueError('ocr_receipt_page_mismatch')
+        for receipt in receipts:
+            page=receipt['locator']['page']
+            loaded=page_ocr.load_page_receipt(ocr_root,pinned_sha,page,receipt['receipt_id'])
+            new=not published
+            if (published and vision is not None and page_vision.needs_fallback(loaded['receipt'])
+                    and not _vision_receipt_published(ocr_root,pinned_sha,page,loaded,vision,attempt_id)):
+                if remaining()<vision_timeout:
+                    return results,done,list(page_numbers[len(results):])
+                new=True
+            results[page]=_page_result(ocr_root,pinned_sha,receipt,loaded,attempt_id,vision,vision_timeout,runner)
+            done+=new
     return results,done,[]
 
 def apply_ocr(native_units, expected_pages, parser, parser_version, results):
@@ -526,7 +516,7 @@ def extract(source,expected_sha,output_root,form=None,timeout=180,ocr_output_roo
     tesseract child and ``ocr_vision_timeout`` each vision child (both default to ``timeout``).
     ``document_budget`` (seconds, measured with ``clock`` from the start of this call) is the
     per-document wall-clock budget: with it, OCR pages are admitted one at a time only when
-    their full child allowance still fits (``_ocr_pages_within_budget``). When it runs out
+    their full child allowance still fits (``_ocr_pages``). When it runs out
     before every non-ok page has a receipt the result is ``blocked`` with an
     ``extraction_timeout`` issue carrying ``ocr_pages_done`` and ``ocr_pages_pending``; the
     page receipts already published stay in the OCR root and are reused by the next call.
@@ -627,7 +617,7 @@ def _run_image_ocr(result,run,metadata,pdf,config,attempt_id,timeout,page_timeou
     if digest!=record['derived_sha256']:raise ValueError('image_wrapper_derivation_mismatch')
     result.update(derived=record,route={'route':'extract:image-pdf-wrapper','owner':'runner','review_required':True})
     remaining=(lambda:float('inf')) if budget is None else (lambda:started+budget-clock())
-    results,done,pending=_ocr_pages_within_budget(digest,intake,config['root'],[1],config['tools'],
+    results,done,pending=_ocr_pages(digest,intake,config['root'],[1],config['tools'],
         config['tool_signature'],attempt_id,remaining=remaining,page_timeout=page_timeout or timeout,
         vision_timeout=vision_timeout or timeout,runner=runner)
     result['status']='partial'
@@ -649,15 +639,10 @@ def _run_page_ocr(result,run,raw,expected_sha,metadata,config,attempt_id,limits,
     intake=run/'ocr-source';intake.mkdir(mode=0o700);(intake/'blobs').mkdir(mode=0o700)
     fd=os.open(intake/'blobs'/expected_sha,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o400)
     with os.fdopen(fd,'wb') as stream:stream.write(raw)
-    pending=[];done=0
     try:
-        if limits['remaining'] is None:
-            results=_ocr_pages(expected_sha,intake,config['root'],non_ok,config['tools'],config['tool_signature'],attempt_id,
-                               timeout=limits['page'],runner=runner,vision=config.get('vision'),vision_timeout=limits['vision'])
-        else:
-            results,done,pending=_ocr_pages_within_budget(expected_sha,intake,config['root'],non_ok,config['tools'],
-                config['tool_signature'],attempt_id,remaining=limits['remaining'],page_timeout=limits['page'],
-                vision_timeout=limits['vision'],runner=runner,vision=config.get('vision'))
+        results,done,pending=_ocr_pages(expected_sha,intake,config['root'],non_ok,config['tools'],
+            config['tool_signature'],attempt_id,remaining=limits['remaining'],page_timeout=limits['page'],
+            vision_timeout=limits['vision'],runner=runner,vision=config.get('vision'))
     except Exception as error:  # bounded batch failure: native results stay partial
         result['issues'].append({'code':'ocr_failed','owner':'runtime','error_type':type(error).__name__})
         return

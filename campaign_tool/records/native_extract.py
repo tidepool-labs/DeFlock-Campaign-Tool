@@ -489,7 +489,7 @@ def run(root, *, run_id, deadline, max_documents=DEFAULT_MAX_DOCUMENTS,
     per-page Tesseract and, when ``vision`` names a local adapter (``extract.vision``), empty or
     low-confidence pages through it. ``page_timeout`` bounds each pdftoppm/tesseract child and
     ``vision_timeout`` each vision child; neither is ever shortened by the document budget
-    (``extraction_routes._ocr_pages_within_budget``). Without ``ocr``
+    (``extraction_routes._ocr_pages``). Without ``ocr``
     those documents stay ``AWAITING_OCR`` exactly as in Phase 1.
     Raises ``RootNotInitialized`` (nothing created) and ``run.RunError``
     (``root_locked``).
