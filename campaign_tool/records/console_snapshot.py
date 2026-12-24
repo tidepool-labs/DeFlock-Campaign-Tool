@@ -214,6 +214,7 @@ class Delivery:
             letters = {}
             for entry in getattr(self._source, history)():
                 letters.setdefault(str(entry["queue_id"]), []).append(entry)
+                letters.setdefault(None, set()).update({"revision"} - set(entry))  # what some letter's row lacks
             self._seen[history] = letters  # only when all of it was read
         return self._seen[history].get(self._row["id"], [])
 
@@ -230,8 +231,7 @@ class Delivery:
             return None
         if any(r["state"] not in ("failed", "refused") for r in sends):
             return "send"
-        ended = (*COPIED, "superseded", "failed", "refused")
-        return "copy" if any(r.get("state") not in ended for r in self._rows("mail_drafts")) else None
+        return "copy" if any(r.get("state") not in (*mail_drafts.STATES, "refused") for r in self._rows("mail_drafts")) else None
 
     @property
     def any_copy(self):
@@ -245,6 +245,13 @@ class Delivery:
     def copy(self):  # the last row about this very revision's copy; one without a revision or a state raises
         rows = [(r["state"], r) for r in self._rows("mail_drafts") if r["revision"] == self._row["revision"]]
         return rows[-1][1] if rows else {}
+
+    @property
+    def sure_copy(self):  # ``copy``, unless the row of any letter lacks its revision: then this history is broken, and it raises
+        self._rows("mail_drafts")
+        if self._seen["mail_drafts"].get(None):
+            raise KeyError("revision")
+        return self.copy
 
 
 def deliveries(source, rows):

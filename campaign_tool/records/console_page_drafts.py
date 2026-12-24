@@ -60,22 +60,16 @@ def _said(row):
     return SAVED_WORDS if row.get("approved_here") else _state(row["state"])
 
 
-# AGE-3184 live 12-18 13:2x (after G sent Paso Robles and Santa Maria from his mail at 13:05): their rows here read
-# "Approved" while each letter's own page opened with "Already sent from your mail." An approved row now says so too.
-SENT_WORDS = {"here": "Sent", "mail": "Sent from your mail"}
-
-
 def _mark_sent(rows, source):
-    """Set row["sent"] on each approved row whose letter page starts "Already sent" (from here or from G's mail).
-    History this page cannot read, or a source without it, leaves every row's words as they were: an unread history
-    must never read as sent, nor as not sent."""
+    """Set row["sent"] on each approved row whose letter page starts "Already sent" (from here or from G's mail). A history that
+    cannot be read, or a source without it, leaves every row's words as they were: it never reads as sent, nor as not sent."""
     approved = [row for row in rows if row["state"] == "approved"]
     try:
         sent = [mail.sent for mail in deliveries(source, approved)]
     except (mail_drafts.MailDraftError, mail_send.MailSendError, OSError, ValueError, KeyError, TypeError, AttributeError):
         return rows
     for row, how in zip(approved, sent):
-        row["sent"] = SENT_WORDS.get(how)
+        row["sent"] = {"here": "Sent", "mail": "Sent from your mail"}.get(how)
     return rows
 
 

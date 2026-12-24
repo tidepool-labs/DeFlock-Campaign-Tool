@@ -233,7 +233,7 @@ def approval_status(row, source, delivery_block=None):
         return esc(UNRESOLVED)
     if delivery_block:
         return esc(delivery_block)
-    placement = mail.copy
+    placement = mail.sure_copy
     if not placement:
         return "Approved, not sent. We have not seen a copy in your Drafts folder yet."
     if mail_drafts.sent_note(placement):
@@ -347,13 +347,12 @@ def delivery_context(source, row):
 
 
 def waiting_in_drafts(rows, source):
-    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder."
-    (AGE-3184 census 12-17: three such letters, none named on Home). Unreadable results or copies raise, so the caller
-    says it cannot tell, never "nothing to send"."""
+    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder." Unreadable results or
+    copies raise, so the caller says it cannot tell, never "nothing to send"."""
     rows = [row for row in rows if row.get("status") == "approved" and not row.get("approval_unverified")
             and row.get("kind") in ask_gate.MAIL]
     return [row for row, mail in zip(rows, deliveries(source, rows))
-            if not mail.sent and not mail.doubt and mail.copy.get("state") in COPIED]
+            if not mail.sent and not mail.doubt and mail.sure_copy.get("state") in COPIED]
 
 
 def refusal_panel(project, row, run_id, source):
@@ -944,7 +943,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     if manual_handoff:
         out.append(send_yourself())
         out.append(copy_box(row))
-    if revise and mail.copy.get("state") in COPIED and mail.copy.get("message_id"):
+    if revise and mail.sure_copy.get("state") in COPIED and mail.copy.get("message_id"):
         out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % console_layout.mail_link(
             mail.copy["message_id"], "Open this copy in your mail"))
     if message:

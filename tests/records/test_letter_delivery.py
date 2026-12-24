@@ -68,6 +68,19 @@ class LetterDelivery(unittest.TestCase):
         refused = {"queue_id": "q", "state": "refused"}  # refused before the letter was read: no version, and nothing went out
         self.assertEqual(home(source([refused], [entry("placed")])), 1)
 
+    def test_a_broken_row_of_another_letter_stops_the_pages_that_it_stopped(self):
+        """The letter's page and Home ask the whole Drafts history; Approve and Draft history never looked at another letter's rows."""
+        broken = {"queue_id": "other", "state": "placed"}
+        for copies in ([entry("placed"), broken], [broken, entry("placed")], [broken]):
+            with self.subTest(copies=copies):
+                histories = source([], copies)
+                with self.assertRaises(KeyError):
+                    console_review.approval_status(LETTER, histories)
+                self.assertEqual(home(histories), "in_drafts_unreadable")
+                self.assertEqual(console_review.delivery_context(histories, LETTER)[0], True)
+        self.assertIn("In your mail Drafts", console_page_approve.receipt(source([], [entry("placed"), broken]), LETTER))
+        self.assertEqual(drafts_row(source([], [entry("placed", sent_from_mail=MAIL), broken])), "Sent from your mail")
+
     def test_a_copy_with_an_unknown_end_is_not_offered(self):
         histories = source([], [entry("moved", 1), entry("placed")])
         self.assertEqual((console_review.delivery_context(histories, LETTER), home(histories)), (
