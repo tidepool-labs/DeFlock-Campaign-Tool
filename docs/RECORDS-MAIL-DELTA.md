@@ -19,7 +19,7 @@ Limits: 1 MiB receipt, 64 MiB message, 128 MiB per attachment, 512 MiB in total,
 
 ## The files
 
-The store must exist and be owner-only. The quarantine list (`scope_exclusions` in `intake.sqlite`) is asked first, by hash and by path, also when list and receipt name the path in different forms. Each file is copied to `blobs/.pending-*`, hashed and then sealed under its SHA-256. If the message is refused, the files that this try made are removed again, never one that was there before. A crash may leave a `.pending-*` copy or a sealed file without a row; nothing sweeps them.
+The store must exist and be owner-only. The quarantine list (`scope_exclusions` in `intake.sqlite`) is asked first, by hash and by path, also when list and receipt name the path in different forms. Each file is copied to `blobs/.pending-*`, hashed and then sealed under its SHA-256. If a file or the binding is refused, the files that this try made are removed again, never one that was there before. A refusal after that (the header block, or a row in the ledger that differs) and a crash can leave sealed files and the receipt copy without a row; a crash also a `.pending-*` copy. Nothing sweeps them.
 
 Tests: `python3 -B -m unittest tests.records.test_mail_delta tests.records.test_mail_related -v`
 
