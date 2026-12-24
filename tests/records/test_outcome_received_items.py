@@ -10,12 +10,13 @@ import sqlite3
 import stat
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from campaign_tool.records import run_stages
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.ledger import store
-from campaign_tool.records.outcomes import received_items as ri
+from campaign_tool.records.outcomes import gap_proposals as gp, received_items as ri, response_items as rs
 from tests.records import test_outcome_factsheets as _fs
 
 FactSheetsTests = _fs.FactSheetsTests
@@ -423,6 +424,69 @@ class ReceivedItemsTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(result["error_code"], "OUTPUTS_WRITE_FAILED")
         self.assertEqual(path.read_bytes(), original + b" ")
+
+    def test_an_outcome_file_that_is_there_already_is_refused_in_the_words_of_its_writer(self):
+        self.document(CALTRANS, "caltrans")
+        out = self.artifact().parent
+        out.mkdir(parents=True, mode=0o700)
+        ri.write_run_received_items(self.project, "test-run")
+        (out.parent / "CURRENT-REQUEST-REGISTER.json").write_text(json.dumps({"requests": [
+            {"agency_key": "caltrans", "request_id": "S-1", "ledger_request_id": "r1", "asked": "Audit logs"}]}))
+        gone, ratings, gaps = "RECEIVED_ITEMS_UNAVAILABLE", "response_items_run_already_exists", "gap_proposals_run_already_exists"
+        now = datetime(2026, 11, 5, tzinfo=timezone.utc)
+        writers = (  # name, writer, then the word (and the word below it) for: other text, a second link, readable by others, turned up
+            ("gap-proposals.json", lambda: gp.write_run_gap_proposals(self.project, "test-run", now=now),
+             (gaps, None), (gaps, None), None, None),
+            ("response-items.json", lambda: rs.write_run_response_items(self.project, "test-run"),
+             (ratings, ratings), (ratings, ratings), (ratings, ratings), (ratings, ratings)),
+            ("received-items.json", lambda: ri.write_run_received_items(self.project, "test-run"),
+             (gone, "artifact_hash_mismatch"), (gone, "received_items_existing_output"),
+             (gone, "private_artifact_bound"), (gone, "received_items_existing_output")))
+        real = os.fsync
+        for name, write, other_text, second_link, readable, turned_up in writers:
+            path, temporary, link = out / name, out / ("." + name + ".tmp"), out / "second"
+            path.unlink(missing_ok=True)
+            write()
+            good = path.read_bytes()
+
+            def refused(word, kept):
+                with self.assertRaises(OSError) as caught:
+                    write()
+                self.assertEqual((str(caught.exception), caught.exception.__cause__ and str(caught.exception.__cause__)), word)
+                self.assertEqual(path.read_bytes(), kept)
+                self.assertFalse(temporary.exists())
+            with self.subTest(name, there="other text"):
+                path.write_bytes(good[:-2] + b" \n")
+                refused(other_text, good[:-2] + b" \n")
+                path.write_bytes(good)
+            with self.subTest(name, there="a second link"):
+                os.link(path, link)
+                refused(second_link, good)
+                link.unlink()
+            with self.subTest(name, there="readable by others"):
+                path.chmod(0o644)
+                refused(readable, good) if readable else write()
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o644)
+
+            def sync(fd):  # another writer puts its file in place while ours is being written
+                real(fd)
+                path.write_bytes(b"theirs")
+            with self.subTest(name, there="turned up"), patch.object(os, "fsync", sync):
+                path.unlink()
+                refused(turned_up, b"theirs") if turned_up else write()
+            path.unlink()
+            with self.subTest(name, there="a left temporary file"):
+                temporary.write_bytes(b"left")
+                with self.assertRaises(FileExistsError):
+                    write()
+                self.assertEqual((path.exists(), temporary.read_bytes()), (False, b"left"))
+                temporary.unlink()
+            with self.subTest(name, there="a full disk"), patch.object(os, "fsync", side_effect=OSError(28, "full")):
+                with self.assertRaises(OSError):
+                    write()
+                self.assertEqual((path.exists(), temporary.exists()), (False, False))
+            write()
+            self.assertEqual((path.read_bytes(), stat.S_IMODE(path.stat().st_mode)), (good, 0o600))
 
     def test_law_package_status_is_loaded_once_and_written_fail_closed(self):
         from campaign_tool import law

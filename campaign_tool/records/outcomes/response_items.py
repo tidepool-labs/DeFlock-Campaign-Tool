@@ -337,21 +337,7 @@ def write_run_response_items(project, run_id):
                 same = False
             _need(same, "response_items_run_already_exists")
             return report
-        temporary = outcomes / ".response-items.json.tmp"
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(encoded)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if os.path.lexists(target):
-                raise ValueError("response_items_run_already_exists")
-            os.replace(temporary, target)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+        _ri.put_outcome(target, encoded, "response_items_run_already_exists")
         return report
     except (ValueError, sqlite3.Error, LedgerBusy) as error:
         if isinstance(error, ValueError) and str(error) == "response_items_run_already_exists":
