@@ -337,6 +337,44 @@ class NextStepsPageTests(ServerCase):
         with mock.patch.object(console_snapshot.SnapshotSource, "review_context", side_effect=ValueError):
             self.assertEqual(self.get()[2], html)  # a letter in the queue that cannot be read is not this page's matter
 
+    def test_pending_letters_link_to_the_same_approval_flow_without_copying_draft_text(self):
+        ready = self.draft_row
+        held = aq.add_draft(self.project, item_id=sha(33), kind="reply-extension", agency_id="other-city",
+                            request_id="req-2", body="SYNTHETIC HELD BODY", evidence=EVIDENCE, source_run_id=RUN)
+        from campaign_tool.records import ask_gate
+        eligible = ask_gate.eligible
+        before = journal(self.project)
+        with mock.patch.object(ask_gate, "eligible", side_effect=lambda data, row:
+                               row["id"] != held["id"] and eligible(data, row)):
+            status, _, html = self.get()
+            self.assertEqual(status, 200)
+            link = "/approve?id=" + ready["id"]
+            self.assertIn('href="%s"' % link, html)
+            self.assertIn("Agency letters: 1 waiting", html)
+            self.assertNotIn(held["id"], html)
+            self.assertNotIn("Please extend.", html)
+            self.assertNotIn("SYNTHETIC HELD BODY", html)
+            self.assertEqual(len(parse(html).forms), 6)  # only the original suggestion forms
+            review_status, _, review = self.get(link)
+            self.assertEqual(review_status, 200)
+            self.assertIn("Please extend.", review)
+        self.assertEqual(journal(self.project), before)
+
+    def test_unreadable_letter_evidence_is_said_and_does_not_hide_other_suggestions(self):
+        import csv
+        before = journal(self.project)
+        # a damaged model raises; a missing or unreadable one comes back as None
+        for failure in ({"side_effect": csv.Error("synthetic")}, {"return_value": None}):
+            with self.subTest(failure), mock.patch.object(console_snapshot.SnapshotSource, "ask_history", **failure):
+                status, _, html = self.get()
+            self.assertEqual(status, 200)
+            self.assertIn('id="agency-letters"', html)
+            self.assertIn("The list could not be read.", html)
+            self.assertNotIn('/approve?id=', html)
+            self.assertIn("BODY-next-social-post", html)
+            self.assertEqual(len(parse(html).forms), 6)
+        self.assertEqual(journal(self.project), before)
+
     def test_approve_and_deny_return_to_the_page_and_change_status(self):
         social, site, followup = (self.steps[kind]["id"] for kind, _ in self.KINDS)
         sig = self.signer.sign(aq.approval_payload(self.project, social))
