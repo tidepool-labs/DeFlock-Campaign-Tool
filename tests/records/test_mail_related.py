@@ -1,6 +1,5 @@
 """Synthetic related-root selection, exact binding, and fail-closed regressions."""
 from email.message import EmailMessage
-import json
 from unittest import mock
 import unittest
 
@@ -90,31 +89,20 @@ class RelatedMimeTests(unittest.TestCase):
     def assert_import(self, message, string_parts=False):
         raw, expected = self.prepare(message, string_parts)
         f = self.fixture
-        result = f._import()
-        self.assertEqual(result["added_occurrences"], 1 + len(expected))
-        self.assertEqual(result["added_edges"], len(expected))
-        actual = {json.loads(row[0])["mime"]: json.loads(row[0])["mail_receipt_part"]
-                  for row in f.db.execute("SELECT locator FROM occurrences WHERE parent=?",
-                                          (fixtures.sha(raw),))}
+        self.assertFalse(f._import())
+        places = f.places()
+        self.assertEqual(places.pop(None), (fixtures.sha(raw), None))
+        self.assertEqual({place: parent for place, (_, parent) in places.items()}, dict.fromkeys(expected, fixtures.sha(raw)))
+        actual = f.bound()
         self.assertEqual(actual, expected)
-        self.assertEqual(f.db.execute("SELECT count(*) FROM edges WHERE parent=?",
-                                      (fixtures.sha(raw),)).fetchone()[0], len(expected))
-        self.assertEqual(f._import()["status"], "replay")
+        before = f.state()
+        self.assertTrue(f._import())
+        self.assertEqual(f.state(), before)
         return actual
 
     def assert_rejected(self, message, code):
         self.prepare(message)
-        f = self.fixture
-        counts = [f.db.execute("SELECT count(*) FROM " + table).fetchone()[0]
-                  for table in ("docs", "occurrences", "edges", "runs", "preservations")]
-        blobs = set((f.out / "blobs").iterdir())
-        with self.assertRaisesRegex(mail_delta.Rejected, "^" + code + "$"):
-            f._import()
-        self.assertEqual(f._active(), "baseline")
-        self.assertEqual(counts, [
-            f.db.execute("SELECT count(*) FROM " + table).fetchone()[0]
-            for table in ("docs", "occurrences", "edges", "runs", "preservations")])
-        self.assertEqual(set((f.out / "blobs").iterdir()), blobs)
+        self.fixture.assert_refused(code)
 
     def test_alternative_related_html_named_inline_image_walk_indices(self):
         actual = self.assert_import(self.alternative(self.related()))
@@ -247,18 +235,14 @@ class RelatedMimeTests(unittest.TestCase):
         f = self.fixture
         f.receipt["attachments"] = []
         f._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "unlisted_mime_attachment"):
-            f._import()
-        self.assertEqual(f._active(), "baseline")
+        f.assert_refused("unlisted_mime_attachment")
 
     def test_wrong_walk_index_cannot_bind_by_hash(self):
         self.prepare(self.alternative(self.related()))
         f = self.fixture
         f.receipt["attachments"][0]["part"] = 3
         f._write_receipt()
-        with self.assertRaisesRegex(mail_delta.Rejected, "missing_or_mismatched_mime_part"):
-            f._import()
-        self.assertEqual(f._active(), "baseline")
+        f.assert_refused("missing_or_mismatched_mime_part")
 
     def test_duplicate_bytes_keep_distinct_related_locators(self):
         related = self.related()

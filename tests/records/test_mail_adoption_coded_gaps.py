@@ -24,7 +24,9 @@ from unittest import mock
 from campaign_tool.records import mail_adoption
 from campaign_tool.records.intake import eml_export, mail_delta
 from campaign_tool.records.ledger import store
+from campaign_tool.records.original_store import load_item
 from campaign_tool.records.run import Pipeline
+from tests.records.mail_fixture import open_store
 from tests.records.test_mail_adoption import write_private
 from tests.records.test_mail_adoption_recovery import CLI, run_python, tree
 from tests.records.test_mail_adoption_regression import _blob, synthetic_receipt
@@ -317,10 +319,9 @@ class CodedGapTests(unittest.TestCase):
         path, receipt = rfc822_receipt(self.export, uid=20)
         dry = self.adopt()
         self.assertEqual(dry["coded_gaps"], {"unsupported_rfc822_part": 1})
-        # Parity: the backend's own legacy intake refuses the same receipt with the same code.
-        scratch = Pipeline(self.base / "scratch").root.path / "intake"
+        # Parity: a save refuses the same receipt with the same code.
         with self.assertRaisesRegex(mail_delta.Rejected, "^unsupported_rfc822_part$"):
-            mail_delta.import_receipt(path, self.export, scratch)
+            open_store(self.export, self.base / "scratch").save(load_item(path))
         report = self.apply()
         self.assertEqual((report["adopted_messages"], report["failures"]), (0, {}))
         self.assertNotIn("run_id", report)  # nothing adoptable: no run, no write
@@ -333,7 +334,7 @@ class CodedGapTests(unittest.TestCase):
         self.assertEqual(self.adopt()["coded_gaps"], {"original_scope_unresolved": 1})
         # Without the classification the backend refuses it (after side effects):
         # the code is the read-only prediction of canonical_original_binding_conflict.
-        from campaign_tool.records.original_store import Store, load_item
+        from campaign_tool.records.original_store import Store
         scratch = Pipeline(self.base / "scratch-root").root.path
         scratch_ledger = scratch / "ledger.sqlite"
         original = receipt["original_eml"]

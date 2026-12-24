@@ -251,6 +251,7 @@ class RefusedTests(Case):
         shutil.copytree(self.project.root, self.base / "before")
         for name, code, statement in (
                 ("headers", "canonical_mail_identity_conflict", ("UPDATE mail_messages SET headers='{}' WHERE uid=2", ())),
+                ("its id at another place", "canonical_mail_identity_conflict", ("UPDATE mail_messages SET uid=99 WHERE uid=2", ())),
                 ("position", "canonical_occurrence_conflict", ("UPDATE occurrences SET parent_occurrence_id=NULL WHERE id=?", (row["id"],))),
                 ("one more", "canonical_occurrence_conflict", copy(row, id="d" * 64)),
                 ("message gone, row left", "canonical_occurrence_conflict", ("UPDATE occurrences SET parent_occurrence_id=NULL WHERE id=?", (row["id"],))),
@@ -279,6 +280,65 @@ class RefusedTests(Case):
             step.save(self.item("one"))
         with store.ledger(self.project.root / "ledger.sqlite", readonly=True) as con:
             self.assertEqual(con.execute("SELECT count(*) FROM originals").fetchone()[0], 0)
+
+
+class RunRowTests(Case):
+    def setUp(self):
+        super().setUp()
+        root = Pipeline(self.base / "records").root.path
+        self.ledger = root / "ledger.sqlite"
+        self.step = Store(self.base, root / "intake", self.ledger)
+        # No engine makes such a proof any more; a run that an earlier one left open is still closed by its own identity.
+        self.proof = {"cutoff": "2026-01-05T12:00:00+00:00", "coverage_verified": True, "proof_sha256": "d" * 64}
+        self.identity = dict(mail_adoption._identity(None), export_proof=self.proof)
+
+    def run_rows(self):
+        with store.ledger(self.ledger, readonly=True) as con:
+            return [dict(row) for row in con.execute("SELECT * FROM runs")]
+
+    def refused(self, code, call, *args):
+        before = self.run_rows()
+        with self.assertRaisesRegex(mail_delta.Rejected, "^%s$" % code):
+            call(*args)
+        self.assertEqual(self.run_rows(), before)
+
+    def test_a_run_is_closed_once_with_one_result(self):
+        self.step.start_run(self.identity)
+        row, = self.run_rows()
+        self.step.start_run(self.identity)  # the answer to the first call may have been lost
+        self.assertEqual(self.run_rows(), [row])
+        self.assertEqual((row["status"], row["ended_at"], row["coverage_cutoff"]), ("running", None, self.proof["cutoff"]))
+        self.assertEqual(json.loads(row["summary"])["runner_binding"]["export_proof_sha256"], self.proof["proof_sha256"])
+        self.refused("canonical_final_status_invalid", self.step.finish_run, self.identity, "running", {})
+        self.assertEqual(self.step.finish_run(self.identity, "completed_with_gaps", {"adopted": 1}), "finalized")
+        done, = self.run_rows()
+        self.assertEqual((done["status"], bool(done["ended_at"]), json.loads(done["summary"])["runner_summary"]), ("completed_with_gaps", True, {"adopted": 1}))
+        self.assertEqual(self.step.finish_run(self.identity, "completed_with_gaps", {"adopted": 1}), "already_finalized")
+        self.assertEqual(self.step.recover_run(self.identity), "already_finalized")
+        self.assertEqual(self.run_rows(), [done])
+        self.refused("canonical_finalization_conflict", self.step.finish_run, self.identity, "completed_with_gaps", {"adopted": 2})
+        self.refused("canonical_finalization_conflict", self.step.finish_run, self.identity, "failed", {"adopted": 1})
+        self.refused("canonical_run_binding_conflict", self.step.start_run, self.identity)
+
+    def test_the_run_of_a_dead_process_is_marked_interrupted(self):
+        self.assertEqual(self.step.recover_run(self.identity), "absent")
+        self.refused("canonical_started_run_missing", self.step.finish_run, self.identity, "failed", {})
+        self.step.start_run(self.identity)
+        self.assertEqual(self.step.recover_run(self.identity), "finalized")
+        row, = self.run_rows()
+        self.assertEqual((row["status"], bool(row["ended_at"])), ("interrupted", True))
+
+    def test_a_run_is_not_touched_under_another_identity(self):
+        self.step.start_run(self.identity)
+        others = [dict(self.identity, config_sha256="f" * 64), dict(self.identity, runtime=dict(self.identity["runtime"], version="0")),
+                  dict(self.identity, export_proof=dict(self.proof, coverage_verified=False)),
+                  dict(self.identity, export_proof=dict(self.proof, proof_sha256="e" * 64))]
+        for other in others:
+            for call in ((self.step.start_run, other), (self.step.recover_run, other), (self.step.finish_run, other, "failed", {})):
+                self.refused("canonical_run_binding_conflict", *call)
+        with contextlib.closing(sqlite3.connect(self.ledger)) as con, con:
+            con.execute("UPDATE runs SET engine_version='changed'")
+        self.refused("canonical_run_binding_conflict", self.step.finish_run, self.identity, "failed", {})
 
 
 class SharedFileTests(Case):

@@ -5,14 +5,20 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from campaign_tool.records.intake import eml_export,mail_delta,mail_wire,native_msg
-from campaign_tool.records.runner.contracts import Preserved
-from campaign_tool.records.runner.core import attachment_identity_ok,observed_runtime
 from tests.records import native_msg_fixtures as native
 from tests.records.test_mail_wire_intake import chain,mixed,leaf,binary
 from contextlib import closing
+
+
+def typed_value(part="1.2",digest="d"*64,documents=None):
+    """One message with one attachment, as mail_wire.identity_ok reads it."""
+    return SimpleNamespace(eml_sha256="b"*64,documents=("b"*64,digest) if documents is None else documents,
+                           attachments=((part,digest),),attachment_parents=((part,None),),relationships=((part,"0","b"*64),),
+                           eml_parts=(),native_items=(),original_format="eml",wire_schema=mail_wire.SCHEMA)
 
 
 class NativeCompletionTests(unittest.TestCase):
@@ -74,21 +80,9 @@ class NativeCompletionTests(unittest.TestCase):
         self.assertGreater(full.budget["messages"],3)
         self.assertEqual(full.budget["captures"],len(full.captures)+len(full.native_items))
 
-    def test_native_sources_are_in_runtime_fingerprint(self):
-        from campaign_tool.records.intake import native_receipt
-        baseline=observed_runtime("sha256:"+"a"*64)
-        with tempfile.TemporaryDirectory() as temporary:
-            for module in (mail_wire,native_msg,native_receipt):
-                path=Path(temporary)/Path(module.__file__).name
-                path.write_bytes(Path(module.__file__).read_bytes()+b"\n# synthetic fingerprint change\n")
-                with patch.object(module,"__file__",str(path)):
-                    self.assertNotEqual(observed_runtime("sha256:"+"a"*64)["code_sha256"],baseline["code_sha256"])
-
     def test_typed_native_family_cannot_launder_arbitrary_locators(self):
-        value=Preserved("a"*64,"b"*64,"c"*64,("b"*64,"d"*64),(("arbitrary:secret","d"*64),),
-                        (("arbitrary:secret",None),),(),(("arbitrary:secret","0","b"*64),),
-                        (),"eml",mail_wire.SCHEMA)
-        self.assertFalse(attachment_identity_ok(value))
+        for part,accepted in (("mime:1.2",True),("arbitrary:secret",False)):
+            with self.subTest(part):self.assertEqual(mail_wire.identity_ok(typed_value(part)),accepted)
 
     def test_limits_cannot_be_raised_or_boolean(self):
         for limits in ({"max_parts":True},{"max_depth":33},{"max_total_bytes":513*1024**2}):
@@ -185,34 +179,16 @@ class NativeAcceptanceEvidenceTests(unittest.TestCase):
                 self.assertEqual(len(identity[key]),64)
 
 class NativeP2RegressionTests(unittest.TestCase):
-    def value(self, *, extended, digest="d"*64, documents=None):
-        return Preserved("a"*64,"b"*64,"c"*64,
-                         ("b"*64,digest) if documents is None else documents,
-                         (("1.2",digest),),(("1.2",None),) if extended else (),
-                         (), (("1.2","0","b"*64),) if extended else (),
-                         (),"eml",mail_wire.SCHEMA if extended else None)
+    def test_declared_valid_attachment_accepted(self):
+        self.assertTrue(mail_wire.identity_ok(typed_value()))
 
-    def test_declared_valid_attachment_accepted_in_both_modes(self):
-        for extended in (False,True):
-            with self.subTest(extended=extended):
-                value=self.value(extended=extended)
-                self.assertTrue(attachment_identity_ok(value))
-                if extended:self.assertTrue(mail_wire.identity_ok(value))
+    def test_invalid_attachment_hash_rejected_even_when_declared(self):
+        for digest in ("not-a-hash","D"*64,"d"*63):
+            with self.subTest(digest=digest):
+                self.assertFalse(mail_wire.identity_ok(typed_value(digest=digest)))
 
-    def test_invalid_attachment_hash_rejected_even_when_declared_in_both_modes(self):
-        for extended in (False,True):
-            for digest in ("not-a-hash","D"*64,"d"*63):
-                with self.subTest(extended=extended,digest=digest):
-                    value=self.value(extended=extended,digest=digest)
-                    self.assertFalse(attachment_identity_ok(value))
-                    if extended:self.assertFalse(mail_wire.identity_ok(value))
-
-    def test_unlisted_valid_attachment_hash_rejected_in_both_modes(self):
-        for extended in (False,True):
-            with self.subTest(extended=extended):
-                value=self.value(extended=extended,documents=("b"*64,))
-                self.assertFalse(attachment_identity_ok(value))
-                if extended:self.assertFalse(mail_wire.identity_ok(value))
+    def test_unlisted_valid_attachment_hash_rejected(self):
+        self.assertFalse(mail_wire.identity_ok(typed_value(documents=("b"*64,))))
 
     def edges(self,raw):
         import sqlite3

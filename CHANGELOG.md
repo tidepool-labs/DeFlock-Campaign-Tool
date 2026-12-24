@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The older programs that saved mail leave: `python -m campaign_tool.records.runner` and
+  `python -m campaign_tool.records.intake.mail_delta` end. `records adopt-mail` saves an export, one receipt or many;
+  `records run` does the daily run. Saved mail stays as it is. A `runner.sqlite` that the first one left is read by nothing.
 - Mail and dropped documents are saved by one step (`records.original_store.Store`). New mail gets no rows in
   `intake/intake.sqlite`, which keeps the quarantine list, and the folders `native-items` and `native-streams` are not
   made any more. Rows, ids, receipts and stored files in the ledger and in `intake/blobs/` are the same as before.

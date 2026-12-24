@@ -1,31 +1,27 @@
-# Offline mailbox receipt delta (M1 increment)
+# One mail receipt and its message
 
-This is a single-receipt, offline importer into an **existing** intake v3.2 SQLite output. It does not scan a mailbox or source tree, download, extract, catalog, send, publish, or schedule anything. The exporter remains the source of the receipt. The importer requires a complete JSON receipt with `account_id`, `folder`, `uidvalidity`, `uid`, `bytes`, `original_eml`, and `attachments`. `original_eml` needs `path`, `bytes`, and lowercase `sha256`; each attachment needs those fields plus a unique `part`. Attachment `original_filename` is validated against the selected MIME part's `get_filename()` (and may be null for an unnamed part); `filename` must exactly equal `safe_filename(original_filename)`. `content_type` may be null or absent, but when supplied it must match the MIME part. Headers and message narrative are ignored. All test content is synthetic.
+`campaign_tool/records/intake/mail_delta.py` reads an exporter's receipt, compares it with the message it describes and copies
+the files into the private store. It writes no row and has no command: `records adopt-mail` and `ingest_inbox` save with
+`Store` (`campaign_tool/records/original_store.py`), and the dry run of adopt-mail asks the same questions without writing.
+It never opens a mailbox. A refusal is a fixed code, without headers, message text or paths.
 
-Replay rehashes every existing canonical blob and rejects a missing, corrupt, or wrong-sized blob before returning a no-op result. Source files are also rechecked. A rejected replay leaves the active run unchanged. The focused synthetic suite and independent source review are recorded with the PR. This remains an offline adapter, not authorization to change scheduling, permissions, or live services.
+## The receipt
 
-## Proposed manual invocation after the hold is cleared
+A complete JSON receipt has `account_id`, `folder`, `uidvalidity`, `uid`, `bytes`, `original_eml` and `attachments`. `original_eml` needs `path`, `bytes` and lowercase `sha256`; each attachment needs those and a unique `part`. The top-level `bytes` must equal `original_eml.bytes`. Headers and narrative in it are ignored.
 
-```sh
-python3 -B -m campaign_tool.records.intake.mail_delta \
-  --receipt "$ONE_PRIVATE_RECEIPT_JSON" \
-  --mail-root "$TRUSTED_PRIVATE_MAIL_EXPORT_ROOT" \
-  --output "$EXISTING_PRIVATE_INTAKE_OUTPUT"
-```
+- Paths: relative ones lie beneath the mail root, absolute ones must stay within it. `..`, symlinked components, nonregular files, files that change while read, and wrong sizes or hashes are rejected.
+- `part`: a JSON integer is a zero-based index over the full `enumerate(msg.walk())` order, containers included; it is not a leaf ordinal. A string is the full MIME locator (`1.2`) or a direct child of the root (`2`). A hash match at the wrong index or locator is rejected.
+- Every attachable MIME part must be listed, and a body text cannot be listed. Decoded bytes must match.
+- `original_filename` must equal the part's `get_filename()` (null for an unnamed part), `filename` must equal `safe_filename(original_filename)`: the last piece after `/` or `\`, every character outside `[A-Za-z0-9._-]` as `_`, no leading or trailing `.`, at most 100 characters, `attachment.bin` if nothing is left. `content_type` may be absent; if given it must match.
+- Unnamed inline structured text (`text/calendar`, `text/csv`) and a second unnamed inline text under `multipart/mixed` fail closed; alternatives under `multipart/alternative` are accepted.
 
-The receipt is never allowed to name a source outside the explicit mail root. Absolute paths must remain within it; relative paths are interpreted beneath it. `..`, symlinked components, nonregular files, changed files, wrong sizes/hashes, and oversized inputs are rejected. The importer holds the canonical `writer.lock` while staging and committing. The existing output, database, and blob directory must be owner-only and already present. It creates owner-only temporary blobs, seals exact SHA-256 blobs, and commits the ledger update as one transaction. A crash may leave an unreferenced immutable blob or a staging `.pending-*` file, but not a partially promoted inventory run. This module does not sweep crash residue at startup; durable-job integration must reconcile temporary files against hashes and the ledger before any cleanup. On an ordinary rejected import, newly created blobs are identified by inode and removed under the writer lock only when no preservation row references them; preexisting blobs are never removed. It emits only status, counts, run ID, or fixed error codes, never headers, message text, or source paths.
+Limits: 1 MiB receipt, 64 MiB message, 128 MiB per attachment, 512 MiB in total, 100 attachments, 1,000 MIME parts.
 
-One run copies every `seen` row from a previous **complete** active run and appends the receipt's message and attachment occurrences. A partial or running active run cannot be promoted. Path-only and hash-based scope exclusions both block import; relative exclusion paths are compared beneath the explicit mail root even when the receipt carries absolute source paths. The previous run is untouched. Occurrence identity is account/folder/UIDVALIDITY/UID/part; a same-identity/different-hash or changed source path fails closed. Already known attachment hashes get new occurrence provenance without duplicate `docs` rows or changes to stage, digest, review status, or units. Attachment child edges use the intake MIME locator, while occurrence locators retain the exact exporter `part` and source path. The receipt top-level `bytes` must equal `original_eml.bytes`. Every attachable MIME part must be listed in a complete receipt, and body-only text parts cannot be listed as attachments. Ambiguous unnamed inline structured text (including `text/calendar` and `text/csv`) fails closed. An extra unnamed inline `text/plain` or `text/html` child under `multipart/mixed` also fails closed; body alternatives under `multipart/alternative` remain accepted. A JSON integer exporter `part` is a zero-based index over the full `enumerate(msg.walk())` order, including multipart container nodes; it is not a leaf ordinal. The intake MIME locator (`1.1.2`, for example) is retained separately. String parts may name the full MIME locator (`1.2`) or a direct-root child number (`2`). A hash match at the wrong index or locator is rejected. Decoded MIME payload bytes and content type must match the selected MIME part. Receipt `original_filename` must equal the MIME part `get_filename()`. Receipt `filename` must equal `safe_filename(original_filename)`: split the basename on `/` and `\`, replace each character outside `[A-Za-z0-9._-]` with `_`, strip leading/trailing `.`, truncate to 100 characters, then use `attachment.bin` if empty. Document format is derived from the MIME filename, not an unverified receipt label. Unsupported nested RFC822 parts and ambiguous relationships fail closed. A replay that changes nothing should not create another run or occurrence. Blob-sealing conflicts are reported as fixed rejection codes without changing the ledger.
+## The files
 
-Per-receipt limits: 1 MiB JSON, 64 MiB EML, 128 MiB per attachment, 512 MiB total source bytes, 100 attachments, and 1,000 MIME parts. More complex or larger receipts require a separately reviewed change. No general report files are regenerated here; consumers should read the active `meta.inventory_run` and its `seen` rows. Any later extraction or report operation remains separate and must be reviewed for its own output/privacy behavior. No parser work here constitutes independent record or legal review.
+The store must exist and be owner-only. The quarantine list (`scope_exclusions` in `intake.sqlite`) is asked first, by hash and by path, also when list and receipt name the path in different forms. Each file is copied to `blobs/.pending-*`, hashed and then sealed under its SHA-256. If the message is refused, the files that this try made are removed again, never one that was there before. A crash may leave a `.pending-*` copy or a sealed file without a row; nothing sweeps them.
 
-Synthetic regression command:
-
-```sh
-python3 -B -m unittest tests.records.test_mail_delta -v
-```
-
-Before any private run: back up the canonical database and blobs, verify source/root/output permissions and free space, run the synthetic suite, have an independent review of the exact diff and receipt schema, then use one receipt at a time and reconcile active/previous counts. No timer, exporter retirement, network, host package, outbound action, or publication is included.
+Tests: `python3 -B -m unittest tests.records.test_mail_delta tests.records.test_mail_related -v`
 
 ## Bounded multipart/related body roots
 
@@ -56,13 +52,11 @@ and occurrence locator formats change. Missing attachments, wrong indices,
 and same bytes at different locators retain the existing safeguards and replay
 contract. The existing part budget also bounds pending children.
 
-Nested unnamed message/rfc822 remains unsupported_rfc822_part; this repair
-does not add forwarded-message support. All new tests generate synthetic MIME
-and temporary ledgers, never read a mailbox, and never retry private intake.
+Nested unnamed message/rfc822 remains unsupported_rfc822_part in a
+plain receipt. The extended receipts carry nested mail
+([RECORDS-RFC822-INTEGRATION.md](RECORDS-RFC822-INTEGRATION.md)).
 
-    python3 -B -m unittest tests.records.test_mail_delta tests.records.test_mail_related -v
-
-## Approved fail-closed header and container follow-up
+## Headers and containers
 
 Before any MIME node supplies media-type classification or body permission,
 its Content-Type must be absent or exactly one defect-free parsed header.
@@ -75,7 +69,7 @@ treated as a malformed supplied value.
 A named or explicitly attached multipart entity rejects with
 unsupported_attached_multipart_part before traversal. This applies to selected
 roots, outer containers and non-root resources, including names from
-Content-Type. The importer cannot bind that container's exact original bytes
+Content-Type. The binding cannot name that container's exact original bytes
 as an attachment, so it never silently descends and loses the original's
 identity. Supporting such containers requires separately reviewed exact-byte
 binding semantics, not a body exemption.
@@ -87,12 +81,7 @@ with invalid_mime_container. Named/attached nonmultipart leaves retain exact
 receipt binding. Ordinary related body controls, part limits and unsupported
 nested message/rfc822 behavior remain in place.
 
-All follow-up rejection regressions use generated MIME and temporary ledgers
-and assert no run promotion, ledger mutation or new canonical blobs. Earlier
-failed test/CI results and independent review evidence are retained; passing
-synthetic tests do not substitute for rechecking the frozen repaired candidate.
-
-## Approved leaf disposition follow-up
+## Leaf disposition
 
 Every nonmultipart leaf must also have an absent or single defect-free
 Content-Disposition header before payload/body/attachment classification.
@@ -100,9 +89,3 @@ Duplicate headers (including identical inline values) and malformed supplied
 values reject with invalid_leaf_disposition, even when one interpretation would
 be a selected body root. Multipart checks and their existing codes are unchanged.
 Valid single inline bodies and explicit unnamed leaf attachments remain supported.
-
-The public function signatures, candidate and receipt fields, exact MIME
-locators, walk indices and identity scheme do not change. Consumers still receive
-the existing Rejected failure class, with invalid_leaf_disposition as an
-additional fixed code. Any consumer that enumerates permitted failure codes must
-include it; this change does not modify a consumer allowlist or add RFC822 support.
