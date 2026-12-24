@@ -12,7 +12,7 @@ from campaign_tool.records import approval_queue as aq, draft_import, mail_draft
 from campaign_tool.records.intake.imap_intake import IntakeError
 from tests.records import test_draft_import, test_mail_filing
 from tests.records.letter_container import Box, Smtp
-from tests.records.letter_world import ACTOR, CLAIMS, NEW_CLAIMS, OFFICE, TEST, World
+from tests.records.letter_world import ACTOR, CLAIMS, NEW_CLAIMS, OFFICE, World
 from tests.records.test_draft_import import document
 
 NOW = datetime.now(timezone.utc)

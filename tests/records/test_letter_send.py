@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, console_journal as cj, letter_send as ls, mail_drafts as md
-from tests.records.letter_world import CLAIMS, NEW_CLAIMS, ACTOR, OFFICE, TEST, World, clock, later
+from tests.records.letter_world import NEW_CLAIMS, ACTOR, OFFICE, TEST, World, clock, later
 
 CHOICES = {"reject": "APPLIED", "edit": "APPLIED", "edit_click_approve": "APPLIED", "approve": "SIGNATURE_REFUSED",
            "phone_approve": "SIGNATURE_REFUSED"}  # and how the hourly run ends each of them
