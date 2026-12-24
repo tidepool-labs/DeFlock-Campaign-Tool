@@ -302,12 +302,23 @@ class JournalSource(snap.SnapshotSource):
         super().__init__(pin)
         self.notes = notes
         self.edit_pending = set()
+        self.journal = self.letters = None  # the journal's folder; letter_send.views once a page asks for the rows
 
     def _mark(self, rows):
         return [{**r, "pending_apply": self.notes[r["id"]]} if r.get("id") in self.notes else r for r in rows]
 
     def queue_rows(self):
-        return [{**r, "edit_pending": r["id"] in self.edit_pending} for r in self._mark(super().queue_rows())]
+        rows = [{**r, "edit_pending": r["id"] in self.edit_pending} for r in self._mark(super().queue_rows())]
+        if self.letters is None and self.journal is not None:
+            from . import letter_send
+            self.letters = {}  # it asks for these rows itself
+            try:
+                self.letters = letter_send.views(self, rows)
+            except Exception as error:  # noqa: BLE001 - kept and raised below
+                self.letters = error
+        if isinstance(self.letters, Exception):  # for the whole request: a second look must not let an old page's choice through
+            raise self.letters
+        return [{**r, "letter": self.letters[r["id"]]} if r["id"] in self.letters else r for r in rows] if self.letters else rows
 
     def packets_pending(self, now=None):
         return self._mark(super().packets_pending(now))

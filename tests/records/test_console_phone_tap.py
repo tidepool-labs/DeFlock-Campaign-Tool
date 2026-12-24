@@ -137,10 +137,10 @@ class PhoneTap(Apply):
         self.assertEqual(status, 200)
         self.assertTrue(headers['Content-Security-Policy'].endswith("; script-src 'self'"))
         self.assertIn('id="phone-approve-button" disabled>Approve</button>', page)
-        # AGE-894: the phone page says how sending works and that the console never sends; Approve is one tap away.
+        # AGE-894: the phone page says how sending works; Approve is one tap away.
         guide = page.index('id="approve-guide"')
         self.assertLess(guide, page.index('id="phone-approval"'))
-        self.assertIn('Nothing is ever sent from this console.', page)
+        self.assertNotIn('Nothing is ever sent from this console.', page)  # AGE-8477: no longer true once the button is on
         self.assertIn('reopen this same letter (Draft history lists it)', page)  # RETURN #2324: not "from here"
         self.assertNotIn('copy the letter from here', page)
         self.assertIn('<a href="#phone-approval">Approve</a>', page)

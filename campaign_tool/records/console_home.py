@@ -218,7 +218,7 @@ def decision_rows(model, today):
             group, _ = NEXT.get(kind, ("request" if kind in ("first-request", "message_link") else "follow-up", None))
             link = "/review?id=" + urllib.parse.quote(ident, safe="")
             add(ident, group, kind, row["agency_id"], row["request_id"], why or "Draft awaiting decision", age, link, "queue", when=when)
-        elif row["status"] == "approved" and kind not in NEXT and kind != "message_link" and (ident, row["revision"]) in unclear:
+        elif row["status"] == "approved" and kind not in NEXT and kind != "message_link" and (ident, row["revision"]) in unclear and not row.get("letter"):
             add(ident, "send", kind, row["agency_id"], row["request_id"], UNCLEAR_SEND, age,
                 "/review?id=" + urllib.parse.quote(ident, safe=""), "sends", when=when)
     public = model["public"]
@@ -753,10 +753,11 @@ def render_home(model, token):
                                                          len(waiting["rows"]) if overdue is not None else 0))
            + "".join('<p role="status" class="diag">%s, so the 7-day count may be low.</p>' % esc(why)
                      for why in (left_out, no_clock and console_calendar.no_due_words(no_clock)) if why)]
+    letters = console_page_approve.letters_note(queue.get("rows", []), model.get("mail_offices"))
     approved_boxes = [render_in_drafts(model, agency_names),
                       # AGE-3184 live 12-18: letters G approved here and no records update has used yet were on no page.
                       console_page_approve.saved_note(queue.get("rows", []), queue.get("held_mail"),
-                                                      model.get("mail_offices")) if queue["state"] == "ok" else ""]
+                                                      model.get("mail_offices")) + letters if queue["state"] == "ok" else ""]
     # AGE-3184 live 390 px after f268d369: "Check your Drafts folder" and its three office links filled the phone
     # screen, and the one letter to approve started under the bottom bar. With something to decide, that comes
     # first and the letters G already approved follow it; with nothing to decide, they stay on top.
@@ -789,7 +790,7 @@ def render_home(model, token):
         out.append("<p>No packets pending.</p>")
     if not rows and not blocked:
         # A letter still to send is something G does (Ready to send, above), so Home never says "Nothing needs you".
-        to_send = bool((model.get("in_drafts") or {}).get("rows"))
+        to_send = bool((model.get("in_drafts") or {}).get("rows") or letters)
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
                    if decision_count == "unknown" else '<p>Nothing to approve.</p>' if to_send
                    else '<p>All caught up. Nothing needs you.</p>')

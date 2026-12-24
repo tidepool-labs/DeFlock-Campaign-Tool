@@ -449,5 +449,5 @@ def serve(handler):
     options = handler.options
     hooks = getattr(handler.server, "jobs_hooks", {})
     runner = hooks.get("runner") or (jobs.system_runner if options.get("system", True) else jobs._disabled)
-    units = jobs.discover(extra=(*COMPANIONS, *options.get("timers", ())))
+    units = jobs.discover(extra=(*COMPANIONS, *options.get("timers", ()), *jobs.sender(handler)))
     handler._send(200, render(load(options.get("run_report_path"), units=units, runner=runner)))
