@@ -6,6 +6,8 @@ import io
 import json
 import re
 import sys
+from functools import cache, partial
+from operator import call
 
 from . import approval_queue, followup_clock, followup_findings, followup_state
 from .intake.folder import secure_open
@@ -282,10 +284,10 @@ def _table(project, agency):
     return rows
 
 
-def same_run_denials(project, run_id):
+def same_run_denials(project, run_id, ask):
     """Same-run denial-log entries by (agency_key, request_id); unavailable or invalid evidence is simply absent."""
     from . import denial_log  # deferred: denial_log imports this module
-    report = denial_log.load(project, run_id)
+    report = denial_log.load(project, run_id, ask=ask)
     if (not isinstance(report, dict) or report.get("state") != "available" or report.get("run_id") != run_id
             or report.get("schema") != "records-denial-log-v1"):
         return {}
@@ -295,28 +297,31 @@ def same_run_denials(project, run_id):
     return out
 
 
-def route_run(project, run_id, *, analysis_root=None, findings=None):
-    """`findings` (already loaded by the caller) wins over `analysis_root`; neither means the legacy routes."""
+def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
+    """`findings` (already loaded by the caller) wins over `analysis_root`; neither means the legacy routes.
+    `ask`: the caller's `cache(call)`, one read of each input for the whole step."""
+    ask = ask or cache(call)
     if findings is None and analysis_root is not None:
-        findings = followup_findings.load_reviewed_contradictions(project, run_id, analysis_root)
-    states = followup_state.classify_run(project, run_id)
+        findings = followup_findings.load_reviewed_contradictions(project, run_id, analysis_root, ask)
+    states = ask(followup_state.classify_run, project, run_id, ask)
     project = followup_state.received_items._safe_dir(project)
     root = project / "run-outputs" / run_id
-    register = followup_clock.read_register(project, run_id)
+    register = followup_clock.read_register(
+        project, run_id, partial(ask, followup_state.response_items._read_bytes))
     if register is None or register["as_of"] != states["as_of"]:
         raise ValueError("followup_route_register")
-    queue = approval_queue.load_queue(project)
-    report = followup_state._read(root / "outcomes" / "timeline.json")
+    queue = ask(approval_queue.load_queue, project)
+    report = ask(followup_state._read, root / "outcomes" / "timeline.json")
     clocks = followup_state._index(followup_clock.clock_table(
-        register, followup_clock.load_settings(project), queue, report, as_of=states["as_of"]))
+        register, ask(followup_clock.load_settings, project), queue, report, as_of=states["as_of"]))
     try:
-        ratings = followup_state._read(root / "outcomes" / "response-items.json")
+        ratings = ask(followup_state._read, root / "outcomes" / "response-items.json")
     except FileNotFoundError:
         ratings = {"requests": []}
     by_items = followup_state._index(ratings["requests"])
     tables = {r["agency_key"]: _table(project, r["agency_key"]) if _file_safe(r["agency_key"]) else []
               for r in states["requests"]}
-    denials = same_run_denials(project, run_id)
+    denials = same_run_denials(project, run_id, ask)
     rows = []
     for state in states["requests"]:
         key = (state["agency_key"], state["request_id"])

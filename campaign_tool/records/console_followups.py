@@ -5,9 +5,9 @@ flags, route pattern and a reason from the router's fixed vocabulary. It never c
 evidence, queue ids or caught error text. ``render`` is a pure, form-free section for the agency and review pages.
 Machine leads only: review required, not a legal finding, not an approval.
 """
-import os
 import re
-import stat
+from functools import cache, partial
+from operator import call
 
 from . import followup_clock, followup_route, followup_state
 from .outcomes import timeline
@@ -34,7 +34,6 @@ ENVELOPE = {"schema", "source_project_id"}
 DOC_KEYS = {"state", "run_id", "as_of", "requests"}
 ROW_KEYS = {"agency_key", "request_id", "ledger_request_id", "state_source", "display_state", "flags", "item_needs",
             "route_source", "pattern", "reason"}
-_SOURCES = ("timeline.json", "response-items.json")
 
 
 def unavailable(run_id=None):
@@ -108,30 +107,21 @@ def validate(doc, run_id=None):
     return doc
 
 
-def _regular(path):
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("followup_reading_source")
-
-
-def _state_rows(project, run_id):
+def _state_rows(project, run_id, ask):
     """(states, ratings keys, register) for the exact run, or raise: required sources must exist and be regular."""
     root = followup_state.received_items._safe_dir(project)
     outcomes = root / "run-outputs" / run_id / "outcomes"
-    for name in _SOURCES:
-        _regular(outcomes / name)
-    _regular(root / "run-outputs" / run_id / followup_clock.REGISTER_NAME)
-    states = followup_state.classify_run(root, run_id)
-    ratings = followup_state._index(followup_state._read(outcomes / "response-items.json")["requests"])
-    register = followup_clock.read_register(str(root), run_id)
+    states = ask(followup_state.classify_run, root, run_id, ask)
+    ratings = followup_state._index(ask(followup_state._read, outcomes / "response-items.json")["requests"])
+    register = followup_clock.read_register(root, run_id, partial(ask, followup_state.response_items._read_bytes))
     if register is None or register["as_of"] != states["as_of"]:
         raise ValueError("followup_reading_register")
     return states, ratings, followup_state._index(register["requests"])
 
 
-def _routes(project, run_id):
+def _routes(project, run_id, ask):
     try:
-        return {(r["agency_key"], r["request_id"]): r for r in followup_route.route_run(project, run_id)}
+        return {(r["agency_key"], r["request_id"]): r for r in followup_route.route_run(project, run_id, ask=ask)}
     except Exception:  # route-only failure: the partition stays visible, pattern and reason become unknown
         return None
 
@@ -141,8 +131,9 @@ def read(project, run_id):
     try:
         if not isinstance(run_id, str) or timeline._RUN_ID.fullmatch(run_id) is None:
             return unavailable()
-        states, ratings, register = _state_rows(project, run_id)
-        routes = _routes(project, run_id)
+        ask = cache(call)
+        states, ratings, register = _state_rows(project, run_id, ask)
+        routes = _routes(project, run_id, ask)
         rows = []
         for state in states["requests"]:
             key = (state["agency_key"], state["request_id"])

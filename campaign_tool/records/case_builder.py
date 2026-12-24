@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import re
+from operator import call
 
 from .. import law
 from . import ask_gate, campaign_config, followup_drafter as drafter, followup_findings, followup_route, followup_state
@@ -52,9 +53,9 @@ def _law_context(project):
             "package_sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def _source_item(project, run_id, agency, sha):
+def _source_item(project, run_id, agency, sha, ask):
     try:
-        report = followup_state._read(project / "run-outputs" / run_id / "outcomes" / "received-items.json")
+        report = ask(followup_state._read, project / "run-outputs" / run_id / "outcomes" / "received-items.json")
     except FileNotFoundError:
         return None
     found = [i.get("item_id") for i in report.get("items", []) if isinstance(i, dict)
@@ -62,7 +63,7 @@ def _source_item(project, run_id, agency, sha):
     return found[0] if len(found) == 1 and isinstance(found[0], str) else None
 
 
-def vague_context(project, run_id, route_row):
+def vague_context(project, run_id, route_row, ask=call):
     """Resolve a vague_answer route's locators back to the same-run denial log (a route's own claim is never authority).
 
     Raises CaseError, with nothing written, on any identity, hash, page or quote-digest mismatch.
@@ -70,7 +71,7 @@ def vague_context(project, run_id, route_row):
     from . import denial_log  # deferred: denial_log imports followup_route
     located = route_row.get("vague_answer_evidence")
     _need(isinstance(located, list) and located and all(isinstance(x, dict) for x in located), "vague_evidence_missing")
-    report = denial_log.load(project, run_id)
+    report = denial_log.load(project, run_id, ask=ask)
     _need(report.get("state") == "available" and report.get("run_id") == run_id, "vague_evidence_unavailable")
     key = (route_row.get("agency_key"), route_row.get("request_id"))
     by_id = {e["id"]: e for e in report["entries"] if (e.get("agency_key"), e.get("request_id")) == key}
@@ -82,7 +83,7 @@ def vague_context(project, run_id, route_row):
         kind, expected = followup_route._vague_candidate(entry)
         _need(kind == "eligible" and expected == locator, "vague_evidence_mismatch")
         words = entry["agency_words"]
-        entries.append({"denial_id": entry["id"], "item_id": _source_item(root, run_id, key[0], words["doc_sha256"]),
+        entries.append({"denial_id": entry["id"], "item_id": _source_item(root, run_id, key[0], words["doc_sha256"], ask),
                         "quote": words["quote"], "page": words["page"], "doc_sha256": words["doc_sha256"],
                         "agency_citation": {"text": list(entry["agency_citation"]["text"]), "label": CITATION_LABEL}})
     return {"entries": entries, "law_package": _law_context(project)}
