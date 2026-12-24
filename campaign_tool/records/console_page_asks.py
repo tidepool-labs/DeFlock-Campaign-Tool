@@ -6,8 +6,6 @@ from urllib.parse import parse_qs, quote
 from . import ask_gate, ask_ledger as ledger, console_layout, meeting_claims
 from .outcomes.reading import esc
 
-PATHS = ("/asks",)
-NAV = ("Past requests", 31)
 STATUS = {"produced": "Records provided", "answered": "Answered", "denied": "Denied",
           "no-records": "No records found", "closed": "Closed", "pending": "Waiting for a reply"}
 # AGE-3184 census 12-17: a question with no answer on record, or with answers that disagree or are not checked against
@@ -536,8 +534,7 @@ def beside(row, data, edit="", check="", said=None, act="", name=None):
 def serve(handler):
     args = parse_qs(handler.path.partition("?")[2], keep_blank_values=True)
     if args and (set(args) != {"agency"} or len(args["agency"]) != 1):
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     data = handler.options["source"].ask_history()
     from .console_page_facts import list_names  # AGE-3184: each office as the Agencies list names it (display only)
     names = list_names(handler.options.get("project"), handler.options.get("run_id")) if data else {}
@@ -547,8 +544,7 @@ def serve(handler):
     elif args:
         key = args["agency"][0]
         if key not in data["agencies"]:
-            handler._fail(404)
-            return True
+            return handler._fail(404)
         out.append(panel(data, key, name=names.get(key)))
     else:
         out.append('<p>Choose an agency to see what we asked and how it replied.</p>')
@@ -578,5 +574,4 @@ def serve(handler):
                 out.append('<li><a href="/asks?agency=%s"><strong>%s</strong><small>%s</small></a></li>'
                            % (quote(key, safe=""), esc(agency["name"]), esc(_held(agency))))
             out.append("</ul>")
-    handler._send(200, console_layout.shell(NAV[0], "".join(out), NAV[0], page_style=STYLE))
-    return True
+    handler._send(200, console_layout.shell("Past requests", "".join(out), "Past requests", page_style=STYLE))

@@ -29,7 +29,6 @@ from .outcomes.reading import esc
 
 ROUTE = "/approvals/phone-approve"
 SCRIPT = "/phone-approve.js"
-PATHS = (ROUTE, SCRIPT)
 ACTION = "phone_approve"  # console_apply.PHONE_APPROVE
 PACIFIC = ZoneInfo("America/Los_Angeles")
 ASSERTION = ("authenticator_data", "client_data", "signature")
@@ -145,9 +144,7 @@ def section(handler, row, payload, choice=None, *, in_queue=False):
 
 
 def serve(handler):
-    """GET of the static script; False for any other path."""
-    if handler.path != SCRIPT:
-        return False
+    """GET of the static script."""
     from .admin_panel import SECURITY
     handler.send_response(200)
     handler.send_header("Content-Type", "text/javascript; charset=utf-8")
@@ -156,7 +153,6 @@ def serve(handler):
         handler.send_header(k, v)
     handler.end_headers()
     handler.wfile.write(SCRIPT_BYTES)
-    return True
 
 
 def journaled_nonces(journal):

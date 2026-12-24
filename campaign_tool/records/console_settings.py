@@ -132,7 +132,4 @@ def render(source):
 
 
 def serve(handler):
-    if handler.path != '/settings':
-        return False
     handler._send(200, render(handler.options['source']))
-    return True

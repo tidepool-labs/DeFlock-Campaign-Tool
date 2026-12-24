@@ -280,17 +280,12 @@ def render(doc, outcome=None):
 
 def serve(handler):
     """GET /holds with an optional single held outcome. There is no POST route."""
-    parts = urllib.parse.urlsplit(handler.path)
-    if parts.path != "/holds":
-        return False
     try:
-        query = urllib.parse.parse_qs(parts.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query, keep_blank_values=True,
+                                      strict_parsing=True, max_num_fields=1)
     except ValueError:
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     outcome = query.get("outcome", [None])[0]
     if query and outcome not in HELD:
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     handler._send(200, render(handler.options["source"].holds(), outcome))
-    return True

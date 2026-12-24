@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from campaign_tool.records import approval_queue as aq, console_export, console_home, console_pages, console_snapshot, denial_log
+from campaign_tool.records import approval_queue as aq, console_export, console_home, console_snapshot, denial_log
 from campaign_tool.records.extraction_ledger import ExtractionLedgerAdapter
 from campaign_tool.records.ledger import store
 from campaign_tool.records.outcomes import received_items
@@ -28,6 +28,7 @@ from tests.records.test_console_journal import Journal, holding_line
 from tests.records.test_console_model import SEND_ROW
 from tests.records.test_console_run import make as make_report
 
+# By hand, for test_console_routes too: it holds the console's own table against this list.
 GET_PATHS = (
     "/", "/board", "/agency", "/approve", "/review", "/findings", "/findings/review", "/drafts", "/next-steps",
     "/timeline", "/calendar", "/calendar.ics", "/asks", "/changes", "/decisions", "/documents", "/document", "/page",
@@ -252,7 +253,6 @@ class Guard(CopyReads):
         return held
 
     def test_no_page_looks_for_a_file_the_copy_never_holds(self):
-        self.assertLessEqual(set(console_pages._ROUTES), set(GET_PATHS))  # a new page joins the list above
         self.make_export(RUN, self.fill)
         held = self.held(self.root / "exports" / self.make_export(RUN2, self.fill))
         self.up()

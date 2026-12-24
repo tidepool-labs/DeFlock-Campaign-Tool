@@ -285,16 +285,11 @@ def render_page(doc, token, held=frozenset(), names=None):
 
 
 def serve(handler):
-    path = urllib.parse.urlsplit(handler.path)
-    if path.path != "/findings/review":
-        return False
-    if path.query:
-        handler._fail(400)
-        return True
+    if urllib.parse.urlsplit(handler.path).query:
+        return handler._fail(400)
     root = getattr(handler.server, "analysis_root", None)
     if root is None:
-        handler._send(200, render_page(None, None))
-        return True
+        return handler._send(200, render_page(None, None))
     form_ok = handler.server.decisions_dir is not None
     doc, held, token = load(root), frozenset(), handler.csrf_token() if form_ok else None
     if form_ok:
@@ -304,7 +299,6 @@ def serve(handler):
             doc, token = {"state": "unavailable", "code": "finding_pending_unreadable"}, None
     names = office_names(handler, root, doc["rows"]) if doc["state"] == "ok" else {}
     handler._send(200, render_page(doc, token, held, names))
-    return True
 
 
 def post(handler):

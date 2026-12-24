@@ -775,23 +775,18 @@ def _project_source(project):
 def serve(handler):
     from .admin_panel import SECURITY
     parts = urllib.parse.urlsplit(handler.path)
-    if parts.path not in ("/calendar", "/calendar.ics"):
-        return False
     now = datetime.now(timezone.utc)
     first = _month(urllib.parse.parse_qs(parts.query).get("month", [None])[0], now.date())
     if first is None:
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     options = handler.options
     try:
         model = load(options["project"], options["run_id"], now,
                      meetings_dir=getattr(handler.server, "meetings_dir", None), source=options.get("source"))
     except ValueError:
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     if parts.path == "/calendar":
-        handler._send(200, render(model, now.date(), first))
-        return True
+        return handler._send(200, render(model, now.date(), first))
     data = to_ics(entries(model, now.date()), now).encode("utf-8")
     handler.send_response(200)
     handler.send_header("Content-Type", "text/calendar; charset=utf-8")
@@ -801,7 +796,6 @@ def serve(handler):
     handler.end_headers()
     if handler.command != "HEAD":
         handler.wfile.write(data)
-    return True
 
 
 def main():

@@ -4,7 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from campaign_tool.records import console_edge_smoke as smoke, console_pages
+from campaign_tool.records import console_edge_smoke as smoke
+from tests.records.test_console_routes import GET_PATHS, GONE
 
 
 class RegisteredPageSweepTests(unittest.TestCase):
@@ -39,20 +40,17 @@ class RegisteredPageSweepTests(unittest.TestCase):
         )
 
     def test_c1_real_registry_reaches_both_rounds(self):
-        """C1: Every registered path, including non-nav aliases, reaches both GET rounds."""
+        """C1: Every page of the console, in the menu or not, and the odd addresses reach both GET rounds, each once."""
         self.run_sweep("access")
-        self.assert_get_rounds(dict.fromkeys((*smoke.GET_PATHS, *sorted(console_pages._ROUTES))))  # each once
-
-    def test_c1_overlap_preserves_fixed_order(self):
-        """C1: An overlapping route is probed once per round, without reordering fixed paths."""
-        with mock.patch.object(console_pages, "_ROUTES", dict.fromkeys(("/zzz", "/board", "/aaa"))):
-            self.run_sweep("access")
-        self.assert_get_rounds((*smoke.GET_PATHS, "/aaa", "/zzz"))
+        paths = [*sorted((*GET_PATHS, *GONE)), "/board?filter=overdue", "/agency?agency=x", "/send?id=" + "0" * 64,
+                 "/healthz", "/does-not-exist", "/%2e%2e/etc/passwd"]
+        self.assertEqual(len(paths), len(set(paths)))
+        self.assert_get_rounds(paths)
 
     def test_c2_only_one_page_served_anonymously_fails(self):
         """C2: An anonymous 200 on any one registered page fails either sweep mode."""
         for mode in ("access", "isolation"):
-            for page in console_pages._ROUTES:
+            for page in sorted({*GET_PATHS} - {"/", "/board"}):  # these two are asked over http as well
                 with self.subTest(mode=mode, page=page):
                     self.requests.clear()
                     self.reply = lambda m, p, h: (200 if (m, p, h) == ("GET", page, {}) else 403, [])
