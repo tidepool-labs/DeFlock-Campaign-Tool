@@ -210,7 +210,7 @@ class Switch(Case):
 
     def test_anything_but_one_of_the_two_words_is_off(self):
         world = self.world()
-        for word in (None, "", "on", "LIVE", "live test", "live\ntest"):
+        for word in (None, "", "on", "LIVE", "live test", "live\ntest", "live" + " " * 12 + "other", "live\n" + "\n" * 11 + "test"):
             world.switch(word)
             self.assertFalse(world.tap() or world.tap(mode="test"), word)
         Path(world.j, "SEND-ON").unlink()
@@ -306,8 +306,18 @@ class Cancel(Case):
         world.tap()
         for minute in (0, 29, 62, 63):
             world.tick(minute)
-        self.assertEqual((world.file("answers"), world.state(59), world.state(62)), (["READY"] * 2, "waiting", "not_sent late"))
+        self.assertEqual((world.file("answers"), world.state(59), world.state(60)), (["READY"] * 2, "waiting", "not_sent late"))
         self.assertEqual(world.mails(), [])
+
+    def test_the_60_minutes_run_from_the_second_of_the_tap(self):
+        world = self.world()
+        world.tap()
+        tap = {**cj.read(world.j)[0], "at": "2026-12-23T12:00:01Z"}
+        for clock, state in (("13:00:00", "waiting"), ("13:00:01", "not_sent"), ("13:00:30", "not_sent")):
+            now = ls._at({"at": "2026-12-23T%sZ" % clock})
+            self.assertEqual(ls.letters([tap], world.pin.source_project_id, now)[world.ident]["state"], state, clock)
+        world.tick(59, before_line=lambda: setattr(ls, "_now", lambda: later(60)))  # over between READY and the lock
+        self.assertEqual((world.file("answers"), world.mails(), world.lines()), (["READY"], [], [ls.SEND]))
 
     def test_a_clock_set_back(self):
         world = self.world()

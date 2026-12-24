@@ -25,7 +25,7 @@ from . import console_journal
 from .console_snapshot import SnapshotError
 
 SEND, SENDING, END = console_journal.LETTER_ACTIONS
-DELAY, LATE, SILENT = timedelta(minutes=30), timedelta(minutes=30), timedelta(minutes=5)
+DELAY, LATE, SILENT = timedelta(minutes=30), timedelta(minutes=60), timedelta(minutes=5)
 FRESH, ANSWER = 20, 120  # seconds: how old READY may be at the lock (the container waits 30 for GO), and the wait for an answer
 DAILY_LIMIT = 10
 BUSY = ("waiting", "sending", "sent", "unknown")
@@ -62,8 +62,8 @@ def letters(entries, project_id, now):
         elif letter:
             del out[entry["target_id"]]
     for letter in out.values():
-        if letter["state"] == "waiting" and now >= letter["due"] + LATE:
-            letter.update(state="not_sent", code="late", at=letter["due"] + LATE)
+        if letter["state"] == "waiting" and now >= letter["at"] + LATE:  # from the tap, not from the rounded "due"
+            letter.update(state="not_sent", code="late", at=letter["at"] + LATE)
         elif letter["state"] == "sending" and now >= letter["at"] + SILENT:
             letter["state"] = "unknown"
         if letter["mode"] == "test" and letter["state"] in ("sent", "unknown") and letter.get("code") != "already":
@@ -80,7 +80,7 @@ def mode(journal):
     """"live", "test" or None (off) from the switch file; anything unexpected in it is off."""
     try:
         with os.fdopen(os.open(os.path.join(journal, "SEND-ON"), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
-            word = stream.read(16).strip()
+            word = stream.read(16).removesuffix("\n")  # no strip: it could hide that more follows
     except (OSError, ValueError):
         return None
     return word if word in ("live", "test") else None
