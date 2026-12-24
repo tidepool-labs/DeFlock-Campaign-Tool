@@ -13,9 +13,6 @@ from zoneinfo import ZoneInfo
 from . import approval_queue as aq, console_export, console_journal, console_layout, console_snapshot
 from .console_layout import esc
 
-PATHS = ("/decisions",)
-NAV = ("Decisions", 40)
-
 PACIFIC = ZoneInfo("America/Los_Angeles")
 STAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 WAITING = "Waiting for the next records update"
@@ -295,12 +292,11 @@ def _page(content, technical=""):
 
 
 def serve(handler):
-    title = NAV[0]
+    title = "Decisions"
 
     def send(status, content):
-        handler._send(status, console_layout.start(title, title, task=True, page_style=STYLE) + content
-                      + console_layout.END + "\n")
-        return True
+        return handler._send(status, console_layout.start(title, title, task=True, page_style=STYLE) + content
+                             + console_layout.END + "\n")
 
     directory, pin = handler.server.decisions_dir, handler.pin
     if directory is None:

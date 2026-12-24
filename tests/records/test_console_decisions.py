@@ -434,13 +434,13 @@ class DecisionHistory(Journal):
 
         swap(older)
         self.up()
-        serve = console_pages.serve
+        find = console_pages.find
 
-        def after_pin(handler):
+        def after_pin(target):
             swap(newer)
-            return serve(handler)
+            return find(target)
 
-        with mock.patch.object(console_pages, "serve", after_pin):
+        with mock.patch.object(console_pages, "find", after_pin):
             self.assertIn(WAITING, rows(self.get("/decisions"))[0])
         self.assertIn('<span class="outcome">Done</span>', rows(self.get("/decisions"))[0])
 

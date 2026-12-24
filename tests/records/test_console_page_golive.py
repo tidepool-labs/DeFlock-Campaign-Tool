@@ -190,9 +190,6 @@ class GoLivePageTests(Base):
         self.assertEqual(self.http.post("/golive", {})[0], 404)
         self.assertEqual(self.http.send("PUT", "/golive")[0], 405)
         self.assertEqual(self.http.send("GET", "/golive/")[0], 404)
-        unrelated = mock.Mock(path="/golive/")
-        self.assertIs(console_page_golive.serve(unrelated), False)
-        self.assertEqual(unrelated.mock_calls, [])
         self.assertEqual((snapshot(), self.server.kept()), before)
 
     def test_c4_plain_words_first(self):

@@ -16,9 +16,9 @@ import time
 import urllib.parse
 from datetime import date, datetime, timezone
 
-from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, site_prs
-from . import ask_gate, console_origin, console_automation
-from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
+from . import approval_queue, console_findings, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates
+from . import ask_gate, console_origin
+from . import console_access, console_export, console_journal, console_layout, console_review, console_snapshot
 from . import console_data_age, console_pages, console_phone
 from .outcomes import unmatched
 from .outcomes.reading import esc
@@ -302,45 +302,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if not self._begin():
             return
-        if console_packets.serve(self):
-            return
-        if console_settings.serve(self):
-            return
-        if console_jobs.serve(self):
-            return
-        if console_automation.serve(self):
-            return
-        if console_home.serve(self):
-            return
-        if console_phone.serve(self):  # the static "Approve with phone" script (A6)
-            return
-        if console_review.serve(self):
-            return
-        if console_manual_events.serve(self):
-            return
-        if console_ocr.serve(self):  # OCR page confirm / reject
-            return
-        if console_holds.serve(self):  # held documents, read-only (DF2222-07)
-            return
-        if console_findings.serve(self):  # finding review (DF2007-06)
-            return
-        if console_redactions.serve(self):  # redactions waiting for sign-off (DF2007-08)
-            return
-        if site_prs.serve(self):  # captured site draft PRs, read-only (DF2007-09)
-            return
-        if console_documents.serve(self):  # Screen C
-            return
-        if console_board.serve(self):  # Screens A and B
-            return
-        if console_calendar.serve(self):  # Calendar
-            return
-        if console_oversight.serve(self):  # Screens E and F
-            return
-        if console_pages.serve(self):
-            return
-        if self.path.partition("?")[0] == "/dashboard":  # the old overview page: a saved link or an open form of it
-            return self._send(303, "", location="/")
-        self._fail(404)
+        page = console_pages.find(self.path)
+        if page is None:
+            return self._fail(404)
+        page.serve(self)
 
     def _refuse_method(self):
         self._fail(405)

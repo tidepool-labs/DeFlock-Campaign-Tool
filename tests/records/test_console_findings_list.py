@@ -86,14 +86,14 @@ class Handler:
 
 def get_findings(root, path="/findings"):
     handler = Handler(path, root)
-    assert page.serve(handler) is True
+    page.serve(handler)
     assert handler.sent is not None
     return handler.sent
 
 
 def get_review(root):
     handler = Handler("/findings/review", root)
-    assert cf.serve(handler) is True
+    cf.serve(handler)
     return handler.sent[1]
 
 
@@ -266,7 +266,7 @@ class AllFindings(AnalysisRoot):
             handler = Handler("/findings", self.root)
             handler.pin, handler.server.decisions_dir = object(), "journal-dir"
             with mock.patch.object(cf, "pending", side_effect=error, return_value=held) as pending:
-                self.assertTrue(page.serve(handler))
+                page.serve(handler)
             pending.assert_called_once_with(handler, self.root)
             return handler.sent[1]
 
@@ -419,9 +419,9 @@ class OfficeNames(AnalysisRoot):
 
     def pages(self, **kw):
         handler = self.handler("/findings", **kw)
-        self.assertIs(page.serve(handler), True)
+        page.serve(handler)
         review = self.handler("/findings/review", **kw)
-        self.assertIs(cf.serve(review), True)
+        cf.serve(review)
         return handler.sent[1], review.sent[1]
 
     def test_office_goes_by_the_agencies_list_name(self):

@@ -338,16 +338,11 @@ def render_page(doc, token, held=frozenset(), last=None):
 
 
 def serve(handler):
-    path = urllib.parse.urlsplit(handler.path)
-    if path.path != "/redactions":
-        return False
-    if path.query:
-        handler._fail(400)
-        return True
+    if urllib.parse.urlsplit(handler.path).query:
+        return handler._fail(400)
     store = getattr(handler.server, "flock_store", None)
     if store is None:
-        handler._send(200, render_page(None, None))
-        return True
+        return handler._send(200, render_page(None, None))
     form_ok = handler.server.decisions_dir is not None
     doc, held, last, token = load(store), frozenset(), {}, handler.csrf_token() if form_ok else None
     if form_ok:
@@ -356,7 +351,6 @@ def serve(handler):
         except ValueError:
             doc, token = {"state": "unavailable", "code": "redaction_pending_unreadable"}, None
     handler._send(200, render_page(doc, token, held, last))
-    return True
 
 
 def post(handler):

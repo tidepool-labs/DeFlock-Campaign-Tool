@@ -378,11 +378,6 @@ def render(model, now):
 
 
 def serve(handler):
-    split = urllib.parse.urlsplit(handler.path)
-    if split.path != "/site-prs":
-        return False
-    if split.query:
-        handler._fail(400)
-        return True
+    if urllib.parse.urlsplit(handler.path).query:
+        return handler._fail(400)
     handler._send(200, render(read(handler), _now(handler)))
-    return True

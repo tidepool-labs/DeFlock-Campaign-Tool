@@ -310,17 +310,6 @@ STYLE = """
 """
 
 
-def _day(value):
-    """An ISO time as a Pacific calendar day ("Nov 2, 2026"); None when it is not a time."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    try:
-        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return None if moment.tzinfo is None else console_layout.day(moment.astimezone(ZoneInfo("America/Los_Angeles")))
-
-
 def _name(row, items, names=None):
     """The page as G knows it: who sent it and when, never a file hash ("Alpha pd, received Nov 02, 2026, page 1").
     names: console_page_facts.agency_names(), so the office reads by its own name (AGE-3184 census 12-15: "Slo
@@ -336,7 +325,7 @@ def _document(row, items, names=None):
     key = item.get("agency_id")
     named = (names or {}).get(key) if isinstance(key, str) else None
     parts = [named or console_layout.words(key) or "A document"]
-    day = _day(item.get("received_at"))
+    day = console_layout.pacific_day(item.get("received_at"))
     if day:
         parts.append("received " + day)
     return ", ".join(parts)
@@ -563,38 +552,29 @@ def render_page(row, items, token, cites=None, names=None):
 
 
 def serve(handler):
-    path = urllib.parse.urlsplit(handler.path)
-    if path.path != "/ocr-review":
-        return False
-    args = urllib.parse.parse_qs(path.query, keep_blank_values=True)
+    args = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query, keep_blank_values=True)
     ident = args.get("id", [None])[0]
     if set(args) - {"id"} or len(args.get("id", [])) > 1 or (ident is not None and not PAGE_ID.fullmatch(ident)):
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     options = handler.options
     form_ok = handler.server.decisions_dir is not None
     token = handler.csrf_token() if form_ok else None
     try:
         doc = options["source"].ocr_pages()
     except OcrPagesError as error:
-        handler._send(200, render_list(None, {}, form_ok, error.code))
-        return True
+        return handler._send(200, render_list(None, {}, form_ok, error.code))
     except (OSError, ValueError, KeyError, TypeError):
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     items = _items(options["project"], options["run_id"])
     cites = _citations(options["project"], options["run_id"])
     from .console_page_facts import agency_names  # imported here: console_page_facts reaches console_export
     names = agency_names(options["project"], options["run_id"])
     if ident is None:
-        handler._send(200, render_list(doc, items, form_ok, cites=cites, names=names))
-        return True
+        return handler._send(200, render_list(doc, items, form_ok, cites=cites, names=names))
     row = next((r for r in doc["rows"] if r["id"] == ident), None)
     if row is None:
-        handler._fail(404)
-        return True
+        return handler._fail(404)
     handler._send(200, render_page(row, items, token, cites, names))
-    return True
 
 
 def post(handler):
