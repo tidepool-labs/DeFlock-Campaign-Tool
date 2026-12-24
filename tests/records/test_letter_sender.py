@@ -60,6 +60,7 @@ class Looks(Case):
                          ("Sent", md.fingerprint(raw), md.message_id(row["id"], row["revision"], "me@example.invalid")))
         self.assertIn(placed["message_id"], raw.decode())
         self.assertEqual(self.look(), ["NO already"])
+        self.assertEqual(self.look(tap(self.world.project, self.world.rows[0], mode="test")), ["NO already"])
 
     def test_the_digest_is_exported_and_names_everything_the_agency_gets(self):
         row = self.world.rows[0]

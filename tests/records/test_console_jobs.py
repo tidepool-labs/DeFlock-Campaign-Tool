@@ -12,7 +12,7 @@ from tests.records.test_admin_panel import Base
 from tests.records.test_console_copy import banned_words, visible_text
 
 UNITS = ["records-analysis.timer", "records-arrival.path", "records-backup-check.timer",
-         "records-console-check.timer", "records-health.timer", "records-run.timer"]
+         "records-console-check.timer", "records-health.timer", "records-letter-send.timer", "records-run.timer"]
 
 
 def fake(units):
