@@ -25,7 +25,6 @@ from .outcomes import unmatched
 
 FILE = "decisions-applied.jsonl"
 INTENT = "INTENT"  # write-ahead receipt line (never an outcome): recorded before an entry's live mutation, see ``settle``
-QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve")
 PHONE_APPROVE = "phone_approve"  # A6: value is the canonical JSON tap (campaign_tool.phone_approval.TAP_FIELDS)
 OCR_ACTIONS = {"ocr_confirm": "confirmed", "ocr_reject": "rejected"}  # OCR-REVIEW-ROUTE-1: the existing ocr_review.mark
 OCR_CORRECT = "ocr_correct"  # AGE-2758: a verified model correction, through ocr_review.correct
@@ -37,7 +36,8 @@ STORE_FAULTS = {"queue_invalid", "queue_unwritable", "journal_invalid", "packets
 # AGE-893: the draft check holding a letter (unclassified mail that arrived after G decided, a review not yet re-based) says
 # "not yet", not "no". The approve appends nothing and is tried again at the next run; it lands only when the check passes
 # for the exact revision G signed (a later edit refuses it). A phone tap keeps its expiry: one still held when its envelope runs
-# out is refused phone_expired (G taps again); the expiry is never waived. A letter still only reaches Drafts, never a send.
+# out is refused phone_expired (G taps again); the expiry is never waived. This run only ever leads to Drafts; mail_send.py asks
+# the same list before it sends.
 HELD = {"ask_review_required"}
 NOT_FINAL = TRANSIENT | STORE_FAULTS | HELD
 CODES = {"approval_unverified": "INVALID_TRANSITION", "stale_revision": "STALE_REVISION", "packet_stale": "STALE_REVISION", "approval_required": "SIGNATURE_REFUSED",
@@ -286,7 +286,7 @@ def _mark(project, entry):
     """Where the target's history stood before the mutation: the queue row's revision, or the packet / public-updates
     journal length. None when there is nothing to compare (an action whose replay is harmless, or an unknown target)."""
     action, ident = entry["action"], entry["target_id"]
-    if action in QUEUE_ACTIONS:
+    if action in cj.QUEUE_ACTIONS:
         row = next((r for r in aq.load_queue(project) if r["id"] == ident), None)
         return row["revision"] if row else None
     if action in ("packet_approve", "packet_reject"):
@@ -314,7 +314,7 @@ def _landed(project, entry, base):
         return (row["status"] == "approved" and row["revision"] == base + 2
                 and row["body"] == data["body"] and row.get("approved_by") == actor
                 and proof.get("signed_revision") == base + 1 and proof.get("click") == data["claims"])
-    if action in QUEUE_ACTIONS:
+    if action in cj.QUEUE_ACTIONS:
         with aq._Store(project, False) as store:
             raw = store.raw()
         for line in raw.split(b"\n")[:-1]:
@@ -436,6 +436,8 @@ def main(argv=None):
                 result = "MODEL_LINK_DEFERRED"  # compatibility reader only; do not write an intent or final receipt
             elif entry.get("action") == cj.REDACTION_ACTION:
                 result = "SIGNOFF_APPLY_REQUIRED"  # DF2007-08: left for `tools/flock_redact.py signoff-apply`; never receipted here
+            elif entry.get("action") in cj.LETTER_ACTIONS:
+                result = "LETTER_SENDER_ONLY"  # AGE-7652: left for letter_send.py; never receipted here
             elif entry["entry_id"] in done:
                 result = "ALREADY"
             elif entry.get("source_project_id") != pid:

@@ -19,7 +19,8 @@ Which engine build is installed is recorded by the Flock coordinator, not in thi
 ## Shipped, used by operators (no service)
 
 These run by hand from a checkout. None of them installs a schedule or
-publishes anything. None sends mail.
+publishes anything. None sends mail but `records mail-send`, and that only for the
+sender of approved letters, which is installed switched off (deploy/records-runtime/README.md).
 
 | Part | What it does | Evidence |
 | --- | --- | --- |

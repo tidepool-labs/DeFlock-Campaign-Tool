@@ -133,9 +133,12 @@ def finding_value(entry):
 
 REDACTION_ACTION = "redaction_signoff"  # DF2007-08: replayed by tools/flock_redact.py signoff-apply, not by decisions-apply
 LINE_APPROVAL_ACTION = "public_update_line_approval"  # DF2007-10: applied by decisions-apply through public_updates.approve_line
+QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve")  # every choice on a letter that decisions-apply takes
+LETTER_ACTIONS = ("letter_send", "letter_sending", "letter_end")  # AGE-7652: letter_send.py alone reads and acts on these
 
 
-def append(journal, pin, actor, route, action, target_id, revision_seen, value, choice=None, kind=None, *, guard_queue=False):
+def append(journal, pin, actor, route, action, target_id, revision_seen, value, choice=None, kind=None, *, check=None):
+    """One line, on disk before this returns. ``check(entries)``, asked under the lock, decides whether it is written."""
     entry = {"schema": SCHEMA, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "actor": actor,
              "route": route, "action": action, "target_id": target_id, "revision_seen": revision_seen, "value": value,
              "source_project_id": pin.source_project_id, "export_run_id": pin.run_id, "export_name": pin.name}
@@ -151,10 +154,8 @@ def append(journal, pin, actor, route, action, target_id, revision_seen, value, 
         lock = os.open(LOCK, os.O_RDWR | os.O_CREAT | flags, 0o600, dir_fd=directory)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if guard_queue:
-                note = overlay(journal, pin).get(target_id, "")
-                if target_id in pending_edit_ids(journal, pin) or note.startswith("pending apply:"):
-                    raise JournalError("stale_revision")
+            if check is not None and not check(read(journal)):
+                raise JournalError("stale_revision")
             fd = os.open(FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT | flags, 0o600, dir_fd=directory)
             try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode) or os.fstat(fd).st_size + len(data) > MAX_JOURNAL:
@@ -249,7 +250,7 @@ def pending_edit(server, ident, *, pin=None):
     return ident in pending_edit_ids(server.decisions_dir, pin)
 
 
-def pending_edit_ids(journal, pin):
+def pending_edit_ids(journal, pin, actions=("edit", "edit_click_approve")):
     """One bounded history read for all rows in a pinned page."""
     directory = os.open(pin.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -260,12 +261,17 @@ def pending_edit_ids(journal, pin):
     pending = set()
     for entry in read(journal):
         if (entry["source_project_id"] != pin.source_project_id or
-                entry["action"] not in ("edit", "edit_click_approve") or entry.get("kind") or entry["entry_id"] in applied):
+                entry["action"] not in actions or entry.get("kind") or entry["entry_id"] in applied):
             continue
         outcome = outcomes.get(entry["entry_id"], {})
         if not outcome.get("refusal") or outcome.get("outcome") == "DEFERRED":
             pending.add(entry["target_id"])
     return pending
+
+
+def waits(journal, pin, ident):
+    """Whether any choice on this letter still waits for the hourly run: every line, not only the newest (``overlay``)."""
+    return ident in pending_edit_ids(journal, pin, QUEUE_ACTIONS)
 
 
 def overlay(journal, pin):
@@ -278,7 +284,7 @@ def overlay(journal, pin):
     applied, outcomes = manifest.get("applied_journal_ids") or [], manifest.get("apply_outcomes") or {}
     notes = {}
     for entry in read(journal):
-        if entry["source_project_id"] != pin.source_project_id or entry["entry_id"] in applied or entry.get("kind") or entry["action"] == REDACTION_ACTION:
+        if entry["source_project_id"] != pin.source_project_id or entry["entry_id"] in applied or entry.get("kind") or entry["action"] in (REDACTION_ACTION, *LETTER_ACTIONS):
             continue  # a finding_review entry belongs to the analysis root and a redaction_signoff to the Flock store (each page shows its own pending state)
         outcome = outcomes.get(entry["entry_id"]) if isinstance(outcomes, dict) else None
         refusal = outcome.get("refusal") if isinstance(outcome, dict) else None

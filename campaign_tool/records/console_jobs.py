@@ -75,6 +75,7 @@ def discover(deploy_root=DEPLOY_ROOT, extra=()):
                 names.add(name)
     except OSError:
         pass
+    names.discard("records-letter-send.timer")  # off on purpose: no job to look at
     names.update(unit for unit in extra if UNIT_NAME.fullmatch(unit))
     return sorted(names)
 

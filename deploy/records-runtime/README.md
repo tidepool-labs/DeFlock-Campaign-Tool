@@ -1032,6 +1032,29 @@ retention in a comment.
   alter record custody, or prove removal of previously exposed identifiers. Historical
   cleanup needs a separately scoped owner decision.
 
+## Sender of approved letters (AGE-7652, off)
+
+`SEND_SWITCH` in VALUES.json, always `DECISIONS_DIR/SEND-ON`, also renders `records-letter-send.service` and a timer that looks
+every minute. Without it neither is rendered and every other file is unchanged. It needs `CONSOLE_EXPORT_DIR`, `WRITER_LEASE`,
+`CONTAINER_WRITER_LEASE` and the `CONTAINER_*` values.
+
+It is off twice: no page writes the tap that it waits for, and without the file `SEND-ON` the service does not start. The file
+holds one word. `test`: a letter goes to the test address only. `live`: it goes to the agency. Anything else is off. Removing the
+file stops every letter that waits. Only G decides that it is switched on.
+
+- `campaign_tool/records/letter_send.py` runs on the host and decides, under the lock of the decision journal, 30 to 60 minutes
+  after the tap. A letter that may have left is never handed over again, and an end that it does not know reads "unknown"; after a clean
+  refusal by the mail server G can tap again.
+- `records mail-send --project P` runs in the container for one letter. It looks at the letter, its approval and the mailbox,
+  signs in to the mail server, and waits for the word of the host. By itself it sends nothing.
+- `P/approvals/send.json` (0600) has exactly `smtp_host`, `smtp_port` (STARTTLS), `test_recipient` and `imap_config`, the path of
+  the settings of `mail-drafts`: user and password file are the ones named there.
+- `journalctl --user -u records-letter-send` shows the first 12 characters of a letter's id and a fixed word, no text or address.
+
+`release.py` and `upgrade_host.py` do not wait for this timer, but for a sender that runs. Both timer and service are copied by
+hand the first time; `release.py` says `BY_HAND` until they are. Before going back to an engine without them, remove `SEND-ON` and
+disable the timer.
+
 ## Analysis cycle (DFGL-20s, off by default)
 
 `run-analysis.sh` runs one bounded analysis cycle every 15 minutes (`records-analysis.timer`). It renders only when

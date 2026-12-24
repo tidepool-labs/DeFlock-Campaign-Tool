@@ -369,6 +369,9 @@ sends it from there himself. `approvals/mail-send.jsonl` holds the attempts of a
 earlier send path of the console, which is gone. The pages still read it, so a letter
 that went out, or may have gone out, says so.
 
+A sender for one approved letter exists beside the console and is switched off
+(deploy/records-runtime/README.md, "Sender of approved letters"). No page can start it.
+
 ## Local-only model
 
 Bound only to literal `127.0.0.1` (no host option). Every request must carry `Host: 127.0.0.1:PORT`; POSTs also need

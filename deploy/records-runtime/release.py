@@ -34,6 +34,8 @@ ENDS = {2: 'REFUSED', 3: 'NEEDS_REVIEW', 4: 'SETTLED', 5: 'NOT_VERIFIED', 75: 'B
 CUT_OFF = 'RUN_UNDO_FIRST', 'the last switch was cut off, or another one is still running'
 RANK = {'ok': 0, 'warn': 1, 'unknown': 2, 'stop': 3}        # EXIT in campaign_tool/records/pipeline_health.py
 CONSOLE, HEALTH, ANALYSIS = 'records-console.service', 'records-health.service', 'records-analysis.service'
+SENDER = 'records-letter-send.service'                      # it looks every minute; its half in the container takes the lease
+OFTEN = 'records-analysis.timer', 'records-letter-send.timer'
 MAIL = 'deflockslo-daily-mail.service'                      # the mail sync; it ends with our mail-arrival-stamp.sh
 VALUES = ('ENGINE_DIR', 'RUNTIME_DIR', 'RUN_RECORDS_SH', 'DECISIONS_DIR', 'CONSOLE_EXPORT_DIR', 'WRITER_LEASE',
           'CONTAINER_WRITER_LEASE', 'HOST_PYTHON', 'DOCKER', 'CONTAINER', 'CONTAINER_USER', 'CONTAINER_PYTHON', 'console_check_port')
@@ -231,9 +233,9 @@ def units_as_installed(h):
 
 
 def timers(h):
-    """{timer: [state, last, next]} in microseconds. The 15-minute analysis timer only has to stay active."""
+    """{timer: [state, last, next]} in microseconds. A timer that is due every few minutes only has to stay active."""
     rows = json.loads(systemctl('list-timers', '--all', '--output=json', 'records-*'))
-    times = {r['unit']: [r.get('last') or 0, r.get('next') or 0] for r in rows if r['unit'] != 'records-analysis.timer'}
+    times = {r['unit']: [r.get('last') or 0, r.get('next') or 0] for r in rows if r['unit'] not in OFTEN}
     return {name: [u['ActiveState'], *times.get(name, [0, 0])] for name, u in units(h).items() if name.endswith('.timer')}
 
 
@@ -251,7 +253,7 @@ def quiet(h, minutes, skip=(CONSOLE,)):
         need(job in skip, 'BUSY:' + job, 'is queued', 75)
     soon = (time.time() + minutes * 60) * 1e6
     for name, (state, _, due) in timers(h).items():
-        need(state != 'active' or due > soon or name == 'records-analysis.timer', 'BUSY:' + name, 'is due', 75)
+        need(state != 'active' or due > soon or name in OFTEN, 'BUSY:' + name, 'is due', 75)
 
 
 def lock(name, path):
@@ -531,7 +533,7 @@ def switch(h, want, new, who, still, strict):
         still()
         try_stamp(h, old, new)
         before, facts = {p: read(p) for p in want}, dict(history=history(h), timers=timers(h), failed=failed(h))
-        quiet(h, 10, skip=(CONSOLE, ANALYSIS))              # we hold the analysis lock: a cycle that starts now only skips
+        quiet(h, 10, skip=(CONSOLE, ANALYSIS, SENDER))      # we hold their locks: a cycle or a look that starts now only skips
         body = dict(old=old, new=new, by=who, history=facts['history'], before=before, after=want)
         entry = E / 'backups' / datetime.now(timezone.utc).strftime('upgrade-%Y%m%dT%H%M%S%fZ')
         named = dict(backup=entry.name, manifest_sha256=sha(json.dumps(body)))

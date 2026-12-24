@@ -1,8 +1,9 @@
-"""The record of sent letters is read as before, and nothing in the records engine can send a letter."""
+"""The record of sent letters is read as before, and only mail_send.py can send one, when letter_send.py says so."""
 import ast
 import contextlib
 import io
 import json
+import re
 import smtplib
 import unittest
 from pathlib import Path
@@ -54,16 +55,19 @@ class ResultsTests(Base):
 
 
 class NothingSendsTests(Base):
-    def test_no_module_of_the_records_engine_imports_a_way_to_send(self):
-        found, files = [], sorted(ENGINE.rglob("*.py"))
+    def test_one_module_of_the_records_engine_can_send_and_no_other_calls_it(self):
+        found, callers, files = [], [], sorted(ENGINE.rglob("*.py"))
         for path in files:
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            text = path.read_text(encoding="utf-8")
+            if re.search(r"mail_send(\.| import .*\b)(send|main)\b|[\"']mail-send[\"']|import .*\bletter_send\b|letter_send(\.(?!py\b)| import )", text):
+                callers.append(path.name)
+            for node in ast.walk(ast.parse(text)):
                 names = [a.name for a in node.names] if isinstance(node, (ast.Import, ast.ImportFrom)) else []
                 names += [node.module or ""] if isinstance(node, ast.ImportFrom) else []
                 if {name.rpartition(".")[2] for name in names} & {"smtplib", "outbox"}:
                     found.append(path.name)
         self.assertGreater(len(files), 100)
-        self.assertEqual(found, [])
+        self.assertEqual((found, callers), (["mail_send.py"], ["cli.py"]))  # cli.py: the command that the unit names
 
     def test_a_click_approval_goes_to_drafts_and_sends_nothing(self):
         path = self.root / "click-draft.json"
