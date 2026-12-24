@@ -16,9 +16,9 @@ import time
 import urllib.parse
 from datetime import date, datetime, timezone
 
-from . import approval_queue, console_board, console_calendar, console_documents, console_findings, console_holds, console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates, site_prs
-from . import ask_gate, console_origin, console_automation
-from . import console_access, console_export, console_journal, console_layout, console_review, console_settings, console_snapshot
+from . import approval_queue, console_findings, console_manual_events, console_ocr, console_oversight, console_packets, console_redactions, draft_templates
+from . import ask_gate, console_origin
+from . import console_access, console_export, console_journal, console_layout, console_review, console_snapshot
 from . import console_data_age, console_pages, console_phone
 from .outcomes import unmatched
 from .outcomes.reading import esc
@@ -302,45 +302,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return
         if not self._begin():
             return
-        if console_packets.serve(self):
-            return
-        if console_settings.serve(self):
-            return
-        if console_jobs.serve(self):
-            return
-        if console_automation.serve(self):
-            return
-        if console_home.serve(self):
-            return
-        if console_phone.serve(self):  # the static "Approve with phone" script (A6)
-            return
-        if console_review.serve(self):
-            return
-        if console_manual_events.serve(self):
-            return
-        if console_ocr.serve(self):  # OCR page confirm / reject
-            return
-        if console_holds.serve(self):  # held documents, read-only (DF2222-07)
-            return
-        if console_findings.serve(self):  # finding review (DF2007-06)
-            return
-        if console_redactions.serve(self):  # redactions waiting for sign-off (DF2007-08)
-            return
-        if site_prs.serve(self):  # captured site draft PRs, read-only (DF2007-09)
-            return
-        if console_documents.serve(self):  # Screen C
-            return
-        if console_board.serve(self):  # Screens A and B
-            return
-        if console_calendar.serve(self):  # Calendar
-            return
-        if console_oversight.serve(self):  # Screens E and F
-            return
-        if console_pages.serve(self):
-            return
-        if self.path.partition("?")[0] == "/dashboard":  # the old overview page: a saved link or an open form of it
-            return self._send(303, "", location="/")
-        self._fail(404)
+        page = console_pages.find(self.path)
+        if page is None:
+            return self._fail(404)
+        page.serve(self)
 
     def _refuse_method(self):
         self._fail(405)
@@ -416,7 +381,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                        "it down. Nothing has changed yet, and nothing is sent.</p><p><a href=\"/\">Back to Home</a></p>"))
 
     def _post_edit_click(self):
-        """Journal one Access-verified click for Drafts placement only; never send."""
+        """Journal one Access-verified click for Drafts placement only; this approval cannot be sent by letter_send.py."""
         if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
             return self._fail(403, ACCESS_REFUSED)
         try:
@@ -452,7 +417,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._fail(409, "ask_review_required")
             value = console_journal._canon({"body": body, "claims": claims})
             console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, "edit_click_approve",
-                                   ident, int(revision), value, guard_queue=True)
+                                   ident, int(revision), value,
+                                   check=lambda _: not console_journal.waits(self.server.decisions_dir, self.pin, ident))
         except console_journal.JournalError as error:
             return self._stale(ident) if str(error) == "stale_revision" else self._fail(503, "journal_unavailable")
         except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):

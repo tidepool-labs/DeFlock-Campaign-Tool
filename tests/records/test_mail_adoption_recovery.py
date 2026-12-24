@@ -24,8 +24,8 @@ import unittest
 
 from campaign_tool.records import mail_adoption
 from campaign_tool.records.intake import eml_export
+from campaign_tool.records.original_store import Store
 from campaign_tool.records.run import Pipeline
-from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
 from tests.records.test_mail_adoption_regression import _blob, _write_private, synthetic_receipt
 
 REPO = Path(__file__).resolve().parents[2]
@@ -66,25 +66,22 @@ CLI = "import sys\nfrom campaign_tool.records import mail_adoption\nsys.argv[0]=
 
 CRASH_AFTER_ENROLLMENT = """
 import os, sys
-from campaign_tool.records import mail_adoption
-from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
+from campaign_tool.records import mail_adoption, original_store
 def crash(*args):
     os._exit(17)   # hard crash: mail_messages already committed, nothing else runs
-def factory(*args):
-    return CanonicalMailBackend(*args, stage_runner_factory=crash)
-mail_adoption.adopt(sys.argv[1], sys.argv[2], config_path=sys.argv[3], apply=True, backend_factory=factory)
+original_store.installed_preservation_runner = crash
+mail_adoption.adopt(sys.argv[1], sys.argv[2], config_path=sys.argv[3], apply=True)
 """
 
 CRASH_AFTER_CLAIM = """
 import os, sys
-from campaign_tool.records import mail_adoption
-from campaign_tool.records.runner import canonical_mail
-real = canonical_mail.installed_preservation_runner
+from campaign_tool.records import mail_adoption, original_store
+real = original_store.installed_preservation_runner
 class Crashing:
     def __init__(self, inner): self.inner = inner
     def __getattr__(self, name): return getattr(self.inner, name)
     def promote(self, *args, **kw): os._exit(18)   # lease claimed, receipt not promoted
-canonical_mail.installed_preservation_runner = lambda *a, **kw: Crashing(real(*a, **kw))
+original_store.installed_preservation_runner = lambda *a, **kw: Crashing(real(*a, **kw))
 mail_adoption.adopt(sys.argv[1], sys.argv[2], config_path=sys.argv[3], apply=True)
 """
 
@@ -183,7 +180,7 @@ class AdoptionRecoveryTests(unittest.TestCase):
 
     # -- finding 2: enrollment before preservation ----------------------------
     def test_post_enrollment_exception_is_durably_incomplete_then_resumed(self):
-        failing = lambda *a: CanonicalMailBackend(*a, installed_preservation=False)
+        failing = lambda *a: Store(*a, installed_preservation=False)
         first = self.adopt(apply=True, backend_factory=failing)
         self.assertEqual(first["failures"], {"wp1_installed_preservation_adapter_missing": 2})
         self.assertEqual(first["after"]["incomplete_messages"], 2)

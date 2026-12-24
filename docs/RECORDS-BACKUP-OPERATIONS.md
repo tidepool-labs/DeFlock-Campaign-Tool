@@ -164,7 +164,8 @@ and any `docker exec` session also write. `records quiescence-audit` checks all 
 The evidence is an attestation the operator makes. The library does not authenticate it.
 
 1. Stop every writer unit: `records-run.{service,timer}`, `records-arrival.{path,service}`,
-   `deflockslo-daily-mail.{service,timer}`, `records-console.service`, `records-analysis.{service,timer}`. End any ad-hoc
+   `deflockslo-daily-mail.{service,timer}`, `records-console.service`, `records-analysis.{service,timer}` and, where it is
+   installed, `records-letter-send.{service,timer}`. End any ad-hoc
    `docker exec` session.
 2. Capture states (the same unit list as `quiescence_audit.WRITER_UNITS`) with a capture-time first line:
    `{ echo "Captured=$(date +%s)"; echo; systemctl --user show -p Id,ActiveState,SubState <units>; } > units.txt`.

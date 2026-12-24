@@ -259,9 +259,6 @@ def lines_in(model, state):
 
 # ---- rendering ---------------------------------------------------------------------------------------
 
-NAV = console_layout.nav()
-
-
 def _table(caption, headers, rows):
     if not rows:
         return "<p>None.</p>"
@@ -828,21 +825,17 @@ def _model(handler):
 
 
 def serve(handler):
-    """Called by admin_panel's GET handler. Returns True when it answered /oversight or /public-updates."""
-    path = urllib.parse.urlsplit(handler.path)
-    if path.path not in ("/oversight", "/public-updates") or path.query:
-        return False
+    """/oversight and /public-updates."""
+    path = urllib.parse.urlsplit(handler.path).path
     try:
         model = _model(handler)
     except ValueError:
-        handler._fail(503)
-        return True
-    if path.path == "/oversight":
+        return handler._fail(503)
+    if path == "/oversight":
         from .admin_panel import parse_as_of  # both import this module
         from .console_page_health import _backup
         model["backup"] = _backup(handler.server.backup_alerts_dir, parse_as_of(handler.options.get("as_of")))[0]
-    handler._send(200, render_oversight(model) if path.path == "/oversight" else render_public(model, handler.csrf_token()))
-    return True
+    handler._send(200, render_oversight(model) if path == "/oversight" else render_public(model, handler.csrf_token()))
 
 
 def _post_line_approval(handler, fields):

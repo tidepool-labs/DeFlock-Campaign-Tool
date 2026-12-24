@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from campaign_tool.records import mail_adoption, run_stages
+from campaign_tool.records import mail_adoption, original_store, run_stages
 from campaign_tool.records.intake import mail_delta, mail_wire, rfc822_adapter
 from tests.records import native_msg_fixtures
 from tests.records.mail_fixture import PDFS
@@ -68,7 +68,7 @@ def evidence(row, *without, **fields):
 def new_id(row, position, kind="attachment"):
     """The id that a row must have at this position of its message."""
     ref = json.loads(row["source_ref"])
-    mid = mail_adoption.message_id((ref["account"], ref["folder"], ref["uidvalidity"], ref["uid"]))
+    mid = original_store.message_id((ref["account"], ref["folder"], ref["uidvalidity"], ref["uid"]))
     return hashlib.sha256(json.dumps([kind, mid, position], separators=(",", ":")).encode()).hexdigest()
 
 
@@ -297,19 +297,21 @@ class BeforeASaveTests(Case):
                                "mail_wire_receipt_mismatch": 3, "mail_delta_io_or_ledger_error": 1, "source_hash_mismatch": 1})
 
     def test_a_reported_gap_keeps_its_code_when_the_mail_is_quarantined_too(self):
-        """An accepted gap must not start to block: the quarantine list is asked last."""
+        """An accepted gap must not start to block: a row that names its place and the quarantine list are asked later."""
         project = Project(self.directory, "both")
         receipt = project.receive("unresolved", mail("unresolved", text("Known.")))
         project.declare(receipt["original_eml"])
         project.quarantine(sha=receipt["original_eml"]["sha256"])
+        place = {name: receipt[key] for name, key in (("account", "account_id"), ("folder", "folder"), ("uidvalidity", "uidvalidity"), ("uid", "uid"))}
+        with contextlib.closing(sqlite3.connect(project.root / "ledger.sqlite")) as con, con:  # the old import names its place too
+            con.execute("INSERT INTO occurrences VALUES('old',?,'mail',?,NULL,NULL,'captured_legacy_mail','{}')", (receipt["original_eml"]["sha256"], json.dumps(place)))
         report = adopt(project)
         self.assertEqual((report["coded_gaps"], mail_adoption.blocking(report)), ({"original_scope_unresolved": 1}, False))
 
     def test_an_unfinished_message_that_a_resume_would_refuse_is_a_gap(self):
-        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
         project = Project(self.directory, "unfinished")
         receipt = project.receive("half saved", mail("half saved", text("Half."), pdf("A", "one.pdf")))
-        adopt(project, apply=True, backend_factory=lambda *a: CanonicalMailBackend(*a, installed_preservation=False))
+        adopt(project, apply=True, backend_factory=lambda *a: original_store.Store(*a, installed_preservation=False))
         self.assertEqual((adopt(project)["incomplete_messages"], adopt(project)["coded_gaps"]), (1, {}))
         with mock.patch.object(mail_adoption, "save_refusal", return_value="unsupported_rfc822_part"):
             self.assertEqual((adopt(project)["incomplete_messages"], adopt(project)["coded_gaps"]), (1, {}))  # an accepted code never hides it

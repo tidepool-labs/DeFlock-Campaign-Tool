@@ -7,8 +7,6 @@ from . import approval_queue, ask_ledger, console_board, console_layout, console
 from .ask_gate import MAIL as MAIL_KINDS
 from .outcomes.reading import esc
 
-PATHS = ('/approve',)
-NAV = None  # already a primary tab
 REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missing-records'}
 # G's own approval saved on this console but not yet used by a records update. Edit and approve is an approval too
 # (live 12-14: two such letters were counted "on hold").
@@ -134,8 +132,6 @@ def saved_note(rows, held=None, offices=None, skip=None):
 
 def pending(rows, model, today):
     """Exact agency/request match; unknown deadlines do not outrank known overdue ones."""
-    # Home's oversight module renders navigation at import time. Wait until
-    # the route registry has finished discovering this page.
     from . import console_home
 
     def key(row):
@@ -217,16 +213,16 @@ def serve(handler):
     try:
         pairs = parse_qsl(handler.path.partition('?')[2], keep_blank_values=True, strict_parsing=True, max_num_fields=1)
     except ValueError:
-        return handler._fail(400) or True
+        return handler._fail(400)
     field, ident = pairs[0] if pairs else ('', '')
     if pairs and (field not in ('id', 'done') or not DRAFT_ID.fullmatch(ident)):
-        return handler._fail(400) or True
+        return handler._fail(400)
     options = handler.options
     source = options['source']
     try:
         rows = {row['id']: row for row in source.queue_rows()}
         if field == 'done' and (ident not in rows or rows[ident]['kind'] not in MAIL_KINDS):
-            return handler._fail(404) or True
+            return handler._fail(404)
         model = (console_board.load(options['project'], options['run_id'], source) if options['run_id'] else
                  {'timeline': {}, 'received': {}})
         model.update(ask_ledger.mail_context(source, rows.values()))
@@ -244,15 +240,14 @@ def serve(handler):
                            ident if field == 'done' else None)  # only when nothing waits: one letter at a time
         ids = [row['id'] for row in queue]
         if field == 'id' and ident not in ids:
-            return handler._fail(404) or True
+            return handler._fail(404)
         if not queue:
             # AGE-3184 live 12-17 (GET only): with every letter on hold the page read "Approve" then "5 drafts are on
             # hold:", so G had to work out from the list that there was nothing to approve. The answer comes first.
             body = ('<section class="task"><h2>Nothing to approve</h2>%s</section>' % blocked if blocked else
                     '<p>All caught up. No letters wait for your approval.</p>')
-            handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body + saved,
-                                                    active='Approve'))
-            return True
+            return handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body + saved,
+                                                           active='Approve'))
         index = ids.index(ident) if field == 'id' else 0
         row = queue[index]
         next_id = ids[(index + 1) % len(ids)] if len(ids) > 1 else None
@@ -263,6 +258,5 @@ def serve(handler):
         header = (note + blocked + '<p id="approve-queue">Letter %d of %d.%s</p>' % (index + 1, len(ids), order) +
                   '<nav aria-label="Letters to approve">%s</nav>' % links + inbound(row, model, source=source))
     except ERRORS:
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     return console_review._show(handler, row['id'], 200, None, queue_header=header, rows=rows)

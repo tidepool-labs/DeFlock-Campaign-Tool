@@ -1,5 +1,7 @@
 """Shared, asset-free layout for the private records console."""
 import urllib.parse
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from .outcomes.reading import esc
 
@@ -247,6 +249,15 @@ def day(value, year=True):
             else "%s %d" % (value.strftime("%b"), value.day))
 
 
+def pacific_day(value, year=True):
+    """An ISO time as a Pacific calendar day (day()); None when it is not a time, or one without a zone."""
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return None if moment.tzinfo is None else day(moment.astimezone(ZoneInfo("America/Los_Angeles")), year)
+
+
 def mail_link(message_id, words):
     """A link that opens the mail with this Message-ID in the reader's own mail program."""
     return '<a href="mid:%s">%s</a>' % (esc(urllib.parse.quote(str(message_id).strip("<>"), safe="@")), esc(words))
@@ -263,9 +274,8 @@ def sources_banner(unavailable, notes=()):
 
 
 def more_links():
-    """Static More links followed by the optional in-package page links."""
-    # Page modules can import the shared layout while the registry is loading.
-    from . import console_pages
+    """MORE, then the pages with menu words in the table."""
+    from . import console_pages  # it imports every page, and every page imports this module
 
     return MORE + console_pages.nav_links()
 

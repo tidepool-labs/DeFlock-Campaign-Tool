@@ -4,7 +4,8 @@ import io
 import json
 import re
 
-from campaign_tool.records import draft_import
+from campaign_tool.records import console_journal, console_snapshot, draft_import
+from tests.records.test_console_journal import set_manifest
 from tests.records.test_draft_import import document
 from tests.records import test_console_hosted_decisions as home  # module import only: a HostedDecisions bound here would run a third time
 from tests.records.test_console_model import RUN
@@ -124,3 +125,22 @@ class HostedClickTests(home.HostedDecisions):
         status, _, page = self.public('GET', '/review?id=' + ident, token)
         self.assertEqual(status, 200)
         self.assertIn('Approved for Drafts placement, not sent', page)
+
+    def test_a_turn_down_that_the_hourly_run_put_off_refuses_the_click_also_under_a_newer_refused_line(self):
+        path = self.tmp / 'synthetic-click.json'
+        path.write_text(json.dumps(document()), encoding='utf-8')
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
+        ident = json.loads(output.getvalue())['id']
+        self.make_export()
+        pin = console_snapshot.Pinner(str(self.root)).pin()
+        console_journal.append(str(self.j), pin, 'G', '/approvals/reject', 'reject', ident, 0, 'not now')
+        newer = console_journal.append(str(self.j), pin, 'G', '/approvals/approve', 'approve', ident, 0, 'no signature')
+        refused = {newer: {'outcome': 'SIGNATURE_REFUSED', 'refusal': 'SIGNATURE_REFUSED'}}  # and no word on the older one
+        self.make_export(RUN + '-2', set_manifest(apply_outcomes=refused))
+        self.up()
+        before = (self.j / console_journal.FILE).read_bytes()
+        click = {'id': ident, 'body': self.row(ident)['body'], 'expected_revision': '0'}
+        self.assertEqual(self.public('POST', '/approvals/edit-click-approve', self.key.token(), **click)[0], 409)
+        self.assertEqual((self.j / console_journal.FILE).read_bytes(), before)

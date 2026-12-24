@@ -4,7 +4,6 @@ import json
 import re
 from contextlib import redirect_stderr
 from datetime import date, datetime, timedelta, timezone
-from types import SimpleNamespace
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq, console_calendar as cc, console_layout as layout
@@ -236,15 +235,12 @@ class DataAgeTests(snapshots.Panel):
         def serve(handler):
             current.unlink()  # simulate a broken selector after the request has pinned its data
             handler._send(200, base)
-            return True
 
-        test_page = SimpleNamespace(__name__="fixture", PATHS=("/age-fixture",), NAV=None, serve=serve)
-        with mock.patch.object(console_pages, "_discover", return_value=[test_page]):
-            routes, _ = console_pages._load()
+        test_page = console_pages.Page("/age-fixture", serve, console_pages.ALONE)
         self.up(as_of=self.now.date().isoformat())
         assert self.server is not None
         http = Http(self.server.server_port)
-        with mock.patch.object(console_pages, "_ROUTES", routes):
+        with mock.patch.object(console_pages, "PAGES", (test_page,)):
             status, headers, page = http.send("GET", "/age-fixture")
         self.assertEqual(status, 200)
         strip = self.status_strip(page)

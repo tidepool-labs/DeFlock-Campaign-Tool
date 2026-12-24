@@ -178,5 +178,6 @@ canonical key or request scope to escape an unresolved effect. The CLI's ordinar
 
 The records console sends nothing. An approved letter goes to the Drafts folder and G sends it from there himself.
 An earlier send path of the console used this outbox; it is gone. Its attempts stay in `approvals/mail-send.jsonl`, and
-the console still says so when a letter went out or may have gone out. A row that path left in `sending` is settled with
+the console still says so when a letter went out or may have gone out. The sender of approved letters
+(deploy/records-runtime/README.md), which is switched off, writes the same file and does not use this outbox. A row that path left in `sending` is settled with
 `reconcile`, as above.

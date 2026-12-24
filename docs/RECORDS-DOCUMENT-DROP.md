@@ -48,6 +48,9 @@ No record content selects arguments, adapters, or callbacks. A writable input, m
 missing file, over-limit input or inconsistent manifest is rejected. The import stops at the first fault and starts no other
 stage; the daily run extracts what was saved.
 
+A document on the quarantine list, by its hash or by its exact path in the drop, is refused before anything is written, also
+one that was saved earlier. `cursor_next` in the report is its place in the list, counted from 0. Take it out of the drop and make a new manifest.
+
 ## Preservation and limits
 
 Actual standalone bytes are sealed into the shared content-addressed store.

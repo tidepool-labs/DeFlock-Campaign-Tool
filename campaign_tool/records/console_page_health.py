@@ -10,8 +10,6 @@ from pathlib import Path
 from . import console_data_age, console_layout, console_runs_model, daily_backup, pipeline_health as health
 from .outcomes.reading import esc
 
-PATHS = ("/health",)
-NAV = None
 STATES = ("stop", "warn", "unknown", "ok")
 TOKEN = re.compile(r"[a-z_]{1,64}")
 ROLES = {"runtime": "Runtime", "records_root": "Mounted export"}
@@ -188,7 +186,7 @@ def _export(pin, path, now):
 
 def assessment(options, pin, analysis_root, now):
     """(report, fault): the pipeline assessment this page shows; Home's one-line verdict reads it through here too."""
-    from . import console_oversight  # avoid the layout's route discovery cycle
+    from . import console_oversight
 
     target = console_oversight._target(options.get("run_report_path"))
     if target is None:
@@ -509,9 +507,7 @@ def _plain_data(pin, path, now):
 
 
 def serve(handler):
-    if handler.path != "/health":
-        return False
-    from . import admin_panel, console_oversight  # avoid the layout's route discovery cycle
+    from . import admin_panel, console_oversight
 
     options, pin = handler.options, handler.pin
     path = options.get("run_report_path")
@@ -547,4 +543,3 @@ def serve(handler):
     handler._send(200, console_layout.start("System health", page_style=STYLE, task=True) + "\n".join(plain) + "\n" +
                   console_layout.run_details("<p>Each check is read when this page opens.</p>") + console_layout.END +
                   "\n")
-    return True

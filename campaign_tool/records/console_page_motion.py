@@ -14,8 +14,6 @@ from . import console_board as cb, console_layout, console_page_timeline as even
 from .outcomes import timeline as _tl
 from .outcomes.reading import esc
 
-PATHS = ("/motion",)
-NAV = ("Oversight", 5)
 DAYS = 14
 LATEST = 8
 PURPOSE = "Every open request: where it stands, who it waits on and what comes next."
@@ -296,7 +294,7 @@ def _step(row, queue, approvable):
 
 
 def _todos(open_rows, numbers, steps, queue, letters):
-    from . import console_oversight as co  # it builds the menu at import, which loads this page
+    from . import console_oversight as co
     mine = []
     if queue["state"] != "ok":
         mine.append("Letters to approve: not known. The list of drafts could not be read.")
@@ -344,7 +342,7 @@ def _kpis(model, all_rows, open_rows, waits, numbers, today):
 
 
 def render(model, today, queue):
-    out = [console_layout.start(NAV[0], NAV[0], task=True, page_style=STYLE), "<h1>Oversight</h1>",
+    out = [console_layout.start("Oversight", "Oversight", task=True, page_style=STYLE), "<h1>Oversight</h1>",
            '<p class="purpose">%s</p>' % esc(PURPOSE)]
     timeline = model["timeline"]
     if timeline["state"] != "ok":
@@ -378,15 +376,11 @@ def render(model, today, queue):
 
 
 def serve(handler):
-    if handler.path != PATHS[0]:  # the page takes no filter: an unexpected query is a 404, as on What changed
-        return False
     from . import console_oversight as co
     options = handler.options
     try:
         model = cb.load(options["project"], options["run_id"], options["source"])
     except ValueError:
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     today = datetime.now(timezone.utc).astimezone(events_page.PACIFIC).date()
     handler._send(200, render(model, today, co._load_queue(options["project"], options["source"], options["run_id"])))
-    return True

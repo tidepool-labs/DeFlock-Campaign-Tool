@@ -13,8 +13,6 @@ from .console_data_age import _pacific
 from .outcomes import changes
 from .outcomes.reading import esc
 
-PATHS = ("/changes",)
-NAV = ("Changes", 40)
 SCAN_CAP = 2000
 FIRST = "first export: nothing to compare"
 DIAG = {"history_unavailable": "The installed exports could not be listed safely.",
@@ -301,8 +299,6 @@ def build(handler):
 
 
 def serve(handler):
-    if handler.path != "/changes":
-        return False
     status, body = build(handler)
     if status == 200:
         from . import mail_coverage
@@ -310,6 +306,5 @@ def serve(handler):
         # alert; an email not filed yet, or a failed check, stays red (Home's rule, mail_coverage.needs_you).
         mail = mail_coverage.for_page(handler.options)
         body = mail_coverage.banner(mail, calm=not mail_coverage.needs_you(mail)) + body
-    handler._send(status, console_layout.start("What changed", NAV[0], task=True, page_style=STYLE) + body
+    handler._send(status, console_layout.start("What changed", "Changes", task=True, page_style=STYLE) + body
                   + console_layout.END + "\n")
-    return True

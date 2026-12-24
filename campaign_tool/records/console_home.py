@@ -912,19 +912,15 @@ def _week_line(entry, numbers):
 
 
 def serve(handler):
-    if urllib.parse.urlsplit(handler.path).path != "/":
-        return False
     options = handler.options
     try:
         model = load(options["project"], options["run_id"], options.get("run_report_path"),
                      meetings_dir=getattr(handler.server, "meetings_dir", None), source=options.get("source"))
     except ValueError:
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     model["findings_configured"] = getattr(handler.server, "analysis_root", None) is not None
     model["redactions_configured"] = getattr(handler.server, "flock_store", None) is not None
     model["site_prs"] = site_prs.read(handler)  # independent of the timeline and queue
     model["last_run"] = _guard(_last_run, options)
     model["not_working"] = _guard(console_not_working.load, options.get("run_report_path")) or {"state": "unavailable"}
     handler._send(200, render_home(model, handler.csrf_token()))
-    return True

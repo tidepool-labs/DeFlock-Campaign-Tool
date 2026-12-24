@@ -75,6 +75,7 @@ def discover(deploy_root=DEPLOY_ROOT, extra=()):
                 names.add(name)
     except OSError:
         pass
+    names.discard("records-letter-send.timer")  # off on purpose: no job to look at
     names.update(unit for unit in extra if UNIT_NAME.fullmatch(unit))
     return sorted(names)
 
@@ -342,11 +343,8 @@ def _disabled(args):
 
 
 def serve(handler):
-    if handler.path != "/jobs":
-        return False
     hooks = getattr(handler.server, "jobs_hooks", {})
     options = handler.server.options
     runner = hooks.get("runner") or (system_runner if options.get("system", True) else _disabled)
     github = github_runs(hooks.get("environ"), hooks.get("github_fetch", default_fetch))
     handler._send(200, render(discover(extra=options.get("timers", ())), runner, github, options.get("run_report_path")))
-    return True

@@ -506,17 +506,18 @@ def _click_claims_valid(claims):
 
 
 def _click_draft_proof(root, row, ap):
-    """An audit-only click proof permits Drafts placement, never outbox sending."""
+    """A click approves a letter for Drafts or, with the mark ``send``, for letter_send.py: one of the two, never both."""
     grant = ap.get("click")
     if not (row["kind"] == CORRESPONDENCE and ap["signature"] == "" and PHONE_FIELD not in ap
             and "choice" not in ap and DELEGATION not in ap and isinstance(grant, dict)
-            and set(grant) == {"payload_sha256", "claims"} and _click_claims_valid(grant["claims"])
+            and set(grant) - {"send"} == {"payload_sha256", "claims"} and grant.get("send", True) is True
+            and _click_claims_valid(grant["claims"])
             and isinstance(grant["payload_sha256"], str)
             and re.fullmatch(r"[0-9a-f]{64}", grant["payload_sha256"]) is not None
             and grant["payload_sha256"] == _draft_digest(root, row)):
         return None
     return {"signed_revision": ap["signed_revision"], "project": ap["project"],
-            "payload_sha256": grant["payload_sha256"], "click": grant["claims"]}
+            "payload_sha256": grant["payload_sha256"], "click": grant["claims"], **({"send": True} if "send" in grant else {})}
 
 
 def _fold(root, raw, verify=True):
@@ -881,7 +882,7 @@ def edit(root, id, actor, new_body, *, expected_revision=None):
         return _public(_row(root, store, id))
 
 
-def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revision):
+def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revision, send=False):
     """Approve the reviewed text only. Changed wording needs a saved, independently reviewed revision."""
     label = _label(actor)
     _need(isinstance(new_body, str) and new_body.strip() and len(new_body.encode("utf-8")) <= MAX_BODY, "invalid_draft")
@@ -892,7 +893,7 @@ def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revisi
         old = row.get("approval_evidence") or {}
         if (row["status"] == "approved" and row["revision"] == expected_revision + 2
                 and row["body"] == new_body and old.get("signed_revision") == expected_revision + 1
-                and old.get("click") == claims and row.get("approved_by") == label):
+                and old.get("click") == claims and old.get("send", False) is send and row.get("approved_by") == label):
             return _public(row)
         _need(row["revision"] == expected_revision, "stale_revision")
         _guard_recorded(row)
@@ -901,7 +902,7 @@ def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revisi
         _require_ask_review(root, row)
         edited = {**row, "body": new_body, "revision": row["revision"] + 1}
         proof = {"signed_revision": edited["revision"], "project": _project_id(root), "principal": label,
-                 "signature": "", "click": {"payload_sha256": _draft_digest(root, edited), "claims": claims}}
+                 "signature": "", "click": {"payload_sha256": _draft_digest(root, edited), "claims": claims, **({"send": True} if send else {})}}
         _need(proof["click"]["payload_sha256"] is not None, "approval_required")
         store.append([_event("edited", id, edited["revision"], label, body=new_body),
                       _event("approve", id, edited["revision"] + 1, label, approval=proof)])

@@ -25,7 +25,7 @@ class Handler:
 
 def get(data):
     handler = Handler(data)
-    assert page.serve(handler)
+    page.serve(handler)
     code, body = handler.sent or (None, "")
     return code, body.split('<main', 1)[1]
 

@@ -88,7 +88,7 @@ def load_history(run_report_path, now=None):
 
     ``skipped`` counts matching files that were invalid, mismatched or finished after ``now``; they take no
     slot in ``reports`` (every valid report, newest finish first, then run id). The display cap belongs to the page."""
-    from . import console_oversight  # lazy: its import-time nav() loads the page registry, which loads our page
+    from . import console_oversight
 
     target = console_oversight._target(run_report_path)
     if target is None:

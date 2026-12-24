@@ -146,6 +146,12 @@ def build_message(row, thread, from_addr, *, now=None):
     return msg.as_bytes()
 
 
+def letter_digest(row, thread):
+    """What a tap on "send" is bound to: all that the agency would get but the sender, the date and the revision."""
+    return fingerprint(build_message({**row, "revision": 0}, thread, "letter@example.invalid",
+                                     now=datetime(2000, 1, 1, tzinfo=timezone.utc)))
+
+
 # ---- read-only thread lookup ---------------------------------------------------------------
 
 def _eml_for(con, subject):
@@ -722,6 +728,7 @@ def place(project, config, *, factory=mail_poll.default_connect, now=None, only_
 
 def _place_rows(project, config, queue, factory, now, only_id, dry_run):
     rows = [r for r in queue if r["status"] == "approved" and r["kind"] not in draft_templates.NON_MAIL_KINDS
+            and not r["approval_evidence"].get("send")  # letter_send.py has this one: a copy in Drafts invites a second send
             and (only_id is None or r["id"] == only_id)]
     summary = {"placed": 0, "existing": 0, "failed": 0, "skipped": 0}
     with _Journal(project, not dry_run) as journal:

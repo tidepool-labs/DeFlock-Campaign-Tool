@@ -333,8 +333,7 @@ class CodedGapTests(unittest.TestCase):
         self.assertEqual(self.adopt()["coded_gaps"], {"original_scope_unresolved": 1})
         # Without the classification the backend refuses it (after side effects):
         # the code is the read-only prediction of canonical_original_binding_conflict.
-        from campaign_tool.records.runner.canonical_mail import CanonicalMailBackend
-        from campaign_tool.records.runner.contracts import Folder
+        from campaign_tool.records.original_store import Store, load_item
         scratch = Pipeline(self.base / "scratch-root").root.path
         scratch_ledger = scratch / "ledger.sqlite"
         original = receipt["original_eml"]
@@ -343,10 +342,10 @@ class CodedGapTests(unittest.TestCase):
                         (original["sha256"], original["bytes"], None, "2026-01-01T00:00:00+00:00",
                          "unresolved", "unresolved", None, "captured", "eml", "{}"))
             con.commit()
-        backend = CanonicalMailBackend(self.export, scratch / "intake", scratch_ledger)
+        backend = Store(self.export, scratch / "intake", scratch_ledger)
         backend.start_run(mail_adoption._identity(None))
         with self.assertRaisesRegex(ValueError, "^canonical_original_binding_conflict$"):
-            backend.preserve(path, "synthetic-adopt-account", Folder("Adoption", 900), 21)
+            backend.save(load_item(path))
 
     def test_unaccepted_binding_gap_is_reported_and_blocks(self):
         synthetic_receipt(self.export, uid=30)

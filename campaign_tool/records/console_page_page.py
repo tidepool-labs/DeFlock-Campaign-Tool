@@ -6,8 +6,6 @@ from urllib.parse import parse_qsl
 from . import console_documents as cd, console_layout
 from .console_page_document import FULL_HASH, PREFIX, _label, _office_names, _received
 
-PATHS = ("/page",)
-NAV = None
 BANNER = "Private; source text, review required; not for publication"
 PAGE = re.compile(r"[1-9][0-9]{0,8}")
 SHORT = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.:-]{0,59}")
@@ -82,7 +80,7 @@ def _plain(prefix, page, row, omitted, names=None, model=None):
                    % esc(MISSING[omitted]))
         return out
     pending = row["route"] == "ocr" and row["review_state"] == "pending"
-    day = cd._day(row["received_at"])
+    day = console_layout.pacific_day(row["received_at"])
     facts = ["Received " + day if day else "Date received not known"]
     if row["route"] == "ocr" and row["confidence_band"] in QUALITY:
         facts.append(QUALITY[row["confidence_band"]])
@@ -122,8 +120,7 @@ def _render(prefix, page, row, omitted, names=None, model=None):
 def serve(handler):
     query = _query(handler.path)
     if query is None:
-        handler._fail(400, "That page link is not complete", "Open the page again from its document. Nothing was saved or decided.")
-        return True
+        return handler._fail(400, "That page link is not complete", "Open the page again from its document. Nothing was saved or decided.")
     prefix, page = query
     options = handler.options
     try:
@@ -132,14 +129,12 @@ def serve(handler):
     except (ValueError, OSError, KeyError, AttributeError):
         model = received = None
     if not model or model.get("state") != "ok" or received is None or "items" not in (received["received"].get("doc") or {}):
-        handler._fail(503, "The quoted pages are not available right now")
-        return True
+        return handler._fail(503, "The quoted pages are not available right now")
     digests = {r["original_sha256"] for r in model["pages"] + model["not_exported"]}
     digests |= {i["original_sha256"] for i in cd._items(received) if isinstance(i.get("original_sha256"), str)}
     matches = {d for d in digests if d.startswith(prefix)}
     if len(matches) > 1:
-        handler._fail(409, "That link matches more than one document", "Open the page again from its document. Nothing was saved or decided.")
-        return True
+        return handler._fail(409, "That link matches more than one document", "Open the page again from its document. Nothing was saved or decided.")
     digest = next(iter(matches), None)
     row = next((r for r in model["pages"] if r["original_sha256"] == digest and r["page"] == page), None)
     skipped = next((r for r in model["not_exported"] if r["original_sha256"] == digest and r["page"] == page), None)
@@ -147,4 +142,3 @@ def serve(handler):
         handler._fail(404, "That page is not one of the quoted pages")
     else:
         handler._send(200, _render(prefix, page, row, skipped and skipped["reason"], _office_names(options), received))
-    return True

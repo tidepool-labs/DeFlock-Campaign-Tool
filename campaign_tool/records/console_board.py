@@ -1411,10 +1411,8 @@ def _source(src, docs_href):
 # ---- panel seam --------------------------------------------------------------------------------------
 
 def serve(handler):
-    """Called by admin_panel's GET handler. Returns True when it answered /board or /agency."""
+    """/board and /agency."""
     parts = urllib.parse.urlsplit(handler.path)
-    if parts.path not in ("/board", "/agency"):
-        return False
     query = urllib.parse.parse_qs(parts.query)
     which = query.get("filter", ["all"])[0]
     agency = query.get("agency", [None])[0]
@@ -1422,17 +1420,14 @@ def serve(handler):
     # against the timeline's own agencies below, so an unknown key is a 404 and never reaches a path or query.
     if which not in FILTERS or (parts.path == "/agency" and (
             agency is None or not 0 < len(agency) <= 256 or not agency.isprintable())):
-        handler._fail(400)
-        return True
+        return handler._fail(400)
     options = handler.options
     try:
         model = load(options["project"], options["run_id"], options.get("source"))
     except ValueError:
-        handler._fail(503)
-        return True
+        return handler._fail(503)
     if parts.path == "/agency" and model["timeline"]["state"] == "ok" and agency not in agencies(model):
-        handler._fail(404)
-        return True
+        return handler._fail(404)
     today = datetime.now(timezone.utc).date()
     if parts.path == "/agency":
         if model["timeline"]["state"] == "ok":
@@ -1448,4 +1443,3 @@ def serve(handler):
         request = None  # an odd value opens nothing; the page still shows every request
     handler._send(200, render_board(model, today, which) if parts.path == "/board"
                   else render_agency(model, agency, request, today))
-    return True
