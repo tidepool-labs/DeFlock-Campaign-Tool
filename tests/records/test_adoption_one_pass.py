@@ -240,6 +240,20 @@ class BackupTests(Case):
                     self.assertEqual([path.name for path in (project.root / "backups").iterdir()], [retry])
                     self.assertWhole(project.root / "backups" / retry)
 
+    def test_the_note_of_a_backup_never_touches_a_file_that_is_there(self):
+        project = self.project("new")
+        mine, link = project.base / "mine.txt", project.base / "link"
+        mine.write_text("mine")
+        link.symlink_to(project.base / "nowhere")
+        for note in (mine, link, project.root / "ledger.sqlite", project.root / "intake/intake.sqlite"):
+            with self.subTest(note.name):
+                before = self.files(project)
+                code, out = command(["adopt-mail", "--root", str(project.root), "--mail-history", str(project.export), "--config",
+                                     str(project.setting), "--apply", "--backup-note", str(note)])
+                self.assertEqual((code, json.loads(out)["code"]), (2, "adoption_backup_failed"))
+                self.assertEqual((self.files(project), mine.read_text(), link.is_symlink(), link.exists()), (before, "mine", True, False))
+                self.assertFalse((project.root / "backups").exists())
+
     def test_a_transaction_of_the_intake_that_was_cut_off_is_no_dead_end(self):
         """Its journal keeps every reader out. The backup rolls it back, as it always did, and the run goes on."""
         project = self.project("new")

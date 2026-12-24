@@ -705,7 +705,7 @@ def _back_up(root, name, note):
     from . import run_stages
     try:
         if note:
-            Path(note).touch()
+            os.close(os.open(note, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))  # never a file that is there
         size = run_stages.backup_adoption_dbs(root, name)
         if note:
             os.unlink(note)
@@ -857,7 +857,7 @@ def main():
     parser.add_argument("--config", help="owner-only mail-history-adoption-v1/v2 config (required for --apply)")
     parser.add_argument("--apply", action="store_true", help="write to the canonical ledger, after a backup of it (default: dry-run)")
     parser.add_argument("--run-id", help="with --apply: name of the backup folder (default: the id of the ledger run)")
-    parser.add_argument("--backup-note", help=argparse.SUPPRESS)  # for the stage: a file that is there while a backup is made
+    parser.add_argument("--backup-note", help=argparse.SUPPRESS)  # for the stage: a new file that is there while a backup is made
     args = parser.parse_args()
     from .run import RunError
     try:
