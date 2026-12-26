@@ -105,6 +105,33 @@ class EngineTests(Base):
         self.assertEqual(msg["Subject"], "Re: Records")
         self.assertTrue(md.placements(self.project)[0]["threaded"])
 
+    def test_reply_source_excludes_explicitly_sent_filings(self):
+        self.settings()
+        incoming = self.source(received_at="2030-01-12T18:00:00Z")
+        sent = self.source(received_at="2030-01-17T18:00:00Z", item_id="b" * 64,
+                           filing={"kind": "sent", "basis": "placed_sent"})
+        route = dict(vehicle="reply_in_thread", agency_key="alpha-pd", request_id="OLD-1")
+        for name, sources in (("incoming", [incoming]), ("mixed", [incoming, sent]),
+                              ("undated sent", [dict(sent, received_at=None), incoming]), ("sent only", [sent])):
+            with self.subTest(name=name), mock.patch.object(md, "find_thread", return_value=({}, None)) as find:
+                self.fixture(received=sources)
+                before = self.snapshot()
+                ident, basis, reason = fe._thread(self.project, route, sources)
+                result = fe.run(self.project, "r1")
+                if name == "sent only":
+                    self.assertEqual((ident, basis, reason), (None, None, "no_source_message"))
+                    self.assertEqual(result["manual_reasons"], {"no_source_message": 1})
+                    self.assertEqual(result["provenance_unresolved"], 1)
+                    self.assertEqual(result["would_queue"], 0)
+                    find.assert_not_called()
+                else:
+                    self.assertEqual((ident, reason), (incoming["item_id"], None))
+                    self.assertTrue(basis.endswith(incoming["received_at"]))
+                    self.assertEqual(result["would_queue"], 1)
+                    self.assertEqual(find.call_args_list, [mock.call(self.project, incoming["item_id"])] * 2)
+                self.assertEqual(result["queued"], 0)
+                self.assertEqual(self.snapshot(), before)
+
     def two_messages(self):
         self.build_ledger(eml_headers="From: old@agency.example.test\r\n"
                           "Message-ID: <old@agency.example.test>\r\n\r\nold\r\n")

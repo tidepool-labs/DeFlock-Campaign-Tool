@@ -33,11 +33,17 @@ def _thread(project, route, items):
         return None, "new request: no thread; recipient filled by G", None
     if vehicle != "reply_in_thread":
         raise ValueError("vehicle_unknown")
-    candidates = [r for r in items if (r.get("agency_id"), r.get("request_id")) ==
-                  (route["agency_key"], route["request_id"])]
+    candidates = []
+    for row in items:
+        if (row.get("agency_id"), row.get("request_id")) != (route["agency_key"], route["request_id"]):
+            continue
+        filing = row.get("filing")
+        if isinstance(filing, dict) and filing.get("kind") == "sent":
+            continue
+        candidates.append(row)
     if not any(r.get("received_at") is not None for r in candidates):
         return None, None, "no_source_message"
-    # All matching receipts must be orderable before we can name the latest.
+    # All eligible receipts must be orderable before we can name the latest.
     try:
         dated = [(_receipt_instant(r.get("received_at")), r) for r in candidates]
     except (ValueError, OverflowError):
