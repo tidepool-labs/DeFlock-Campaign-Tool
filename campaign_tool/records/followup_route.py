@@ -8,6 +8,7 @@ import re
 import sys
 from functools import cache, partial
 from operator import call
+from typing import cast
 
 from . import approval_queue, followup_clock, followup_findings, followup_state
 from .intake.folder import secure_open
@@ -65,7 +66,7 @@ def _mapped(q, asks, need):
     return sorted(mapped) if gaps else None
 
 
-def _coverage(needs, queue, items, table):
+def _coverage(needs, queue, items, table, unresolved=()):
     by_id = {q["id"]: q for q in queue}
     overrides = {}
     for line in table:
@@ -86,7 +87,7 @@ def _coverage(needs, queue, items, table):
         else:
             return [], [], "coverage_table_invalid"
         overrides[qid] = numbers
-    covered, unknown, used = [], [], set()
+    covered, unknown, used = [], list(unresolved), set()
     patterns = dict((key, pattern) for pattern, key in CANDIDATES)
     for qid, q in sorted(by_id.items()):
         key = COVERERS.get(q.get("kind"))
@@ -99,7 +100,7 @@ def _coverage(needs, queue, items, table):
         used.update(numbers)
         covered.append({"pattern": patterns[key], "queue_id": qid, "items": sorted(numbers),
                         "basis": "operator_table" if qid in overrides else "item_evidence"})
-    return covered, unknown, "coverage_unreconciled" if unknown else None
+    return covered, sorted(unknown), "coverage_unreconciled" if unknown else None
 
 
 def _route_reviewed_contradiction(out, state_row, findings, as_of, items=None):
@@ -165,7 +166,7 @@ def _vague_candidate(entry):
     return "eligible", {"denial_id": entry["id"], "page": page, "doc_sha256": sha, "quote_sha256": quote_digest(quote)}
 
 
-def _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entries, as_of, opened, needs):
+def _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entries, as_of, opened, needs, unresolved):
     """Between the fee/clarification rules and silence/extension: a cited denial the agency did not tie to items.
 
     Returns True when `out` was set (routed or manual). Item-level or uncited denials leave `out` untouched.
@@ -181,7 +182,7 @@ def _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entr
     if len(locators) > 1:
         out.update(handled_by="manual", reason="vague_answer_evidence_ambiguous", planned_date=as_of)
         return True
-    covered, unknown, error = _coverage(needs, queue, items, coverage_rows)
+    covered, unknown, error = _coverage(needs, queue, items, coverage_rows, unresolved)
     if error:
         out.update(handled_by="manual", reason=error, unreconciled=unknown)
         return True
@@ -196,7 +197,7 @@ def _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entr
 
 
 def route(state_row, clock_row, queue_rows, as_of, *, items=None, coverage_rows=(), reviewed_findings=(),
-          denial_entries=()):
+          denial_entries=(), unresolved=()):
     """Pure first-match routing. Inputs and private evidence text are never modified."""
     if timeline._day(as_of) is None:
         raise ValueError("followup_route_as_of")
@@ -211,7 +212,8 @@ def route(state_row, clock_row, queue_rows, as_of, *, items=None, coverage_rows=
                vehicle=None, handled_by="none", planned_date=None, date_basis=None,
                reason=f"rule {number}; records_contradict_policy and vague_answer require a reviewed finding")
     if (number in (5, 6, 7, 8, 9) or (number == 10 and "register_issues" not in state_row.get("flags", []))) \
-            and _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entries, as_of, opened, needs):
+            and _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entries, as_of, opened, needs,
+                                    unresolved):
         return out
     if number in (8, 9) and _route_reviewed_contradiction(out, state_row, reviewed_findings, as_of, items):
         return out
@@ -233,7 +235,7 @@ def route(state_row, clock_row, queue_rows, as_of, *, items=None, coverage_rows=
     elif number == 7:
         out["planned_date"] = (clock_row.get("promised") or {}).get("date") or clock_row.get("extended_due")
     elif number == 8:
-        covered, unknown, error = _coverage(needs, queue, items, coverage_rows)
+        covered, unknown, error = _coverage(needs, queue, items, coverage_rows, unresolved)
         if error:
             out.update(handled_by="manual", reason=error, unreconciled=unknown)
             return out
@@ -297,6 +299,16 @@ def same_run_denials(project, run_id, ask):
     return out
 
 
+def _register_identities(register):
+    """Index both exact references so an alias cannot hide another request's public ID."""
+    identities = {}
+    for key, row in followup_state._index(register["requests"]).items():
+        for ref in (key[1], row.get("ledger_request_id")):
+            if isinstance(ref, str) and ref:
+                identities.setdefault((key[0], ref), set()).add(key)
+    return identities
+
+
 def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
     """`findings` (already loaded by the caller) wins over `analysis_root`; neither means the legacy routes.
     `ask`: the caller's `cache(call)`, one read of each input for the whole step."""
@@ -309,7 +321,8 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
     register = followup_clock.read_register(project, run_id, partial(ask, followup_state.response_items._read_bytes))
     if register is None or register["as_of"] != states["as_of"]:
         raise ValueError("followup_route_register")
-    queue = ask(approval_queue.load_queue, project)
+    identities = _register_identities(register)
+    queue = cast(list[dict], ask(approval_queue.load_queue, project))
     report = ask(followup_state._read, root / "outcomes" / "timeline.json")
     clocks = followup_state._index(followup_clock.clock_table(
         register, ask(followup_clock.load_settings, project), queue, report, as_of=states["as_of"]))
@@ -324,13 +337,25 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
     rows = []
     for state in states["requests"]:
         key = (state["agency_key"], state["request_id"])
-        matching = [q for q in queue if (q["agency_id"], q["request_id"]) == key]
-        other_ids = {q["id"] for q in queue if q["agency_id"] == key[0] and q["request_id"] != key[1]}
+        matching, other_ids, unresolved = [], set(), set()
+        for q in queue:
+            if q["agency_id"] != key[0]:
+                continue
+            ref = q["request_id"]
+            owners = identities.get((key[0], ref), ())
+            if owners == {key}:
+                matching.append(q)
+            elif key in owners or ref == key[1]:
+                if q.get("kind") in COVERERS and q.get("status") in ("pending", "approved"):
+                    unresolved.add(q["id"])
+            elif owners:
+                other_ids.add(q["id"])
+        # Leave unassigned table entries visible to existing fail-closed validation.
         table = [r for r in tables[key[0]] if r["queue_id"] not in other_ids]
         routed = route(state, clocks.get(key, {}), matching, states["as_of"],
                        items=by_items.get(key), coverage_rows=table,
                        reviewed_findings=followup_findings.for_request(findings, *key),
-                       denial_entries=denials.get(key, ()))
+                       denial_entries=denials.get(key, ()), unresolved=unresolved)
         if routed["handled_by"] == "engine" and not _file_safe(key[0]):
             routed.update(handled_by="manual", reason=AGENCY_KEY_NOT_FILE_SAFE, asks_for=[], covered=[])
         rows.append({"agency_key": key[0], "request_id": key[1], "review_required": True, **routed})

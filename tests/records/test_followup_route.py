@@ -321,6 +321,67 @@ class VagueAnswerRouteTests(unittest.TestCase):
 
 
 class RunTests(unittest.TestCase):
+    def test_received_appeal_coverage_uses_proved_register_identity(self):
+        item_id = "a" * 64
+        item = {"agency_id": "alpha-pd", "request_id": "ledger1", "item_id": item_id,
+                "kind": "denial", "received_at": DAY + "T16:00:00Z", "findings": [], "deadlines": [],
+                "kind_basis": {"page": 1, "quote": "We deny your request."}}
+        doc = {"schema": "records-received-item-v1", "run_id": "r1", "items": [item]}
+        wanted, _, _ = fr.approval_queue.plan_received_items(doc, "r1", [], signoff="Fable Bay Civic")
+        (qid, draft), = wanted.items()
+        self.assertEqual((draft["kind"], draft["request_id"]), ("appeal-denial", "ledger1"))
+        pending = dict(draft, id=qid, status="pending", revision=0, created_at=DAY + "T17:00:00Z")
+        expected = [{"pattern": "blanket_denial", "queue_id": qid, "items": [1], "basis": "item_evidence"}]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "run-outputs" / "r1" / "outcomes"
+            out.mkdir(parents=True)
+
+            def run(draft_row=pending, coverage=(), *, other_ref="FB-18", ledger="ledger1"):
+                refs = [("alpha-pd", "FB-17", ledger), ("alpha-pd", other_ref, "ledger2"),
+                        ("beta-pd", "FB-17", "ledger1")]
+                requests = [dict(agency_key=agency, request_id=ref, ledger_request_id=internal, status="open")
+                            for agency, ref, internal in refs]
+                register = {"schema": "records-request-register-v1", "as_of": DAY, "requests": requests}
+                report = timeline.build_timeline(register, doc, [draft_row], [], [], run_id="r1")
+                if other_ref == "FB-18" and ledger and draft_row == pending:
+                    self.assertEqual(sum(e["type"] == "draft" for e in report["requests"][0]["events"]), 1)
+                ratings = {"schema": "records-response-items-v1", "run_id": "r1", "requests": [
+                    dict(row, asks=[ask(1, item_id if i == 0 else f"other-{i}", "withheld")])
+                    for i, row in enumerate(requests)]}
+                (out.parent / "CURRENT-REQUEST-REGISTER.json").write_text(json.dumps(register))
+                (out / "timeline.json").write_text(json.dumps(report))
+                (out / "response-items.json").write_text(json.dumps(ratings))
+                with (patch.object(fr.approval_queue, "load_queue", return_value=[draft_row]),
+                      patch.object(fr, "_table", side_effect=lambda _, agency: coverage if agency == "alpha-pd" else ())):
+                    routes = fr.route_run(root, "r1")
+                self.assertEqual((routes[2]["agency_key"], routes[2]["request_id"], routes[2]["asks_for"],
+                                  routes[2]["covered"]), ("beta-pd", "FB-17", [1], []))
+                return routes[:2]
+
+            for ref in ("ledger1", "FB-17", "unrelated"):
+                with self.subTest(ref=ref):
+                    r, other = run(dict(pending, request_id=ref))
+                    self.assertEqual(other["asks_for"], [1])
+                    self.assertEqual((r["handled_by"], r["asks_for"], r["covered"]),
+                                     ("engine", [1], []) if ref == "unrelated" else ("received_items", [], expected))
+            coverage = [table(qid=qid)]
+            r, other = run(coverage=coverage)
+            self.assertEqual((r["asks_for"], r["covered"]), ([], [dict(expected[0], basis="operator_table")]))
+            self.assertEqual((other["asks_for"], other["covered"]), ([1], []))
+            for r in run(other_ref="ledger1"):
+                self.assertEqual((r["handled_by"], r["reason"], r["unreconciled"], r["asks_for"], r["covered"]),
+                                 ("manual", "coverage_unreconciled", [qid], [], []))
+            for r in run(coverage=coverage, other_ref="ledger1"):
+                self.assertEqual((r["handled_by"], r["covered"]), ("manual", []))
+            for r in (run(coverage=coverage, ledger=None)[0], run(coverage=[table(qid="unknown")])[0]):
+                self.assertEqual((r["handled_by"], r["reason"]), ("manual", "coverage_table_invalid"))
+            self.assertEqual(run(dict(pending, request_id="FB-17"), ledger=None)[0]["covered"], expected)
+            wrong = dict(pending, evidence=dict(pending["evidence"], item_id="other-item"))
+            self.assertEqual(run(wrong)[0]["unreconciled"], [qid])
+            self.assertEqual(run(dict(pending, status="cancelled"))[0]["asks_for"], [1])
+
     def test_cli_read_only_scope_and_stale_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
