@@ -80,11 +80,15 @@ def _label(row):
 
 
 def _policy_row(rows, agency_id, want):
+    """Return the unique matching row (if any) and whether the selector is ambiguous."""
     if not want:
-        return None
+        return None, False
     _need(isinstance(want, dict) and isinstance(want.get("section"), str) and want["section"].strip(), "case_invalid", "policy.section")
-    matches = [r for r in _pol.sections(rows, agency_id, want.get("policy_id")) if r["section"] == want["section"].strip()]
-    return matches[0] if matches else None
+    matches = {(r["policy_id"], r["doc_sha256"], r["page"], r["quote"]): r
+               for r in _pol.sections(rows, agency_id, want.get("policy_id")) if r["section"] == want["section"].strip()}
+    if len(matches) > 1:
+        return None, True
+    return next(iter(matches.values()), None), False
 
 
 def _is_prior(ask, prior):
@@ -232,10 +236,11 @@ def draft(book, case, policy_rows=(), *, signoff=SIGNOFF):
     open_asks, dropped, all_asks = _tiered(book, case)
     dropped_numbers = {str(d["number"]) for d in dropped}
     dropped_rows = [a for a in all_asks if str(a["number"]) in dropped_numbers]
-    policy = _policy_row(policy_rows, case["agency"]["id"], case.get("policy"))
+    policy, ambiguous_policy = _policy_row(policy_rows, case["agency"]["id"], case.get("policy"))
     if case.get("policy") and policy is None:
         slots.pop("policy_section", None)
-        unfilled.append("policy section not found in the policy register")
+        unfilled.append("ambiguous policy section: multiple matching sources in the policy register"
+                        if ambiguous_policy else "policy section not found in the policy register")
     elif policy is not None:
         slots["policy_section"] = _label(policy)
 
@@ -278,6 +283,9 @@ def draft(book, case, policy_rows=(), *, signoff=SIGNOFF):
     questions = []
     for text in (q for e in entries for q in e["questions"]) if open_asks else ():  # nothing open: nothing to ask
         text = _drop_dropped_sentences(text, open_asks, dropped_rows)
+        if ambiguous_policy:  # A blank slot alone would leave the template's policy claim in the letter.
+            text = " ".join(sentence for sentence in _SENTENCE.split(text)
+                            if not any(_slot_key(slot) == "policy_section" for slot in _SLOT.findall(sentence)))
         if not text:
             continue
         text = text.replace("the lead items", _numbers(lead) if lead else "the first items listed above")

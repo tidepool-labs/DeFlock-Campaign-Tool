@@ -181,6 +181,36 @@ class GateTests(unittest.TestCase):
         self.assertEqual(out["status"], "needs edit")
         self.assertIsNone(out["policy"])
 
+    def test_policy_selector_refuses_distinct_sources_in_either_order(self):
+        older = dict(agency="example-pd", policy_id="Order 17", section="3(a)", quote="Audits occur monthly.",
+                     doc_sha256="a" * 64, page="2", adopted_date="2024-01-01")
+        newer = dict(older, quote="Audits occur annually.", doc_sha256="b" * 64, page="9", adopted_date="2025-01-01")
+        other = dict(newer, policy_id="Order 42")
+        common = dict(contact="Records Unit", recipient="Records Unit", sender="Example Project",
+                      slots={"policy_section": "Unverified Order 99"})
+        for rows, selector in (([older, other], {"section": "3(a)"}),
+                               ([older, newer], {"section": "3(a)", "policy_id": "Order 17"})):
+            with self.subTest(selector=selector):
+                c = make(policy=selector, **common)
+                out = fd.draft(self.book, c, rows)
+                self.assertEqual(out, fd.draft(self.book, c, list(reversed(rows))))
+                self.assertEqual(out["status"], "needs edit")
+                self.assertIsNone(out["policy"])
+                self.assertIn("ambiguous", out["body"])
+                for text in (older["quote"], newer["quote"], "Order 17", "Order 42", "Unverified Order 99",
+                             "says audits should be conducted regularly"):
+                    self.assertNotIn(text, out["body"])
+                self.assertIn("Which systems were searched?", out["body"])
+                self.assertTrue(out["review_required"])
+                self.assertFalse(out["sent"])
+
+        c = make(policy={"section": "3(a)", "policy_id": "Order 42"}, **common)
+        out = fd.draft(self.book, c, [older, other, dict(other, agency="other-pd", page="3")])
+        self.assertEqual(out["status"], "ready for review")
+        self.assertEqual(out["policy"], {"cite": "Order 42 3(a), p. 9", "doc_sha256": "b" * 64, "page": "9"})
+        self.assertIn("Order 42 3(a) (page 9), says: “Audits occur annually.”", out["body"])
+        self.assertNotIn("Unverified Order 99", out["body"])
+
     def test_nothing_is_tied_to_one_agency(self):
         rows = [{"agency": "example-pd", "policy_id": "General Order 12", "section": "3(a)", "quote": "Audits happen yearly.",
                  "doc_sha256": "a" * 64, "page": "4", "adopted_date": ""}]
