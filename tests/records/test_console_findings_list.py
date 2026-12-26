@@ -130,6 +130,8 @@ class AllFindings(AnalysisRoot):
         self.assertEqual(re.findall(r'<section class="task"><h2>([^<]+)</h2><p>([^<]+)</p><a class="task-primary" href="([^"]+)">',
                                     body), [("Next for you", "2 findings wait for your review.", "/findings/review")])
         self.assertEqual(body.count('class="task-primary"'), 1)
+        # The second waiting item belongs to the last agency. Show both before held and finished rows.
+        self.assertEqual(re.findall(r"<p>Finding (N\d+) ·", body), ["N1", "N6", "N2", "N3", "N4", "N5"])
         for private in ("PRIVATE-REASON", "PRIVATE-PAYLOAD-TEXT", "SECRET-QUOTE"):
             self.assertNotIn(private, body)
         self.assertEqual(tree_state(self.root), before)  # nothing created, locked or written under the root
@@ -150,7 +152,7 @@ class AllFindings(AnalysisRoot):
             totals = r'<h2>By (?:review state|hold)</h2><ul>.*?</ul>'
             row_pattern = r'<details><summary>.*?<p>Finding (N\d+) · agency .*?</section></details>'
             original_rows = {m[1]: m[0] for m in re.finditer(row_pattern, unfiltered)}
-            for state, ids in (("unreviewed", ["N1", "N5", "N6"]), ("approved", ["N2"]),
+            for state, ids in (("unreviewed", ["N1", "N6", "N5"]), ("approved", ["N2"]),
                                ("rejected", ["N3"]), ("deferred", ["N4"])):
                 with self.subTest(state=state):
                     # Follow the advertised link; catch missing links, ignored filters and held rows dropped as non-reviewable.
@@ -234,7 +236,9 @@ class AllFindings(AnalysisRoot):
                 body = cf.render_body(doc, "token", frozenset({keys[decided]}))
                 self.assertEqual(re.findall(task, body), [("Next for you", "1 finding waits for your review.")])
                 top = body.split('<details class="later">')[0]  # what is open before any folded finding
-                self.assertEqual(top.count('<section class="draft">'), 1 if open_one == "N1" else 0)
+                self.assertEqual(top.count('<section class="draft">'), 1)
+                self.assertIn("Topic of " + open_one, top)
+                self.assertIn("1 finding waiting for your review.", body)
                 self.assertEqual(body.count('<details class="later">'), 1)
                 folded = re.findall(r'<details class="later"><summary>([^<]+)</summary>', body)
                 self.assertEqual(len(folded), 1)
@@ -248,9 +252,16 @@ class AllFindings(AnalysisRoot):
         partial = {**doc, "broken": 1}
         more = " 1 agency could not be read, so findings there may still wait."
         self.assertEqual(re.findall(task, cf.render_body(partial, "token", frozenset(keys.values()))), [(
-            "Nothing to review", "Your decisions on the findings we could read are saved." + more)])
+            "Check incomplete", "Your decisions on the findings we could read are saved." + more)])
         self.assertEqual(re.findall(task, cf.render_body(partial, "token", frozenset({keys["N1"]}))), [(
-            "Next for you", "1 finding waits for your review." + more)])
+            "Check incomplete", "1 finding waits for your review." + more)])
+        for rows in ([], doc["rows"]):
+            for view in (cf.render_body({**partial, "rows": rows}, "token"),
+                         page.render_body({**partial, "rows": rows})):
+                self.assertIn("<h2>Check incomplete</h2>", view)
+                self.assertNotIn("Nothing to review", view)
+                self.assertIn("Tell the records owner", view)
+                self.assertEqual(view.count("1 agency could not be read"), 1)
         body = cf.render_body(doc, "token")
         self.assertEqual(re.findall(task, body), [("Next for you", "2 findings wait for your review.")])
         self.assertEqual(re.findall(r'<details class="later"><summary>([^<]+)</summary>', body),
@@ -280,6 +291,8 @@ class AllFindings(AnalysisRoot):
                 rows = dict((m[1], m[0]) for m in re.finditer(
                     r'<details><summary>.*?<p>Finding (N\d+) · .*?</section></details>', body))
                 self.assertIn(page.DECIDED, rows[decided])
+                self.assertIn("<span>decision saved</span>", rows[decided])
+                self.assertEqual(next(iter(rows)), waiting)
                 self.assertNotIn("Review it", rows[decided])
                 self.assertIn('<a href="/findings/review">Review it</a>', rows[waiting])
                 self.assertNotIn(page.DECIDED, rows[waiting])
@@ -295,6 +308,8 @@ class AllFindings(AnalysisRoot):
         self.assertEqual(re.findall(task, unknown), [(
             "Next for you", "We could not check which findings you already decided. Up to 2 may wait for your review.")])
         self.assertEqual(unknown.count('class="task-primary"'), 1)
+        self.assertNotIn("Review it", unknown)
+        self.assertIn("Check again", unknown)
         # A read-only console has no saved decisions to read: the reader is not called and nothing is hidden.
         with mock.patch.object(cf, "pending", side_effect=AssertionError("no journal, no reader")):
             body = get_findings(self.root)[1]
@@ -334,7 +349,15 @@ class SourceStates(AnalysisRoot):
             config.parent.mkdir(parents=True)
             config.write_text("{broken")
             self.assertEqual(cf.load_all(root), {"state": "unavailable", "code": "finding_inputs_unavailable"})
-            self.assertIn("finding_inputs_unavailable", get_findings(root)[1])
+            for path, page_body in (("/findings", get_findings(root)[1]), ("/findings/review", get_review(root))):
+                with self.subTest(path=path):
+                    self.assertIn("finding_inputs_unavailable", page_body)
+                    visible = page_body.partition("<h1>")[2].partition("<details")[0]
+                    self.assertIn("We could not read the findings", visible)
+                    self.assertIn("Tell the records owner", visible)
+                    self.assertNotIn("Nothing to review", page_body)
+                    self.assertNotIn("There are no findings yet", page_body)
+                    self.assertNotIn('class="task-primary"', page_body)
 
     def test_no_state_match_is_not_an_unavailable_source(self):
         path = "/findings?state=approved"

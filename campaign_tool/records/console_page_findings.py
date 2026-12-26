@@ -99,23 +99,27 @@ def _counts(title, counts, plain):
     return "<h2>%s</h2><ul>%s</ul>" % (esc(title), items)
 
 
-def _decided(row, held):
-    """True when G already saved a decision on this exact finding that the next analysis tick has not applied."""
-    return (str(row.get("agency")) + ":" + str(row.get("finding_id")), row.get("finding_sha256")) in held
+def _row(row, held=frozenset(), names=None, pending_ok=True):
 
-
-def _row(row, held=frozenset(), names=None):
     """One finding, collapsed to agency, topic and review state; the claim and its sources open on demand. names:
     console_findings.office_names() (the Agencies list's name for the office; else its folder read as words)."""
     agency = row.get("agency") if isinstance(row.get("agency"), str) and ac.SLUG.fullmatch(row["agency"]) else None
     state = _state(row)
     notice = APPROVED_NOTICE if state == "approved" else NOT_PUBLISHABLE
-    if cf.reviewable(row) and _decided(row, held):
+    label = STATES.get(state, "unknown")
+    if cf.reviewable(row) and not pending_ok:
+        label = "review status unknown"
+        notice = esc(notice)
+    elif cf.reviewable(row) and cf.decided(row, held):
+        label = "decision saved"
+
         notice = "%s %s" % (esc(notice), esc(DECIDED))
     elif cf.reviewable(row):
         notice = '%s <a href="/findings/review">Review it</a>' % esc(notice)
     else:
         notice = esc(notice)
+        if state == "unreviewed":
+            label = "on hold"
     code, hold = _hold(row)
     records = _records(row)
     facts = row.get("facts") if isinstance(row.get("facts"), list) else []
@@ -126,7 +130,7 @@ def _row(row, held=frozenset(), names=None):
             '<p>Records cited: %s</p></details></section></details>' % (
                 esc((names or {}).get(agency) or console_layout.words(agency) or "Unknown agency"),
                 console_layout.words(_text(row.get("topic"), 120)),
-                esc(STATES.get(state, "unknown")), _text(row.get("claim"), CLAIM_CHARS),
+                esc(label), _text(row.get("claim"), CLAIM_CHARS),
                 "Based on %d page%s of records." % (pages, "" if pages == 1 else "s") if pages else "No records cited.",
                 "" if code is None or hold == STATES.get(state) else '<p class="muted">%s</p>' % esc(hold.capitalize() + "."), notice,
                 _text(row.get("finding_id"), 80), esc(agency or "unknown"), _text(row.get("topic"), 120),
@@ -144,26 +148,6 @@ def _filter_links(selected_state):
     return '<nav class="finding-filter" aria-label="Finding state filter"><p>Show only: %s</p></nav>' % " · ".join(links)
 
 
-def _next(rows, broken, held=frozenset(), pending_ok=True):
-    """The one task on this page: review what still waits for G, else nothing to do here.
-
-    A finding G already decided (saved, not yet applied) is not waiting: the review page shows no form for it.
-    When the saved decisions cannot be read, the count is not known and the box says so instead of guessing.
-    """
-    reviewable = [row for row in rows if cf.reviewable(row)]
-    more = cf.unread_note(broken)
-    if not pending_ok and reviewable:
-        return ('<section class="task"><h2>Next for you</h2><p>We could not check which findings you already decided. '
-                'Up to %d%s may wait for your review.%s</p><a class="task-primary" href="/findings/review">Review findings</a>'
-                '</section>' % (len(reviewable), " of the findings we could read" if broken else "", more))
-    waiting = sum(1 for row in reviewable if not _decided(row, held))
-    if waiting:
-        return ('<section class="task"><h2>Next for you</h2><p>%d finding%s wait%s for your review.%s</p>'
-                '<a class="task-primary" href="/findings/review">Review findings</a></section>' % (
-                    waiting, "" if waiting == 1 else "s", "s" if waiting == 1 else "", more))
-    action = "No readable finding waits for your review." + more if broken else "No finding waits for your review."
-    return '<section class="task"><h2>Nothing to review</h2><p>%s</p></section>' % action
-
 
 def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True, names=None):
     out = ["<h1>All findings</h1>", '<p class="purpose">Check what the records show. Nothing here is published.</p>']
@@ -172,14 +156,13 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True, nam
                                'the findings folder.</p>') + console_layout.run_details(cf.TECH % (
                                    "<p>%s.</p>" % esc(NOT_CONFIGURED)))
     if doc["state"] != "ok":
-        return "".join(out) + ('<p class="diag" role="status">We could not read the findings, so none are shown. '
-                               'This does not mean there are none.</p>') + console_layout.run_details(cf.TECH % (
+        return "".join(out) + cf.UNAVAILABLE + console_layout.run_details(cf.TECH % (
             "<p>Findings: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"])))
     rows, broken = doc["rows"], doc["broken"]
     # AGE-3184 live census 12-15: an unreadable agency was said three times (a line above the box, the box, and "The
     # total is not known." under Findings). The task box says it once, with the count; a readable count is still never
     # called the total (Terra RETURN on #2276).
-    out.append(_next(rows, broken, held, pending_ok))
+    out.append(cf.review_task(rows, broken, held, overview=True, pending_ok=pending_ok))
     if broken and not rows:
         summary = "No findings could be read."
     elif broken:
@@ -203,7 +186,8 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True, nam
             out.append(_filter_links(selected_state))
         shown = rows if selected_state is None else [row for row in rows if _state(row) == selected_state]
         if shown:
-            out += [_row(r, held, names) for r in shown]
+            ordered = cf.review_order(shown, held) if pending_ok else shown
+            out += [_row(r, held, names, pending_ok) for r in ordered]
         else:
             out.append('<p role="status">No findings to show here.</p>')
     out.append("</section>")
