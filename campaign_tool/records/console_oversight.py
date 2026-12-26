@@ -94,15 +94,18 @@ def _load_runs(target_dir, now):
     return {"state": "ok", "runs": window, "latest": runs[0] if runs else None}
 
 
-def _load_health(project, target_dir, now):
-    if target_dir is None:
-        return _unavailable("health_not_configured")
+def _load_health(options, pin, analysis_root, now):
+    from .console_page_health import assessment
+
+    report, fault = assessment(options, pin, analysis_root, now)
+    if fault or not report.get("checks"):
+        return _unavailable("health_not_configured" if _target(options.get("run_report_path")) is None
+                            else "health_unreadable")
     try:
-        report = pipeline_health.assess(runtime_dir=str(target_dir.parent), target=target_dir.name, console_daily_poll=True,
-                                        records_root=Path(project) / "processing-v1", now=now)
         return {"state": "ok", "line": pipeline_health.status_line(report), "report": report}
     except (pipeline_health.HealthError, OSError, ValueError, KeyError, TypeError):
         return _unavailable("health_unreadable")
+
 
 
 def _load_queue(project, source, run_id=None):
@@ -153,12 +156,14 @@ def _load_public(project):
         return _unavailable("journal_unreadable")
 
 
-def load(project, run_id, run_report_path=None, now=None, *, source):
+def load(project, run_id, run_report_path=None, now=None, *, source, health=None):
     now = now or datetime.now(timezone.utc)
     board = cb.load(project, run_id, source)
     target = _target(run_report_path)
+    if health is None:
+        health = _load_health({"project": project, "run_report_path": run_report_path}, None, None, now)
     return {"run_id": run_id, "now": now, "timeline": board["timeline"], "links": board["links"], "tiers": board["tiers"],
-            "runs": _load_runs(target, now), "health": _load_health(project, target, now),
+            "runs": _load_runs(target, now), "health": health,
             "queue": _load_queue(project, source, run_id), "public": source.public_updates(), "project": project,
             "source": source}
 
@@ -523,11 +528,19 @@ def render_oversight(model):
     else:
         system.append(esc("Updates: not known. The update history could not be read."))
     if health["state"] == "ok":
-        bad = sum(1 for c in _checks(model) if c["state"] != "ok")
+        from .console_page_health import OFF, problems
+
+        checks = _checks(model)
+        bad = len(problems(checks))
         waiting = health["report"].get("waiting")
-        system.append(esc("%s %s a look." % (_n(bad, "check", "checks"), "needs" if bad == 1 else "need") if bad
-                          else "All checks are fine.")
-                      + ' <a href="/health">See System health</a>')
+        if bad:
+            line = "%s %s a look." % (_n(bad, "check", "checks"), "needs" if bad == 1 else "need")
+        elif any(c.get("reason_code") in OFF for c in checks):
+            line = "All configured checks are fine."
+        else:
+            line = "All checks are fine."
+        system.append(esc(line) + ' <a href="/health">See System health</a>')
+
         if waiting is not None:
             system.append(esc("%s waiting to be read." % _n(waiting, "new arrival", "new arrivals")))
     else:
@@ -819,22 +832,25 @@ def render_public(model, token):
 
 # ---- panel seams -------------------------------------------------------------------------------------
 
-def _model(handler):
-    options = handler.options
-    return load(options["project"], options["run_id"], options.get("run_report_path"), source=options.get("source"))
-
-
 def serve(handler):
     """/oversight and /public-updates."""
     path = urllib.parse.urlsplit(handler.path).path
+    options = handler.options
+    health = None
+    if path == "/oversight":
+        from .admin_panel import parse_as_of
+        from .console_page_health import _backup
+
+        now = parse_as_of(options.get("as_of"))
+        health = _load_health(options, handler.pin, handler.server.analysis_root, now)
     try:
-        model = _model(handler)
+        model = load(options["project"], options["run_id"], options.get("run_report_path"),
+                     source=options.get("source"), health=health)
     except ValueError:
         return handler._fail(503)
     if path == "/oversight":
-        from .admin_panel import parse_as_of  # both import this module
-        from .console_page_health import _backup
-        model["backup"] = _backup(handler.server.backup_alerts_dir, parse_as_of(handler.options.get("as_of")))[0]
+        model["backup"] = _backup(handler.server.backup_alerts_dir, now)[0]
+
     handler._send(200, render_oversight(model) if path == "/oversight" else render_public(model, handler.csrf_token()))
 
 

@@ -242,7 +242,7 @@ SAYS = {
     "missed_slot": "A planned update did not start.",
     "schedule_failed": "A planned update failed.",
     "schedule_stalled": "A planned update has not finished in time.",
-    "schedule_gaps": "Some planned updates are missing.",
+    "schedule_gaps": "An update ran, but some work is incomplete.",
     "schedule_held": "Planned updates are paused.",
     "schedule_never": "No planned update has run yet.",
     "analysis_not_configured": "Document analysis is not set up here.",
@@ -394,6 +394,11 @@ def _names(checks, state):
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def problems(checks):
+    """Checks that need attention, excluding optional checks that are not set up."""
+    return [c for c in checks if _state(c) != "ok" and c.get("reason_code") not in OFF]
+
+
 def _plain_checks(checks, more=()):
     """``more``: (name, words) lines the engine's checks do not give. A working check with the same name says its own
     sentence and then those words once (AGE-3184 live 12-17: "Storage space" and "This console's data" were each
@@ -401,7 +406,7 @@ def _plain_checks(checks, more=()):
     order = {"stop": 0, "warn": 1, "unknown": 2}
     # When the box already says the system checks could not be read, the list does not say it again (census 12-16).
     said = UNREAD if _cannot_tell(checks) else None
-    wrong = sorted((c for c in checks if _state(c) != "ok" and c.get("reason_code") not in OFF and c is not said),
+    wrong = sorted((c for c in problems(checks) if c is not said),
                    key=lambda c: order[_state(c)])  # stable: the engine's order within one state
     fine = [c for c in checks if _state(c) == "ok"]
     off = [c for c in checks if c.get("reason_code") in OFF]
