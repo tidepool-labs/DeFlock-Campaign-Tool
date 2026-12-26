@@ -662,7 +662,11 @@ def retention_preview(out, retained):
             finally:
                 os.close(fd)
         _need(os.readlink("current", dir_fd=root) == target, "RETENTION_CURRENT_MOVED")
-        return dict(current=current, kept=sorted(keep & entries.keys()), busy=busy, possible=possible)
+        _need(all(os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False))
+                  for fd, name, parent in ((root, out, None), (exports, "exports", root))),
+              "RETENTION_DIRECTORY_MOVED")
+        return dict(state="PREVIEW_ONLY", current=current, kept=sorted(keep & entries.keys()),
+                    busy=busy, possible=possible)
 
 
 def import_main(argv=None):

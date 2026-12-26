@@ -103,9 +103,13 @@ class Upgrade:
         backups = recent()
         need(len(backups) == 2, 'RETENTION_UNDO_MISSING')
         undo = []
+        preimages = {}
         for folder in backups:
             plain_dir(folder)
-            manifest = json.loads(read(folder / 'manifest.json')[0])
+            receipt = folder / 'manifest.json'
+            runner = folder / NAMES[0]
+            preimages.update((path, identity(path)) for path in (receipt, runner))
+            manifest = json.loads(read(receipt)[0])
             need(isinstance(manifest, dict) and set(manifest) == {'profile', 'state'}
                  and isinstance(manifest['state'], dict) and isinstance(manifest['profile'], str)
                  and re.fullmatch(r'[0-9a-f]{64}', manifest['profile']), 'RETENTION_UNDO_INVALID')
@@ -113,7 +117,7 @@ class Upgrade:
                 need(manifest['profile'] == self.profile_pin, 'RETENTION_UNDO_PROFILE')
                 wrapper = self.pair.capture(self.pair.flat(folder), 'old')[NAMES[0]][0]
             else:
-                wrapper = read(folder / NAMES[0])[0]
+                wrapper = read(runner)[0]
             source = engine_source(wrapper)
             need(source.parent == serving.parent, 'RETENTION_ENGINE_ROOT')
             undo.append(source.name)
@@ -125,7 +129,8 @@ class Upgrade:
                 info = path.lstat()
                 if stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid():
                     entries.add(path.name)
-        need(recent() == backups and self.pair.capture(self.pair.live, 'candidate') == live,
+        need(recent() == backups and all(identity(path) == before for path, before in preimages.items())
+             and self.pair.capture(self.pair.live, 'candidate') == live,
              'RETENTION_ENGINE_MOVED')
         return {'state': 'PREVIEW_ONLY', 'serving': serving.name, 'undo': undo,
                 'kept': sorted(keep & entries), 'possible': sorted(entries - keep)}

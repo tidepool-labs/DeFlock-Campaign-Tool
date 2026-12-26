@@ -142,6 +142,18 @@ class RuntimeUpgrade(unittest.TestCase):
                                          undo=[paths['a'].name, paths['c'].name],
                                          kept=[paths[x].name for x in 'abcd'], possible=[paths['e'].name]))
             self.assertTrue(paths['e'].is_dir())
+            real_source = upgrade.engine_source
+
+            def source_with_drift(wrapper):
+                result = real_source(wrapper)
+                if wrapper == b'prior fixture':
+                    (previous / 'run-records.sh').write_bytes(b'changed preimage')
+                return result
+
+            with patch.object(upgrade, 'engine_source', source_with_drift):
+                with self.assertRaisesRegex(ValueError, 'RETENTION_ENGINE_MOVED'):
+                    self.op.retention_preview([paths['d'].name])
+            self.assertTrue(paths['e'].is_dir())
             (previous / 'manifest.json').write_text('{}')
             with self.assertRaisesRegex(ValueError, 'RETENTION_UNDO_INVALID'):
                 self.op.retention_preview([paths['d'].name])
