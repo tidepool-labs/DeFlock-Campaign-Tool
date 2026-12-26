@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from campaign_tool.records import cli, followup_state as fs
+from campaign_tool.records.outcomes import timeline
 
 DAY = "2026-11-06"
 SENTINEL = "ITEM-TEXT-SENTINEL-1"
@@ -257,6 +258,36 @@ class RunTests(unittest.TestCase):
         row = fs.classify_run(self.root, "r1")["requests"][0]
         self.assertEqual(row["state"], "clarification")
         self.assertEqual(row["item_needs"]["audit_no_records"], [1])
+
+    def export_overdue_timeline(self):
+        original = request(asked="Annual audits", deadline={"state": "past_due_reminder", "due": "2026-11-05"})
+        self.register["requests"] = [original]
+        self.register_path.write_text(json.dumps(self.register))
+        timeline.write_run_timeline(self.root, "r1")
+        return original
+
+    def test_same_day_replacement_register_refused_without_output(self):
+        original = self.export_overdue_timeline()
+        self.register_path.write_text(json.dumps(self.register, indent=2, sort_keys=True))
+        row = fs.classify_run(self.root, "r1")["requests"][0]
+        self.assertEqual((row["state"], row["open_items"]), ("silence", [1]))
+
+        self.register["requests"] = [{**original, "asked": "Annual audits; Policy", "status": "clarify"}]
+        self.register_path.write_text(json.dumps(self.register))
+        with self.assertRaisesRegex(ValueError, "^followup_state_invalid_input$"):
+            fs.classify_run(self.root, "r1")
+        with (patch("sys.argv", ["records", "followup-state", "--project", str(self.root), "--run-id", "r1"]),
+              contextlib.redirect_stdout(io.StringIO()) as out,
+              contextlib.redirect_stderr(io.StringIO()) as err):
+            self.assertEqual(cli.main(), 2)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(err.getvalue().strip(), "followup_state_invalid_input")
+
+    def test_exported_timeline_without_register_still_classifies(self):
+        self.export_overdue_timeline()
+        self.register_path.unlink()
+        row = fs.classify_run(self.root, "r1")["requests"][0]
+        self.assertEqual((row["state"], row["open_items"]), ("silence", []))
 
     def test_missing_register_falls_back_to_timeline_only(self):
         self.register_path.unlink()
