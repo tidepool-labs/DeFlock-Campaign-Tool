@@ -17,7 +17,7 @@ Rows from not-posted records and rows the verifier disputed or could not source 
 otherwise. Prints counts and `line N: <rule>` / `row <id>: <rule>` errors only, never the offending text. No network.
 Exit 0 written (check: current), 1 validation/lint/IO (check: stale/missing/invalid), 2 usage. The draft is private: public use
 goes through F9, redaction, review and G."""
-import argparse, contextlib, csv, errno, hashlib, importlib.util, json, os, re, stat, sys, tempfile
+import argparse, contextlib, csv, errno, hashlib, importlib.util, io, json, os, re, stat, sys, tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -46,12 +46,15 @@ COUNTS = ("included", "verified_agree", "unchecked", "withheld_analysis_only", "
 DERIVED_KEY, DERIVED_KIND, DERIVED_MAX = "private_report_derived_counts", "derived-counts", 4096
 SHA256 = re.compile(r"[0-9a-f]{64}")
 class Fail(Exception): pass
+class TextStateUnavailable(Fail): pass
+TEXT_STATE_WARNING = "warning: review.text_state_file is missing or unreadable; text state unavailable"
+TEXT_STATE_INPUT = "report text input: "
 def P(value): return Path(os.path.expanduser(value)).resolve() if isinstance(value, str) and value.strip() else None
 def under(path, root): return path == root or root in path.parents
 def squash(text): return " ".join(str(text).split())
 def clean(text): return squash(re.sub(r"[\[\],]", " ", text))  # cite details never carry brackets or commas
-def table(path, header=None, need=()):  # -> [row dict]; header must match exactly or contain `need`
-    with open(path, encoding="utf-8-sig", newline="") as handle:
+def table(path, header=None, need=(), *, data=None):  # -> [row dict]; header must match exactly or contain `need`
+    with (open(path, encoding="utf-8-sig", newline="") if data is None else io.StringIO(data.decode("utf-8-sig"), newline="")) as handle:
         recs = [r for r in csv.reader(handle) if any(c.strip() for c in r)]
     if not recs or (header and recs[0] != header) or not set(need) <= set(recs[0]) or any(len(r) != len(recs[0]) for r in recs):
         raise Fail("%s: header is missing or wrong, or a row has the wrong column count" % path.name)
@@ -63,9 +66,20 @@ def stem(row):  # title without its extension
 def derived_binding(external):
     return hashlib.sha256(json.dumps(external, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-def context(config, out, expected_derived=None):
+def require_bytes(data, expected, name):
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise Fail("report: %s changed during the review stage" % name)
+
+def require_review_inputs(config, compare_out, review_inputs):
+    require_bytes((compare_out / "VERIFY.csv").read_bytes(), review_inputs[1], "VERIFY.csv")
+    require_bytes(Path(config).read_bytes(), review_inputs[0], "CONFIG")
+
+def context(config, out, expected_derived=None, review_inputs=None, allow_unavailable=False):
     try:
-        cfg = json.loads(Path(config).read_text(encoding="utf-8"))
+        raw = Path(config).read_bytes()
+        if review_inputs is not None:
+            require_bytes(raw, review_inputs[0], "CONFIG")
+        cfg = json.loads(raw.decode("utf-8"))
         fi, ri, cp, rv = (cfg.get(k) if isinstance(cfg.get(k), dict) else {} for k in ("facts_intake", "rules_intake", "compare", "review"))
     except (OSError, ValueError, AttributeError) as exc:
         raise Fail("config: CONFIG cannot be read (%s)" % type(exc).__name__) from None
@@ -88,8 +102,17 @@ def context(config, out, expected_derived=None):
     external = [cfg[DERIVED_KEY], derived[1]] if derived is not None else None
     if expected_derived is not None and expected_derived != derived_binding(external):
         raise Fail("config: derived counts declaration or receipt changed before report build")
+    ts, text_input = None, None
+    try:
+        if "text_state_file" in rv:
+            data = text_state_bytes(rv["text_state_file"])
+            ts, text_input = decode_text_state(data), hashlib.sha256(data).hexdigest()
+    except TextStateUnavailable:
+        if not allow_unavailable:
+            raise
+        ts, text_input = {}, "unavailable"
     return {"FO": store.parent, "RO": ro, "CO": co, "slug": slug, "agency": squash(agency), "out": out, "derived": derived,
-            "deny": [s for d in deny for s in d or ()], "ts": text_state(rv["text_state_file"]) if "text_state_file" in rv else None}
+            "deny": [s for d in deny for s in d or ()], "ts": ts, "text_input": text_input}
 TEXT_STATES, TS_MAX = ("text_reviewed", "ocr_flagged", "ocr_unreviewed", "awaiting_ocr", "could_not_be_read", "waiting", "unknown_state"), 64 << 20
 OWN_TEXT = "text state: Text came from the file itself and has not been visually checked yet."  # own_text: OCR read no page of it
 def _ts_pairs(pairs):  # receipt-local: a repeated member name at any depth is ambiguous JSON (never echoed)
@@ -138,7 +161,7 @@ def derived_counts(cfg, slug):  # exact approved bytes, not a workbook or a nati
             and 0 <= doc["distinct_recorded_organization_labels"] <= doc["workbook_rows"] <= 1_000_000_000):
         raise Fail(why + "is not a valid independently reviewed counts receipt for this agency")
     return doc, sha
-def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" when reviewed}; any doubt fails closed
+def text_state_bytes(value):
     why, raw = "config: review.text_state_file %s", os.path.expanduser(value) if isinstance(value, str) else ""
     if not os.path.isabs(raw):
         raise Fail(why % "must be an absolute path")
@@ -151,11 +174,22 @@ def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" whe
             data = handle.read(TS_MAX + 1)
         if len(data) > TS_MAX:
             raise Fail(why % "is larger than 64 MiB")
+    except OSError as exc:
+        error = TextStateUnavailable if exc.errno in (errno.ENOENT, errno.EACCES, errno.EPERM, errno.EIO, errno.ESTALE) else Fail
+        raise error(why % ("is a link (refused)" if exc.errno == errno.ELOOP else "cannot be read (%s)" % type(exc).__name__)) from None
+    except ValueError:
+        raise Fail(why % "is not valid JSON") from None
+    return data
+
+def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" when reviewed}; any doubt fails closed
+    return decode_text_state(text_state_bytes(value))
+
+def decode_text_state(data):
+    why = "config: review.text_state_file %s"
+    try:
         doc = ts_decode(data.decode("utf-8"))
     except RecursionError:
         raise Fail(why % "JSON nesting exceeds parser limit") from None
-    except OSError as exc:
-        raise Fail(why % ("is a link (refused)" if exc.errno == errno.ELOOP else "cannot be read (%s)" % type(exc).__name__)) from None
     except ValueError:
         raise Fail(why % "is not valid JSON") from None
     recs = doc.get("records") if isinstance(doc, dict) and doc.get("schema") == "records-text-state-v1" else None
@@ -165,13 +199,17 @@ def text_state(value):  # DOC-2 text-state file -> {sha256: label suffix, "" whe
         raise Fail(why % "is not a records-text-state-v1 file (schema; records of unique lowercase 64-hex sha256 with state and words)")
     return {r["sha256"]: "" if r["state"] == "text_reviewed" else (OWN_TEXT if r.get("own_text") is True else "OCR text, not visually reviewed")
             if r["state"] in ("ocr_unreviewed", "ocr_flagged") else "text state: " + (clean(r["words"]) or r["state"].replace("_", " ")) for r in recs}
-def load(c):
+def load(c, expected_verify=None):
     raw = (c["CO"] / "FINDINGS.csv").read_bytes()
     plan = json.loads((c["CO"] / "VERIFY-PLAN.json").read_text(encoding="utf-8"))
     if not isinstance(plan, dict) or plan.get("findings_sha256") != hashlib.sha256(raw).hexdigest():
         raise Fail("verify: VERIFY-PLAN findings_sha256 does not match FINDINGS.csv")
     findings, errs, verify = table(c["CO"] / "FINDINGS.csv", HEADER), [], {}
-    for v in table(c["CO"] / "VERIFY.csv", VHEADER):
+    verdicts = c["CO"] / "VERIFY.csv"
+    data = verdicts.read_bytes() if expected_verify is not None else None
+    if expected_verify is not None:
+        require_bytes(data, expected_verify, "VERIFY.csv")
+    for v in table(verdicts, VHEADER, data=data):
         if v["row_id"] in verify or v["result"] not in ("agree", "disagree", "needs-source"):
             errs.append("row %s: verify row is duplicated or its result is invalid" % v["row_id"])
         verify[v["row_id"]] = v["result"]
@@ -195,6 +233,7 @@ def render(c, findings, plan, verify, facts, inventory, reqs, errs):
     errs += ["row %s: priority row has no verify result" % f["finding_id"] for f in shown.get("missing", ())]
     n["included"] = n["verified_agree"] = len(shown["main"]) + len(shown["sample"])
     by_sha, sources, marks = {}, {}, {}
+    unknown = "text state unavailable" if c["text_input"] == "unavailable" else "text state not recorded"
     for r in inventory:
         by_sha.setdefault(r["sha256"], []).append(r)
     def source(key, **entry):
@@ -211,7 +250,7 @@ def render(c, findings, plan, verify, facts, inventory, reqs, errs):
             doc, page = inv[0], fact["page"].strip()
             e = source(("record", doc["sha256"]), kind="record", request=doc["request"], document_id=doc["doc_id"], sha256=doc["sha256"],
                        base="%sdocument %s (%s)" % ("Request %s, " % doc["request"] if doc["request"] else "", doc["doc_id"], stem(doc)),
-                       ts="" if c["ts"] is None else c["ts"].get(doc["sha256"], "text state not recorded"))
+                       ts="" if c["ts"] is None else c["ts"].get(doc["sha256"], unknown))
             e["pages"] += [page] * (page not in e["pages"])
             notes.append(e["ts"])
             items.setdefault(e["n"], []).append("p." + clean(page))
@@ -309,11 +348,11 @@ def claim_notes(report, sources_text=None):  # DF-4 alert-only: legal-claim and 
     return privacy.review_notes([("line %d" % i, line) for i, line in enumerate((report or "").splitlines(), 1)] +
                                 [("line %d (SOURCES.json)" % i, line) for i, line in enumerate((sources_text or "").splitlines(), 1)],
                                 compare.GATED)
-def prepare(config, out, expected_derived=None):  # build and check share it: -> (c, report, sources_text, n, errs); writes nothing
+def prepare(config, out, expected_derived=None, review_inputs=None, allow_unavailable=False):  # writes nothing
     c, report, sources_text, errs, n = None, None, None, [], Counter({k: 0 for k in COUNTS})
     try:
-        c = context(config, out, expected_derived)
-        findings, plan, verify, facts, inventory, reqs, errs = load(c)
+        c = context(config, out, expected_derived, review_inputs, allow_unavailable)
+        findings, plan, verify, facts, inventory, reqs, errs = load(c, review_inputs[1] if review_inputs is not None else None)
         c.update(findings=findings, facts=facts, inventory=inventory)  # region reads these back
         report, sources_text, marks, body_end, entries, n = render(c, findings, plan, verify, facts, inventory, reqs, errs)
         c.update(marks=marks, entries=entries)
@@ -359,15 +398,17 @@ def disk_state(c, report, sources_text, errs, files=None):  # check and region: 
                                             if got[k] != text.encode("utf-8")]
         state = "invalid" if hard else "missing" if missing else "stale" if errs else "current"
     return state
-def build(config, out, expected_derived=None):
-    c, report, sources_text, n, errs = prepare(config, out, expected_derived)
+def build(config, out, expected_derived=None, review_inputs=None, allow_unavailable=False):
+    c, report, sources_text, n, errs = prepare(config, out, expected_derived, review_inputs, allow_unavailable)
     try:
-        if not errs:
+        if not errs and c is not None:
             c["out"].mkdir(mode=0o700, parents=True, exist_ok=True)
             made, renamed = [], []
             try:
                 for name, text in (("REPORT-DRAFT.md", report), ("SOURCES.json", sources_text)):
                     made.append(write(c["out"] / name, text))
+                if review_inputs is not None:
+                    require_review_inputs(config, c["CO"], review_inputs)
                 for tmp, path in made:
                     os.replace(tmp, path)
                     renamed.append(tmp)
@@ -377,8 +418,13 @@ def build(config, out, expected_derived=None):
                 if len(renamed) == 1 and isinstance(exc, Exception):
                     raise Fail("io: partial write (REPORT-DRAFT.md replaced, SOURCES.json not); rerun build") from exc
                 raise
+            if review_inputs is not None:
+                require_review_inputs(config, c["CO"], review_inputs)
     except (Fail, OSError, ValueError, KeyError, TypeError) as exc:
         errs.append(fault(exc))
+    if c and c["text_input"] == "unavailable": print(TEXT_STATE_WARNING)
+    if not errs and review_inputs is not None and c is not None and c["text_input"] is not None:
+        print(TEXT_STATE_INPUT + c["text_input"])
     print("".join(note + "\n" for note in claim_notes(report, sources_text)) + summary(errs := list(dict.fromkeys(errs)), n))
     return 1 if errs else 0
 ORDER, RNAMES = {"rejected": 0, "weak": 1, "medium": 2, "strong": 3}, ("REGION-REPORT-DRAFT.md", "SOURCES.json")
@@ -530,11 +576,18 @@ def main(argv=None):
     parser.add_argument("command", choices=["build", "check"]), parser.add_argument("config"), parser.add_argument("--out")
     parser.add_argument("--json", action="store_true", help="check only: one flock-report-check-v1 document")
     parser.add_argument("--expected-derived", help="build only: bind the declaration and receipt to the review stage inputs")
+    parser.add_argument("--review-inputs", nargs=2, metavar=("CONFIG_SHA", "VERIFY_SHA"), help="build only: bind the review stage's inputs")
+    parser.add_argument("--allow-unavailable-text-state", action="store_true", help="finished review stage only")
     args = parser.parse_args(argv)
     if args.json and args.command == "build":
         parser.error("--json works with check only")
     if args.expected_derived is not None and args.command != "build":
         parser.error("--expected-derived works with build only")
-    return check(args.config, args.out, args.json) if args.command == "check" else build(args.config, args.out, args.expected_derived)
+    if args.review_inputs is not None and args.command != "build":
+        parser.error("--review-inputs works with build only")
+    if args.allow_unavailable_text_state and args.review_inputs is None:
+        parser.error("--allow-unavailable-text-state requires --review-inputs")
+    return check(args.config, args.out, args.json) if args.command == "check" else build(
+        args.config, args.out, args.expected_derived, args.review_inputs, args.allow_unavailable_text_state)
 if __name__ == "__main__":
     sys.exit(main())

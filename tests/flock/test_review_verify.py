@@ -272,22 +272,76 @@ class FlockReviewVerifyTest(unittest.TestCase):
         golden, script = engine / "tests/fixtures/flock/morrobay-golden.csv", engine / "tools/flock_report.py"
         golden.parent.mkdir(parents=True)
         shutil.copyfile(FIX / golden.name, golden)
-        with patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py"):
-            config, p, _, _ = self.reach_verify(review__text_state_file=str(FIX / "report/text-state.json"))
-            self.write_verify(p)
-            self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
-            self.assertEqual(tool("run", config, full=True)[0], 3)
-            shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
-            self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
-            self.assertEqual(tool("run", config, full=True)[0], 0)
-            report, state = p["CO"] / "report", p["out"] / "REVIEW-STATE.json"
-            made, before = {f.name: f.read_bytes() for f in report.iterdir()}, json.loads(state.read_text())["stages"]
-            script.write_bytes(script.read_bytes() + b"\n# later engine revision\n")
-            code, out = tool("run", config, full=True)
+        receipt = self.tmp / "text-state.json"
+        shutil.copyfile(FIX / "report/text-state.json", receipt)
+        engine_patch = patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
+        config, p, _, _ = self.reach_verify(review__text_state_file=str(receipt))
+        self.write_verify(p)
+        self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+        self.assertEqual(tool("run", config, full=True)[0], 3)
+        shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
+        self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        report, state = p["CO"] / "report", p["out"] / "REVIEW-STATE.json"
+        made, before = {f.name: f.read_bytes() for f in report.iterdir()}, json.loads(state.read_text())["stages"]
+        script.write_bytes(script.read_bytes() + b"\n# later engine revision\n")
+        code, out = tool("run", config, full=True)
         self.assertEqual((code, [line.split()[1] for line in out.splitlines() if "rc=" in line], out.count("WAITING")), (0, ["report"], 0), out)
         self.assertEqual({f.name: f.read_bytes() for f in report.iterdir()}, made)
         after = json.loads(state.read_text())["stages"]
         self.assertEqual([sid for sid in after if after[sid] != before[sid]], ["report"])
+
+        saved = receipt.rename(receipt.with_suffix(".saved"))
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("review.text_state_file is missing or unreadable", out)
+        self.assertIn("stage report done rc=0", out)
+        self.assertIn("(text state unavailable)", (report / "REPORT-DRAFT.md").read_text())
+        self.assertIn('"text_state": "text state unavailable"', (report / "SOURCES.json").read_text())
+        self.assertIn("stage report cached", tool("run", config, full=True)[1])
+
+        source, main = script.read_text(), 'if __name__ == "__main__":'
+        saved.rename(receipt)
+        hook = ("_open = os.open\ndef receipt_open(path, *args, **kwargs):\n    if str(path) == %r:\n"
+                "        raise PermissionError(errno.EACCES, 'test')\n    return _open(path, *args, **kwargs)\n"
+                "if __name__ == '__main__': os.open = receipt_open\n") % str(receipt)
+        script.write_text(source.replace(main, hook + main))
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("review.text_state_file is missing or unreadable", out)
+        self.assertIn("inputs changed", tool("status", config)[1].splitlines()[27])
+        script.write_text(source)
+        receipt.rename(saved)
+
+        receipt.write_text("{}")  # a readable receipt with invalid schema must not become 'unavailable'
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 1, out)
+        self.assertFalse(any((report / name).exists() for name in made))
+        saved.replace(receipt)
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        self.assertEqual({f.name: f.read_bytes() for f in report.iterdir()}, made)
+
+        receipt.rename(saved)
+        verdicts = p["CO"] / "VERIFY.csv"
+        for name, path, new in (("CONFIG", config, json.dumps(dict(json.loads(config.read_text()), not_posted_analysis_only_ids=["1"])).encode()),
+                                ("VERIFY.csv", verdicts, verdicts.read_bytes().replace(b",agree,", b",disagree,"))):
+            with self.subTest(changed=name):
+                frozen = path.read_bytes()
+                hook = ("_replace = os.replace\ndef changed_on_replace(tmp, path):\n    if path.name == 'SOURCES.json':\n"
+                        "        Path(%r).write_bytes(%r)\n    return _replace(tmp, path)\n"
+                        "if __name__ == '__main__': os.replace = changed_on_replace\n") % (str(path), new)
+                script.write_text(source.replace(main, hook + main))
+                try:
+                    code, out = tool("run", config, full=True)
+                finally:
+                    path.write_bytes(frozen)
+                    script.write_text(source)
+                self.assertEqual(code, 1, out)
+                self.assertIn("%s changed during the review stage" % name, (p["out"] / ".review/logs/report.log").read_text())
+                self.assertFalse(report.exists())
+                self.assertEqual(tool("run", config, full=True)[0], 0)
 
     def test_derived_counts_only_invalidate_the_report_stage(self):
         config, p, code, out = self.reach_verify()

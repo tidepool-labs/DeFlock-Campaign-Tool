@@ -5,12 +5,14 @@
 Runs the private method scripts and F1/F3 tools, skipping stages whose inputs are unchanged; a wait stage closes only by mark (the card that
 wrote the input states its provider/model). Never runs a model, never deletes (old outputs move to <out>/.review/superseded), no network.
 status ends a stale/waiting/failed/pending line with (<reason>): the changed fingerprint part or output relpath, the wait reason, rc or need.
-Prints stage ids, statuses, rc and paths only. Exit 0 done, 1 failed/validation/lock/IO, 2 usage, 3 waiting. done is not review or release."""
+Prints stage ids, statuses, rc, paths and warnings. Exit 0 done, 1 failed/validation/lock/IO, 2 usage, 3 waiting. done is not review or release."""
 import argparse, contextlib, datetime, hashlib, importlib.util, json, os, re, socket, stat, subprocess, sys, tempfile, time
+from functools import cache
 from pathlib import Path
 
 TOOLS, REPO = Path(__file__).resolve().parent, Path(__file__).resolve().parents[1]
-def _tool(name):  # F1/F3/F11 are loaded by file path, never copied
+@cache
+def _tool(name):  # tools are loaded by file path, never copied
     spec = importlib.util.spec_from_file_location("_review_" + name, TOOLS / (name + ".py"))
     return spec.loader.exec_module(module := importlib.util.module_from_spec(spec)) or module
 facts_tool, compare_tool, region_tool = _tool("flock_facts"), _tool("flock_compare"), _tool("flock_region")
@@ -64,13 +66,15 @@ def families(cfg):  # non-comparison policy sources by family (first-seen order)
     return [(f, [str(s.get("id")) for s in sorted(v, key=lambda s: str(s.get("footer_version_date", "")))]) for f, v in found.items()]
 def context(path):
     try:
-        cfg = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw = Path(path).read_bytes()
+        cfg = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as exc:
         raise Fail("config: CONFIG cannot be read (%s)" % type(exc).__name__) from None
     if not isinstance(cfg, dict) or not all(isinstance(cfg.get(k), dict) for k in ("review", FI, RI, CP)) or not isinstance(cfg[CP].get("f3"), dict):
         raise Fail("config: review facts_intake rules_intake compare compare.f3 must be objects")
     r, cp, f3, store = cfg["review"], cfg[CP], cfg[CP]["f3"], P(cfg[FI].get("fact_store"))
-    c = {"cfg": cfg, "path": Path(path).resolve(), "out": P(r.get("out")), "FO": store and store.parent, "RO": P(cfg[RI].get("out")),
+    c = {"cfg": cfg, "path": Path(path).resolve(), "cfg_sha": hashlib.sha256(raw).hexdigest(),
+         "out": P(r.get("out")), "FO": store and store.parent, "RO": P(cfg[RI].get("out")),
          "CO": P(cp.get("out")), "slug": S(r.get("slug")), "date": S(r.get("run_date")), "by": S(r.get("added_by")),
          "method": P(r.get("method_dir")), "py": P(r.get("method_python"), False), "roster": r.get("roster_doc_id"),
          "ocr": r.get("ocr_log_doc_ids") or [], "tj": r.get("training_join"), "f3f": P(r.get("f3_findings")), "store": P(f3.get("store")),
@@ -192,11 +196,22 @@ def external(c, sid):
 def engine_rel(arg):  # an engine-slot path is named relative to the engine: a switch to a new slot with the same bytes keeps every fingerprint
     s = str(arg)
     return "<engine>" + s[len(str(REPO)):] if s == str(REPO) or s.startswith(str(REPO) + os.sep) else s
+def report_text_input(c):
+    tool = _tool("flock_report")
+    try:
+        return hashlib.sha256(tool.text_state_bytes(c["cfg"]["review"]["text_state_file"])).hexdigest()
+    except tool.TextStateUnavailable:
+        return "unavailable"
+    except tool.Fail:
+        return "invalid"
 def fingerprint_parts(c, i, dig, state):  # stage, argv, script hashes, config blocks, external inputs and the dep OUTPUT digests
     sid, kind, deps = STAGES[i]
     body = {"stage": sid, "deps": [dig[d] for d in deps], "external": external(c, sid),
             "config": digest([c["cfg"]["review"], c["cfg"].get("not_posted_analysis_only_ids"), c["cfg"][block(i)]])}
-    if sid == "report": body["review"] = [fhash(c["facts"]), fhash(c["facts"].with_name("FACT-REVIEWS.csv"))]  # a review re-renders the report only
+    if sid == "report":
+        body["review"] = [fhash(c["facts"]), fhash(c["facts"].with_name("FACT-REVIEWS.csv"))]  # a review re-renders the report only
+        if "text_state_file" in c["cfg"]["review"]:
+            body["text_state"] = report_text_input(c)
     if kind == "run":
         steps, capture = plan(c, sid, state)
         runs = [s[1] for s in steps if s[0] == "run"]
@@ -252,7 +267,7 @@ def evaluate(c, state, dig, i):  # -> (state, reason, fp); dig gains the stage's
             and all(root(c, i) / rel in later or out_ok(c, i, rel, h) for rel, h in rec.get("outputs", {}).items()):
         return dig.update({sid: digest(rec["outputs"])}) or ("done", None, fp)
     return ("failed" if rec.get("status") == "failed" else "stale" if rec else "pending"), None, fp
-PARTS = (("review", "review changed"), ("deps", "upstream changed"), ("external", "inputs changed"), ("config", "config changed"), ("steps", "command changed"), ("capture", "command changed"), ("scripts", "scripts changed"))
+PARTS = (("review", "review changed"), ("deps", "upstream changed"), ("external", "inputs changed"), ("text_state", "inputs changed"), ("config", "config changed"), ("steps", "command changed"), ("capture", "command changed"), ("scripts", "scripts changed"))
 def why_not_done(c, state, dig, i, word, fp):  # read-only status reason for a failed/pending/stale stage (wait stages keep evaluate's why)
     rec = state["stages"].get(IDS[i]) or {}
     if word == "failed": return "rc=%s" % rec.get("rc")
@@ -296,7 +311,7 @@ def local(c, sid, step, last):  # non-subprocess steps -> names that differ (com
         return [n for n in names if not (path / n).is_file() or not (step[2] / n).is_file() or (path / n).read_bytes() != (step[2] / n).read_bytes()]
     elif kind == "cmpout": return [] if path.is_file() and path.read_bytes() == last else [path.name]
     return []
-def execute(c, i, state, *, expected_derived=None):
+def execute(c, i, state, *, report_args=()):
     sid, base = IDS[i], root(c, i)
     steps, capture = plan(c, sid, state)
     log, before, rc, logged, stdout = c["out"] / ".review" / "logs" / (sid + ".log"), snap(base, c["out"]), 0, [], []
@@ -311,8 +326,7 @@ def execute(c, i, state, *, expected_derived=None):
                     rc = 1
                     break
                 continue
-            argv = step[1] + ["--expected-derived", expected_derived] if expected_derived is not None else step[1]
-            done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, cwd=str(c["out"]), check=False)
+            done = subprocess.run([*step[1], *report_args], stdin=subprocess.DEVNULL, capture_output=True, cwd=str(c["out"]), check=False)
             logged += [("# %s\n" % Path(step[1][2]).name).encode(), done.stdout, done.stderr]
             stdout, rc = stdout + [done.stdout], done.returncode
         except OSError as exc:
@@ -368,23 +382,47 @@ def run(c, until):
             word = "cached" if status == "done" and kind == "run" else status
             n[word] += 1
             print("stage %s %s" % (sid, word))
+            if sid == "report" and state["stages"][sid].get("parts", {}).get("text_state") == digest("unavailable"):
+                print(_tool("flock_report").TEXT_STATE_WARNING)
         elif kind == "wait" or fp is None:
             print("stage %s WAITING (%s)" % (sid, why or "upstream not done"))
             halt["waiting"] = sid
         else:
             inputs = fingerprint_parts(c, i, dig, state)
-            parts = {k: digest(v) for k, v in inputs.items()}  # the fp inputs, for status reasons
+            finished = False
             if sid == "report":
-                # Use one input observation for both completion and the builder's assertion.
+                rec = state["stages"].get(sid, {})
+                finished = rec.get("status") == "done" or rec.get("previously_done", False)
+                verify = state["stages"]["verify"]["mark"]["files"][str(c["CO"] / "VERIFY.csv")]
+                args = ["--expected-derived", digest(inputs["external"]), "--review-inputs", c["cfg_sha"], verify]
+                if finished:
+                    args.append("--allow-unavailable-text-state")
+                rc, outputs, log = execute(c, i, state, report_args=args)
+                if "text_state" in inputs:
+                    tool, lines = _tool("flock_report"), log.read_text(encoding="utf-8").splitlines()
+                    if tool.TEXT_STATE_WARNING in lines:
+                        print(tool.TEXT_STATE_WARNING)
+                    if not rc:  # cache only against the receipt the builder actually used
+                        text_input = next((line.removeprefix(tool.TEXT_STATE_INPUT) for line in lines if line.startswith(tool.TEXT_STATE_INPUT)), "")
+                        if not re.fullmatch(r"[0-9a-f]{64}|unavailable", text_input):
+                            print("report: missing text-state build receipt")
+                            rc = 1
+                        else:
+                            inputs["text_state"] = text_input
+                if rc:  # a partial write or a late refusal must not leave an active report
+                    aside(c, sid, c["CO"] / "report")
+                    outputs = {}
                 fp = digest(inputs)
-                rc, outputs, log = execute(c, i, state, expected_derived=parts["external"])
             else:
                 rc, outputs, log = execute(c, i, state)
             if rc == 3 and sid == "f4-start":  # F4's own family refusal: nothing is recorded
                 print("stage f4-start WAITING (family refused)")
                 halt["waiting"] = sid
                 break
-            state["stages"][sid] = {"status": "failed" if rc else "done", "fp": fp, "outputs": outputs, "rc": rc, "at": now(), "parts": parts}
+            state["stages"][sid] = {"status": "failed" if rc else "done", "fp": fp, "outputs": outputs, "rc": rc, "at": now(),
+                                    "parts": {k: digest(v) for k, v in inputs.items()}}
+            if sid == "report" and rc and finished:
+                state["stages"][sid]["previously_done"] = True
             save(c, state)
             print("stage %s %s rc=%d log=%s" % (sid, "failed" if rc else "done", rc, log))
             halt["failed"], dig[sid], n["done"] = sid if rc else "-", digest(outputs), n["done"] + (not rc)
