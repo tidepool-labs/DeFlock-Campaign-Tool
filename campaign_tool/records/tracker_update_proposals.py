@@ -6,6 +6,8 @@ Reads the run's CURRENT-REQUEST-REGISTER.json (DF2307-01 ``answer_arrived`` rows
 outcomes/received-items.json and the project's MASTER-REQUEST-TRACKER.csv. Writes a NEW private directory
 holding MASTER-REQUEST-TRACKER.proposed.csv (the tracker with only empty cells filled) and proposals.json
 (per cell: item id, kind, page, quote of at most 200 characters; plus every conflict, never applied).
+If the checker refuses only blank extensions with matching email-part conflicts, OUT instead holds
+only conflicts.json for private manual review. The command still fails; there is no proposed CSV.
 Installing the proposal is an attended custodian step. The live tracker, ledger and stores are never written.
 
 Threat model: OUT's parent directory must be owned by this user and not group/world-writable, so no other
@@ -32,6 +34,8 @@ SCHEMA = "records-tracker-update-proposals-v1"
 RECEIVED_SCHEMA = "records-received-item-v1"
 MAX_RECEIVED = 64 * 1024 * 1024
 CSV_NAME, JSON_NAME = "MASTER-REQUEST-TRACKER.proposed.csv", "proposals.json"
+CONFLICTS_NAME = "conflicts.json"
+MAIL_EXTENSION_CONFLICT = "extension_mail_part_only"
 # register field -> item kinds allowed to propose it (promised_at has its own rule)
 FIELD_KINDS = {"determination_at": ("denial", "records"), "production_at": ("records",), "extension": ("extension",)}
 READ_KINDS = ("response", "extension", "denial", "fee", "records")
@@ -101,7 +105,7 @@ def _candidates(item, row, start, today):
     part = basis.get("part")
     if (kind == "extension" and page is None and isinstance(part, str) and MAIL_PART.fullmatch(part)
             and part.strip() and isinstance(quote, str) and quote.strip()):
-        conflicts.append({"code": "extension_mail_part_only", "column": "extension", "item_ids": [item["item_id"]]})
+        conflicts.append({"code": MAIL_EXTENSION_CONFLICT, "column": "extension", "item_ids": [item["item_id"]]})
     for field, kinds in FIELD_KINDS.items():
         if kind not in kinds or not cited:
             continue
@@ -221,7 +225,29 @@ def _identity(st):
     return (st.st_dev, st.st_ino)
 
 
-def _publish(out, project, files):
+def _mail_conflict_report(doc, rows, problems):
+    """Only checker refusals fully accounted for by mail-only extensions get a report."""
+    if doc is None:
+        return None
+    conflicts, accounted = [], set()
+    for conflict in doc["conflicts"]:
+        if conflict["code"] != MAIL_EXTENSION_CONFLICT:
+            continue
+        number, request_id = conflict["row"], conflict["request_id"]
+        if 2 <= number < len(rows) + 2:
+            row = rows[number - 2]
+            if (row["request_id"] or "").strip() == request_id and not (row["extension"] or "").strip():
+                conflicts.append(conflict)
+                accounted.add(f"{request_id}:extension_blank")
+    if not conflicts or sorted(accounted) != sorted(problems):
+        return None
+    result = {"schema": "records-tracker-update-conflicts-v1", "run_id": doc["run_id"],
+              "private": True, "review_required": True, "applicable": False, "applied": False,
+              "proposals": [], "conflicts": conflicts}
+    return (json.dumps(result, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+def _publish(out, project, files, *, doc=None):
     """New 0700 directory beside OUT, outside the project; checked before the single rename into place."""
     out = Path(os.path.abspath(out))
     parent = out.parent
@@ -246,6 +272,14 @@ def _publish(out, project, files):
             return False
         return _identity(now) == _identity(held) == ident and stat.S_ISDIR(now.st_mode)
 
+    def write(fname, data):
+        fd = os.open(fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=sfd)
+        written.append(fname)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+
     try:
         try:
             held = os.fstat(pfd)
@@ -261,12 +295,7 @@ def _publish(out, project, files):
         if not same():
             raise ProposalError("output_staging_replaced")
         for fname, data in files:
-            fd = os.open(fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=sfd)
-            written.append(fname)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
+            write(fname, data)
         # The checker reads the CSV through an fd opened inside the held staging fd: no pathname is resolved.
         cfd = os.open(CSV_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=sfd)
         try:
@@ -275,11 +304,21 @@ def _publish(out, project, files):
             anchored = "/proc/self/fd/%d" % cfd
             if not os.path.exists(anchored):
                 raise ProposalError("output_fd_paths_unavailable")
-            _, problems = tracker_proposal.check_proposal(anchored)
+            checked_rows, problems = tracker_proposal.check_proposal(anchored)
         finally:
             os.close(cfd)
-        if problems:
-            raise ProposalError("checker_problems:%d" % len(problems))
+        refusal = ProposalError("checker_problems:%d" % len(problems)) if problems else None
+        if refusal:
+            report = _mail_conflict_report(doc, checked_rows, problems)
+            if report is None:
+                raise refusal
+            if not same():
+                raise ProposalError("output_staging_replaced")
+            # Discard only our staged proposals before making the private report visible.
+            while written:
+                os.unlink(written[-1], dir_fd=sfd)
+                written.pop()
+            write(CONFLICTS_NAME, report)
         if not same():
             raise ProposalError("output_staging_replaced")
         try:
@@ -309,6 +348,8 @@ def _publish(out, project, files):
             except OSError:
                 pass
             raise ProposalError("output_unverified_left_in_place")
+        if refusal:
+            raise refusal  # the report is visible, but the tracker proposal was still refused
     except BaseException as exc:
         if sfd is not None and not published and same():
             for fname in written:
@@ -337,7 +378,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         csv_bytes, json_bytes, doc = build(args.project, args.run_id)
-        _publish(args.out, args.project, ((CSV_NAME, csv_bytes), (JSON_NAME, json_bytes)))
+        _publish(args.out, args.project, ((CSV_NAME, csv_bytes), (JSON_NAME, json_bytes)), doc=doc)
     except ProposalError as exc:
         print("tracker_proposals_" + str(exc), file=sys.stderr)
         return 1

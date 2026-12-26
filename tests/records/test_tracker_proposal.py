@@ -1,4 +1,6 @@
+from contextlib import redirect_stderr, redirect_stdout
 import csv
+import io
 import json
 import os
 import shutil
@@ -252,6 +254,43 @@ class TrackerProposalProducerTests(unittest.TestCase):
         self.assertEqual(self.run_it([item(2, "denial")]), 1)
         self.assertFalse(os.path.lexists(self.dest))
         self.assertEqual(os.listdir(self.out), ["bundle"])
+
+    def test_cli_reports_unapplied_mail_extension_after_checker_refusal(self):
+        quote = "Fictional extension. Reply to records@example.invalid by November 30."
+        citation = {"page": None, "part": "1", "quote": quote}
+        reply = item(4, "extension", deadlines=[dict(citation, date="2026-11-30", confidence="rule_match",
+                                                      year_inferred=False)])
+        reply["kind_basis"] = citation
+        tracker = self.project / "MASTER-REQUEST-TRACKER.csv"
+        before, stdout, stderr = [], io.StringIO(), io.StringIO()
+        main = up.main
+
+        def capture(argv):
+            before.append(tracker.read_bytes())
+            return main(argv)
+
+        with mock.patch.object(up, "main", side_effect=capture), redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertEqual(self.run_it([reply, item(2, "denial")]), 1)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(stderr.getvalue(), "tracker_proposals_checker_problems:1\n")
+        self.assertEqual(tracker.read_bytes(), before[0])
+        self.assertEqual(list(self.dest.iterdir()), [self.dest / up.CONFLICTS_NAME])
+        path = self.dest / up.CONFLICTS_NAME
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.dest.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(json.loads(path.read_bytes()), {
+            "schema": "records-tracker-update-conflicts-v1", "run_id": "R", "private": True,
+            "review_required": True, "applicable": False, "applied": False, "proposals": [],
+            "conflicts": [{"code": "extension_mail_part_only", "column": "extension", "request_id": "26-4",
+                           "row": 4, "item_ids": ["i4-extension"]}],
+        })
+
+        # An extra, unrelated checker finding leaves no output, even with a valid mail conflict.
+        tracker.write_bytes(before[0].replace(b",scope,", b",,", 1))
+        invalid_dest = self.out / "invalid"
+        self.assertEqual(main(["--project", str(self.project), "--run-id", "R", "--out", str(invalid_dest)]), 1)
+        self.assertFalse(invalid_dest.exists())
+        self.assertEqual(list(self.out.iterdir()), [self.dest])
 
     def test_cli_refuses_existing_inside_project_and_wrong_run(self):
         self.assertIn("tracker-proposals", COMMANDS)
