@@ -197,7 +197,9 @@ def build(route_row, timeline_request, items, *, asks_rows=None, policy_rows=(),
     events = [e for e in timeline_request.get("events", [])
               if not e.get("superseded") and timeline._day(e.get("date"))]
     sent = [e["date"] for e in events if e.get("type") == "sent"]
-    replies = [e["date"] for e in events if e.get("type") in followup_state._AGENCY]
+    # A register extension notice carries the calculated limit, not the date of a reply.
+    replies = [e["date"] for e in events if e.get("type") in followup_state._AGENCY
+               and not (e["type"] == "extension notice" and (e.get("source") or {}).get("kind") == "register")]
     if sent:
         case["request_date"] = min(sent)
     if replies:
