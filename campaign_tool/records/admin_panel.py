@@ -502,16 +502,24 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             # decision under the existing lock, never an approval on old text.
             action = "edit" if changed else "edit_click_approve"
             value = body if changed else console_journal._canon({"body": body, "claims": claims})
+        except (OSError, ValueError, KeyError, TypeError, console_journal.JournalError, approval_queue.ApprovalQueueError):
+            return self._fail(503, "journal_unavailable")
+        return self._save_letter(ident, int(revision), action, value, after_approve(row, ident),
+                                 body if editor else None)
+
+    def _save_letter(self, ident, revision, action, value, location, kept):
+        """Both editors can hold the same revision. Recheck all pending choices under the append lock."""
+        try:
             console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, action,
-                                   ident, int(revision), value,
+                                   ident, revision, value,
                                    check=lambda _: not console_journal.waits(self.server.decisions_dir, self.pin, ident))
         except console_journal.JournalError as error:
             if str(error) == "stale_revision":
-                return self._stale(ident, body if editor else None)
+                return self._stale(ident, kept)
             return self._fail(503, "journal_unavailable")
         except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
             return self._fail(503, "journal_unavailable")
-        self._send(303, "", location=after_approve(row, ident))
+        self._send(303, "", location=location)
 
     def do_POST(self):
         if not console_origin.request_ok(self, post=True):
@@ -605,9 +613,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     and not ask_gate.eligible(self.options["source"].ask_history(), row)):
                 return self._fail(409, "ask_review_required")
         review = after_approve(row, ident) if action == "approve" else "/review?id=" + urllib.parse.quote(ident)
+        location = review if back == "review" else back
+        if action == "edit" and row is not None and row["kind"] == approval_queue.CORRESPONDENCE:
+            # Keep the queue's edit limits on older forms. An already open tab
+            # must not claim success after a different tab saved a choice.
+            if len(value.encode()) > approval_queue.MAX_BODY:
+                return self._fail(400)
+            if row["revision"] != int(fields["expected_revision"]):
+                return self._stale(ident, value)
+            return self._save_letter(ident, row["revision"], action, value, location, value)
         # validated against the snapshot and journaled; the next records update applies it
         if console_journal.queue(self, action, ident, value, row, fields.get("expected_revision"), choice):
-            self._send(303, "", location=review if back == "review" else back)
+            self._send(303, "", location=location)
 
 
 def _access_cfg(public_origin, access_config, access_keys):

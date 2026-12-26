@@ -17,9 +17,9 @@ from tests.records.test_console_model import RUN
 
 
 class HostedClickTests(home.HostedDecisions):
-    def import_letter(self):
+    def import_letter(self, **changes):
         path = self.tmp / 'inline.json'
-        path.write_text(json.dumps(document()), encoding='utf-8')
+        path.write_text(json.dumps(document() | changes), encoding='utf-8')
         with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
         return json.loads(output.getvalue())['id']
@@ -76,6 +76,42 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(copy['folder'], '"Drafts"')
         self.assertEqual(email.message_from_bytes(copy['raw'], policy=policy.default).get_content().replace('\r\n', '\n'),
                          changed)
+
+    def test_old_and_inline_editors_cannot_both_save_the_same_revision(self):
+        old, inline = '/approvals/edit', '/approvals/edit-click-approve'
+        cases = [(first, second, race) for first, second in ((old, inline), (inline, old)) for race in (False, True)]
+        letters = [self.import_letter(draft_key='letter-%d' % i, agency_id='office-%d' % i, request_id='req-%d' % i,
+                                      body='Please provide record %d.' % i) for i in range(len(cases))]
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        # The old editor still enforces its revision and byte limit before joining the common writer.
+        for rev, text, expected in (('1', 'A different version', 409), ('0', 'x' * 65537, 400)):
+            self.assertEqual(self.public('POST', old, token, id=letters[0], expected_revision=rev, body=text)[0], expected)
+        self.assertEqual(self.lines(), [])
+        append = console_journal.append
+        for ident, (first, second, race) in zip(letters, cases):
+            with self.subTest(first=first, race=race):
+                fields = {'id': ident, 'expected_revision': '0', 'return': 'review', 'signature': ''}
+
+                def first_finishes(journal, pin, actor, *args, **kwargs):
+                    # The first tab commits after the second tab read its snapshot, just before it takes the lock.
+                    append(journal, pin, actor, first, 'edit', ident, 0, 'First edit')
+                    return append(journal, pin, actor, *args, **kwargs)
+
+                if not race:
+                    self.assertEqual(self.public('POST', first, token, body='First edit', **fields)[0], 303)
+                with mock.patch.object(console_journal, 'append', side_effect=first_finishes if race else append):
+                    code, _, page = self.public('POST', second, token, body='Second <edit>', **fields)
+                self.assertEqual(code, 409)
+                self.assertIn('Second &lt;edit&gt;', page)
+                self.assertNotIn('Second <edit>', page)
+                saved = [e for e in self.lines() if e['target_id'] == ident]
+                self.assertEqual([(e['route'], e['value'], e['revision_seen']) for e in saved], [(first, 'First edit', 0)])
+        self.assertEqual(self.apply(), ['APPLIED'] * len(cases))
+        for ident in letters:
+            row = self.row(ident)
+            self.assertEqual((row['status'], row['body'], row['revision']), ('pending', 'First edit', 1))
 
     def test_missing_independent_review_withholds_click_and_refuses_even_authenticated_post(self):
         ident = self.import_letter()
