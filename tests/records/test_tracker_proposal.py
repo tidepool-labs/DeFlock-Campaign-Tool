@@ -261,6 +261,8 @@ class TrackerProposalProducerTests(unittest.TestCase):
         reply = item(4, "extension", deadlines=[dict(citation, date="2026-11-30", confidence="rule_match",
                                                       year_inferred=False)])
         reply["kind_basis"] = citation
+        recorded = item(10, "extension")  # this row already has an extension value
+        recorded["kind_basis"] = citation
         tracker = self.project / "MASTER-REQUEST-TRACKER.csv"
         before, stdout, stderr = [], io.StringIO(), io.StringIO()
         main = up.main
@@ -270,7 +272,7 @@ class TrackerProposalProducerTests(unittest.TestCase):
             return main(argv)
 
         with mock.patch.object(up, "main", side_effect=capture), redirect_stdout(stdout), redirect_stderr(stderr):
-            self.assertEqual(self.run_it([reply, item(2, "denial")]), 1)
+            self.assertEqual(self.run_it([reply, item(2, "denial"), item(3, "denial", request="L-99"), recorded]), 1)
         self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(stderr.getvalue(), "tracker_proposals_checker_problems:1\n")
         self.assertEqual(tracker.read_bytes(), before[0])
@@ -281,8 +283,13 @@ class TrackerProposalProducerTests(unittest.TestCase):
         self.assertEqual(json.loads(path.read_bytes()), {
             "schema": "records-tracker-update-conflicts-v1", "run_id": "R", "private": True,
             "review_required": True, "applicable": False, "applied": False, "proposals": [],
-            "conflicts": [{"code": "extension_mail_part_only", "column": "extension", "request_id": "26-4",
-                           "row": 4, "item_ids": ["i4-extension"]}],
+            "conflicts": [
+                {"code": "extension_mail_part_only", "column": "extension", "request_id": "26-10",
+                 "row": 10, "item_ids": ["i10-extension"]},
+                {"code": "extension_mail_part_only", "column": "extension", "request_id": "26-4",
+                 "row": 4, "item_ids": ["i4-extension"]},
+                {"code": "reply_unmatched", "item_ids": ["i3-denial"]},
+            ],
         })
 
         # An extra, unrelated checker finding leaves no output, even with a valid mail conflict.

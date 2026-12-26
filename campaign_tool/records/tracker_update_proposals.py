@@ -229,7 +229,7 @@ def _mail_conflict_report(doc, rows, problems):
     """Only checker refusals fully accounted for by mail-only extensions get a report."""
     if doc is None:
         return None
-    conflicts, accounted = [], set()
+    accounted = set()
     for conflict in doc["conflicts"]:
         if conflict["code"] != MAIL_EXTENSION_CONFLICT:
             continue
@@ -237,13 +237,12 @@ def _mail_conflict_report(doc, rows, problems):
         if 2 <= number < len(rows) + 2:
             row = rows[number - 2]
             if (row["request_id"] or "").strip() == request_id and not (row["extension"] or "").strip():
-                conflicts.append(conflict)
                 accounted.add(f"{request_id}:extension_blank")
-    if not conflicts or sorted(accounted) != sorted(problems):
+    if not accounted or sorted(accounted) != sorted(problems):
         return None
     result = {"schema": "records-tracker-update-conflicts-v1", "run_id": doc["run_id"],
               "private": True, "review_required": True, "applicable": False, "applied": False,
-              "proposals": [], "conflicts": conflicts}
+              "proposals": [], "conflicts": doc["conflicts"]}
     return (json.dumps(result, sort_keys=True, indent=2) + "\n").encode("utf-8")
 
 
