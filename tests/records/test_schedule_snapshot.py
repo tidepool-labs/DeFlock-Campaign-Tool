@@ -164,6 +164,54 @@ class SnapshotTests(Base):
         self.assertEqual(state("manual", 3), ("stop", "schedule_gaps"))
         self.assertEqual(state("arrival", 4, refresh=False), ("stop", "schedule_gaps"))  # snapshot names another run
 
+    def test_counted_and_accepted_gaps_read_ok_but_anything_new_still_warns(self):
+        # A standing warning hides a newly missed record. Only counts the operator accepted may read ok.
+        spec = schedule.Schedule("daily", "07:00,13:00,20:30")
+        report = report_for(NOW - timedelta(minutes=10), "ok")
+        report.update(mode="scheduled", overall_status="warn")
+        stages = {s["name"]: s for s in report["stages"]}
+        stages["adoption"].update(status="warn", error_code="ADOPTION_CODED_GAPS")
+        stages["extract"].update(status="warn", error_code="EXTRACT_DOCUMENT_FAILURES",
+                                 counts={"input": 9, "output": 0, "skipped": 6, "failed": 3})
+
+        def needs(adoption=5, corrupt=3, extra=()):
+            rows = [("adoption", "ADOPTION_CODED_GAPS", "info", adoption),
+                    ("extract", "EXTRACT_CORRUPT_DOCUMENT", "action", corrupt),
+                    ("extract", "EXTRACT_PRESERVE_PENDING", "info", 400), *extra]
+            return [dict(zip(("stage", "code", "severity", "count"), row)) for row in rows]
+
+        report["needs_g"] = needs()
+        for target in (self.target_dir / "reports" / (report["run_id"] + ".json"), self.target_dir / "run-report.json"):
+            target.write_text(json.dumps(report))
+        snapshot = self.snapshot()
+        accepted = self.target_dir / ph.ACCEPTED_GAPS_NAME
+        good = {"schema": ph.ACCEPTED_GAPS_SCHEMA,
+                "accepted": {"ADOPTION_CODED_GAPS": 5, "EXTRACT_CORRUPT_DOCUMENT": 3}}
+
+        def check(body=good, latest=report):
+            accepted.write_text(body if isinstance(body, str) else json.dumps(body))
+            item = ph._schedule(self.root, NOW, spec, snapshot, latest, accepted)
+            return item["state"], item["reason_code"]
+
+        warn = ("warn", "schedule_gaps")
+        self.assertEqual(check(), ("ok", "schedule_gaps_accepted"))
+        item = self.check(self.assess(schedule_snapshot_path=snapshot, spec=spec), "schedule")
+        self.assertEqual(item["reason_code"], "schedule_gaps_accepted")  # assess reads the file in the target folder
+        for name, needed in (("more mail gaps", needs(adoption=6)), ("more bad documents", needs(corrupt=4)),
+                             ("a new code", needs(extra=[("extract", "EXTRACT_DECODER_NEEDED", "action", 1)])),
+                             ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:])):
+            with self.subTest(name):
+                self.assertEqual(check(latest=dict(report, needs_g=needed)), warn)
+        for name, body in (("damaged", "{"), ("other schema", dict(good, schema="x")),
+                           ("no table", {"schema": ph.ACCEPTED_GAPS_SCHEMA}), ("text count", dict(
+                               good, accepted=dict(good["accepted"], EXTRACT_CORRUPT_DOCUMENT="3")))):
+            with self.subTest(name):
+                self.assertEqual(check(body), warn)
+        accepted.unlink()
+        self.assertEqual(ph._schedule(self.root, NOW, spec, snapshot, report, accepted)["state"], "warn")
+        stages["adoption"].update(error_code="SYNTHETIC_GAP")  # an unknown gap stops, whatever is accepted
+        self.assertEqual(check(), ("stop", "schedule_gaps"))
+
     def test_export_and_atomic_import_cli_allow_only_metadata_and_reject_bad_input(self):
         exported = subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records.schedule_snapshot", "--reports",
                                    str(self.target_dir / "reports")], cwd=REPO, capture_output=True, text=True)

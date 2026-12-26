@@ -66,6 +66,9 @@ WORD = {"ok": "ok", "warn": "WARNING", "unknown": "UNKNOWN", "stop": "STOPPED"}
 SCHEDULE_STATE = {"ok": "ok", "late": "ok", "degraded": "warn", "missed": "stop", "failed": "stop",
                   "stalled": "stop", "gaps": "warn", "held": "stop", "never": "unknown"}
 PORTAL_DOCUMENT_GAPS = ("PORTAL_FETCH_BLOCKED", "PORTAL_HTTP_404")
+# Written by the operator in the target folder (docs/RECORDS-RUNTIME.md). Health only reads it.
+ACCEPTED_GAPS_NAME = "accepted-gaps.json"
+ACCEPTED_GAPS_SCHEMA = "records-accepted-gaps-v1"
 
 
 class HealthError(Exception):
@@ -366,17 +369,43 @@ def _coded_document_gaps(result, report, *, snapshot):
         *(("portal", "warn", code) for code in PORTAL_DOCUMENT_GAPS)}
 
 
-def _schedule(records_root, now, spec, snapshot=None, latest=None):
+def _accepted_gaps(path, report):
+    """True when a coded-gap report holds nothing beyond what was counted and accepted before: every counted code
+    of each warning stage is listed and no larger, and those counts cover the stage's failures."""
+    try:
+        data = _read_json(path)
+        if not data or data.get("schema") != ACCEPTED_GAPS_SCHEMA:
+            return False
+        for stage in report["stages"]:
+            if stage["status"] == "ok":
+                continue
+            counted = [item for item in report["needs_g"] if item["stage"] == stage["name"]
+                       and (item["severity"] == "action" or item["code"] == "ADOPTION_CODED_GAPS")]
+            if not counted or stage["counts"]["failed"] > sum(item["count"] for item in counted):
+                return False
+            for item in counted:
+                limit = data["accepted"].get(item["code"])
+                if type(limit) is not int or item["count"] > limit:
+                    return False
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):  # damaged or wrong shape: keep the warning
+        return False
+    return True
+
+
+def _schedule(records_root, now, spec, snapshot=None, latest=None, accepted=None):
     try:
         result = (schedule_snapshot.health(_read_json(snapshot), now, spec) if snapshot is not None
                   else schedule.health(records_root, now=now, spec=spec))
-        state = SCHEDULE_STATE[result["status"]]
-        if result["status"] == "gaps" and not _coded_document_gaps(result, latest, snapshot=snapshot is not None):
-            state = "stop"
+        state, reason = SCHEDULE_STATE[result["status"]], "schedule_" + result["status"]
+        if result["status"] == "gaps":
+            if not _coded_document_gaps(result, latest, snapshot=snapshot is not None):
+                state = "stop"
+            elif accepted is not None and _accepted_gaps(accepted, latest):
+                state, reason = "ok", "schedule_gaps_accepted"
     except Exception:  # fail closed: an unreadable ledger is never ok
         return _check("schedule", "unknown", "schedule_unreadable")
     return _check("schedule", state, "missed_slot" if snapshot is not None and result["status"] == "missed"
-                  else "schedule_" + result["status"])
+                  else reason)
 
 
 def _ledger_error(path):
@@ -589,7 +618,8 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
     last_run, latest = _last_run(target_dir, now, limits, spec)
     poll = _daily_poll(runtime_dir, now) if console_daily_poll else _mail_poll(mail_store, now, limits)
     checks = [backlog, poll, last_run, _run_failures(target_dir, latest, limits, now),
-              _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest), _analysis(analysis_root, now, limits),
+              _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest, target_dir / ACCEPTED_GAPS_NAME),
+              _analysis(analysis_root, now, limits),
               _console_export(console_export_root, latest, now, limits, pinned_run_id=pinned_export_run_id),
               _release_links(records_root, latest, now, console_export_root)]
     from . import mail_coverage
