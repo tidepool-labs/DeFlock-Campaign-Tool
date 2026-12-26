@@ -272,14 +272,7 @@ def _publish(out, project, files, *, doc=None):
             return False
         return _identity(now) == _identity(held) == ident and stat.S_ISDIR(now.st_mode)
 
-    def write(fname, data):
-        fd = os.open(fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=sfd)
-        written.append(fname)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-
+    create_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         try:
             held = os.fstat(pfd)
@@ -295,7 +288,12 @@ def _publish(out, project, files, *, doc=None):
         if not same():
             raise ProposalError("output_staging_replaced")
         for fname, data in files:
-            write(fname, data)
+            fd = os.open(fname, create_flags, 0o600, dir_fd=sfd)
+            written.append(fname)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
         # The checker reads the CSV through an fd opened inside the held staging fd: no pathname is resolved.
         cfd = os.open(CSV_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=sfd)
         try:
@@ -318,7 +316,12 @@ def _publish(out, project, files, *, doc=None):
             while written:
                 os.unlink(written[-1], dir_fd=sfd)
                 written.pop()
-            write(CONFLICTS_NAME, report)
+            fd = os.open(CONFLICTS_NAME, create_flags, 0o600, dir_fd=sfd)
+            written.append(CONFLICTS_NAME)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(report)
+                handle.flush()
+                os.fsync(handle.fileno())
         if not same():
             raise ProposalError("output_staging_replaced")
         try:
