@@ -75,6 +75,10 @@ class Compiler:
             fid = item.get("fact_id", item.get("source_id")) if type(item) is dict else None
             if type(fid) is not str or set(item) - CITE_KEYS:
                 raise Refused("citation_shape", **where)
+            if "fact_id" in item and "source_id" in item and item["source_id"] != fid:
+                raise Refused("citation_id_conflict", **where)
+            if "page" in item and type(item["page"]) is not int:
+                raise Refused("citation_page_non_int", **where)
             checked = self.checked(agency_id)
             if fid not in checked or checked[fid] is None:
                 raise Refused("citation_not_checked", **where)
