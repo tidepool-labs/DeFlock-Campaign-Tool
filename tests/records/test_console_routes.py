@@ -134,7 +134,7 @@ class Console(redactions.Redactions, reads.CopyReads):
             ("/approvals/approve", {"id": tie, "choice": "R-1", **signed, **back}, None, 303, "/review?id=" + tie),
             ("/approvals/reject", {"id": letter, **why, **back}, None, 303, "/review?id=" + letter),
             ("/approvals/edit", {**seen(letter), "body": "New words.\r\nSecond line.", **back}, old, 303, "/review?id=" + letter),
-            ("/approvals/edit-click-approve", seen(click), old, 303, "/approve?done=" + click),
+            ("/approvals/edit-click-approve", {**seen(click), **back, "signature": ""}, old, 303, "/approve?done=" + click),
             ("/approvals/phone-approve", {"id": phone, "expected_revision": "0", "envelope": tap, **PHONE}, old, 303,
              "/approve?done=" + phone),
             ("/message-links/relink", {"message_sha256": MESSAGE, "supersedes":
@@ -207,7 +207,7 @@ class Routes(Console):
             "/review?id=" + self.pending_id: [*LETTER],
             "/review?id=" + self.reply_id: [*LETTER],
             "/review?id=" + self.approved_id: ["/approvals/edit Revise; clears approval"],
-            review["correspondence-draft"]: ["/approvals/edit-click-approve Approve this letter", *LETTER],
+            review["correspondence-draft"]: ["/approvals/edit-click-approve Save and approve", *LETTER[1:]],
             review["message_link"]: ["/approvals/reject Not a reply"],
             review["message_link"] + "&choice=R-1": ["/approvals/approve Approve: this is the request",
                                                      "/approvals/phone-approve Approve with phone", "/approvals/reject Not a reply"],

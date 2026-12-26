@@ -1,24 +1,198 @@
 """The hosted click requires verified Access and journals one stale-safe Drafts decision."""
 import contextlib
+import email
+import html
 import io
 import json
 import re
+from email import policy
+from unittest import mock
 
-from campaign_tool.records import console_journal, console_snapshot, draft_import
+from campaign_tool.records import console_journal, console_snapshot, draft_import, mail_drafts, mail_poll
 from tests.records.test_console_journal import set_manifest
 from tests.records.test_draft_import import document
+from tests.records.test_mail_drafts import FakeIMAP
 from tests.records import test_console_hosted_decisions as home  # module import only: a HostedDecisions bound here would run a third time
 from tests.records.test_console_model import RUN
 
 
 class HostedClickTests(home.HostedDecisions):
-    def test_missing_independent_review_withholds_click_and_refuses_even_authenticated_post(self):
-        path = self.tmp / 'synthetic-click.json'
-        path.write_text(json.dumps(document()), encoding='utf-8')
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
+    def import_letter(self, **changes):
+        path = self.tmp / 'inline.json'
+        path.write_text(json.dumps(document() | changes), encoding='utf-8')
+        with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
-        ident = json.loads(output.getvalue())['id']
+        return json.loads(output.getvalue())['id']
+
+    def test_inline_edit_waits_for_its_own_check_and_never_approves_the_previous_words(self):
+        ident = self.import_letter()
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        route = '/approvals/edit-click-approve'
+        for url in ('/approve?id=' + ident, '/review?id=' + ident):
+            status, _, page = self.public('GET', url, token)
+            self.assertEqual(status, 200)
+            self.assertEqual(page.count('name="body"'), 1)
+            form = re.search(r'<form[^>]*action="/approvals/edit-click-approve"[^>]*>(.*?)</form>', page, re.S)[1]
+            editor = re.search(r'<textarea[^>]*name="body"[^>]*>\n(.*?)</textarea>', form, re.S)
+            self.assertEqual(html.unescape(editor[1]), document()['body'])
+            self.assertLess(editor.end(), form.index('>Save and approve</button>'))
+            self.assertNotIn('/review/send', page)
+        changed = '\nA new <request> & café.\n'
+        fields = {'id': ident, 'body': changed.replace('\n', '\r\n'), 'expected_revision': '0',
+                  'return': 'review', 'signature': ''}
+        for bad, code in (({'expected_revision': '1'}, 409), ({'signature': 'pasted'}, 400), ({'body': '  '}, 400)):
+            self.assertEqual(self.public('POST', route, token, **(fields | bad))[0], code)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(self.public('POST', route, token, **fields)[:2], (303, '/approve?done=' + ident))
+        self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
+        self.assertEqual([(e['action'], e['value'], e['revision_seen']) for e in self.lines()], [('edit', changed, 0)])
+        receipt = self.public('GET', '/approve?done=' + ident, token)[2]
+        self.assertIn('Edit saved for review', receipt)
+        self.assertNotIn('Open the letter you just approved', receipt)
+        self.assertEqual(self.apply(), ['APPLIED'])
+        row = self.row(ident)
+        self.assertEqual((row['status'], row['body'], row['revision']), ('pending', changed, 1))
+        self.assertFalse(row.get('approval_evidence'))
+        # The next synthetic export carries a new review bound to the changed words.
+        self.make_export(RUN + '-2')
+        status, _, stale = self.public('POST', route, token, **fields)
+        self.assertEqual(status, 409)
+        self.assertIn(html.escape(changed), stale)
+        self.assertNotIn('<form', stale)
+        fields['expected_revision'] = '1'
+        self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
+        self.assertEqual(self.apply(), ['ALREADY', 'APPLIED'])
+        row = self.row(ident)
+        self.assertEqual((row['status'], row['body'], row['revision']), ('approved', changed, 3))
+        self.assertFalse(row['approval_evidence'].get('send'))
+        fake = FakeIMAP()
+        with mock.patch.object(mail_poll, 'connect', return_value=fake):
+            result = mail_drafts.place(self.live, {'folder': 'Drafts', 'from_addr': 'owner@example.test'},
+                                       only_id=ident, only_revision=row['revision'])
+        self.assertEqual(result['placed'], 1)
+        copy, = fake.messages
+        self.assertEqual(copy['folder'], '"Drafts"')
+        self.assertEqual(email.message_from_bytes(copy['raw'], policy=policy.default).get_content().replace('\r\n', '\n'),
+                         changed)
+
+    def test_old_and_inline_editors_cannot_both_save_the_same_revision(self):
+        old, inline = '/approvals/edit', '/approvals/edit-click-approve'
+        cases = [(first, second, race) for first, second in ((old, inline), (inline, old)) for race in (False, True)]
+        letters = [self.import_letter(draft_key='letter-%d' % i, agency_id='office-%d' % i, request_id='req-%d' % i,
+                                      body='Please provide record %d.' % i) for i in range(len(cases))]
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        # The old editor still enforces its revision and byte limit before joining the common writer.
+        for rev, text, expected in (('1', 'A different version', 409), ('0', 'x' * 65537, 400)):
+            self.assertEqual(self.public('POST', old, token, id=letters[0], expected_revision=rev, body=text)[0], expected)
+        self.assertEqual(self.lines(), [])
+        append = console_journal.append
+        for ident, (first, second, race) in zip(letters, cases):
+            with self.subTest(first=first, race=race):
+                fields = {'id': ident, 'expected_revision': '0', 'return': 'review', 'signature': ''}
+
+                def first_finishes(journal, pin, actor, *args, **kwargs):
+                    # The first tab commits after the second tab read its snapshot, just before it takes the lock.
+                    append(journal, pin, actor, first, 'edit', ident, 0, 'First edit')
+                    return append(journal, pin, actor, *args, **kwargs)
+
+                if not race:
+                    self.assertEqual(self.public('POST', first, token, body='First edit', **fields)[0], 303)
+                with mock.patch.object(console_journal, 'append', side_effect=first_finishes if race else append):
+                    code, _, page = self.public('POST', second, token, body='Second <edit>', **fields)
+                self.assertEqual(code, 409)
+                self.assertIn('Second &lt;edit&gt;', page)
+                self.assertNotIn('Second <edit>', page)
+                saved = [e for e in self.lines() if e['target_id'] == ident]
+                self.assertEqual([(e['route'], e['value'], e['revision_seen']) for e in saved], [(first, 'First edit', 0)])
+        self.assertEqual(self.apply(), ['APPLIED'] * len(cases))
+        for ident in letters:
+            row = self.row(ident)
+            self.assertEqual((row['status'], row['body'], row['revision']), ('pending', 'First edit', 1))
+
+    def test_a_letter_edit_and_a_decision_only_apply_the_first_choice(self):
+        from campaign_tool.records import console_phone
+        from tests.phone_signing import Phone
+
+        # Use the same throwaway signer and phone as the normal decisions-apply tests.
+        phone = Phone()
+        signers = self.tmp / 'with-phone'
+        signers.write_text(self.signer.signers.read_text() + phone.signers_line())
+        self.enterContext(self.signer.trust(signers))
+        cases = [(choice, order) for choice in ('reject', 'approve', 'phone_approve', 'edit_click_approve')
+                 for order in ('edit first', 'choice first', 'edit during submit')]
+        letters = [self.import_letter(draft_key='letter-%d' % i, agency_id='office-%d' % i, request_id='req-%d' % i,
+                                      body='Please provide record %d.' % i) for i in range(len(cases))]
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        inline = '/approvals/edit-click-approve'
+        append = console_journal.append
+        for ident, (choice, order) in zip(letters, cases):
+            with self.subTest(choice=choice, order=order):
+                edit = {'id': ident, 'body': 'First edit', 'return': 'review', 'signature': '', 'expected_revision': '0'}
+                if choice == 'reject':
+                    route, fields = '/approvals/reject', {'id': ident, 'reason': 'No'}
+                elif choice == 'approve':
+                    route = '/approvals/approve'
+                    fields = {'id': ident, 'signature': self.sign(self.exported('queue.json', ident))}
+                elif choice == 'phone_approve':
+                    page = self.public('GET', '/review?id=' + ident, token)[2]
+                    envelope = html.unescape(re.search(r'name="envelope" value="([^"]*)"', page)[1])
+                    route, fields = console_phone.ROUTE, {'id': ident, 'expected_revision': '0', **phone.tap(envelope)}
+                else:
+                    route, fields = inline, edit | {'body': self.row(ident)['body']}
+
+                def concurrent_edit(journal, pin, actor, *args, **kwargs):
+                    # Interleave after the POST's snapshot, eligibility, signature fields and pending-edit reads.
+                    append(journal, pin, actor, inline, 'edit', ident, 0, 'First edit')
+                    return append(journal, pin, actor, *args, **kwargs)
+
+                if order == 'choice first':
+                    self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
+                    self.assertEqual(self.public('POST', inline, token, **edit)[0], 409)
+                else:
+                    if order == 'edit first':
+                        self.assertEqual(self.public('POST', inline, token, **edit)[0], 303)
+                    writer = concurrent_edit if order == 'edit during submit' else append
+                    with mock.patch.object(console_journal, 'append', side_effect=writer):
+                        self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
+                saved = [e['action'] for e in self.lines() if e['target_id'] == ident]
+                self.assertEqual(saved, [choice if order == 'choice first' else 'edit'])
+        self.assertEqual(self.apply(), ['APPLIED'] * len(letters))
+        for ident, (choice, order) in zip(letters, cases):
+            row = self.row(ident)
+            if order == 'choice first':
+                self.assertEqual(row['status'], 'rejected' if choice == 'reject' else 'approved')
+                self.assertNotEqual(row['body'], 'First edit')
+            else:
+                self.assertEqual((row['status'], row['body']), ('pending', 'First edit'))
+
+    def test_an_old_turn_down_cannot_reject_a_new_version_after_an_update(self):
+        ident = self.import_letter()
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        self.assertEqual(self.public('POST', '/approvals/edit-click-approve', token, id=ident, body='Revised',
+                                     expected_revision='0', signature='', **{'return': 'review'})[0], 303)
+        self.assertEqual(self.apply(), ['APPLIED'])
+        self.make_export(RUN + '-2')
+        page = self.public('GET', '/review?id=' + ident, token)[2]
+        form = re.search(r'<form[^>]*action="/approvals/reject"[^>]*>(.*?)</form>', page, re.S)[1]
+        for old in ({}, {'expected_revision': '0'}):
+            self.assertEqual(self.public('POST', '/approvals/reject', token, id=ident, reason='No', **old)[0], 409)
+        self.assertEqual(self.public('POST', '/approvals/reject', token, id=ident, reason='No', expected_revision='')[0], 400)
+        self.assertEqual(len(self.lines()), 1)
+        self.assertIn('name="expected_revision" value="1"', form)
+        self.assertEqual(self.public('POST', '/approvals/reject', token, id=ident, reason='No', expected_revision='1')[0], 303)
+        self.assertEqual(self.apply(), ['ALREADY', 'APPLIED'])
+        self.assertEqual(self.row(ident)['status'], 'rejected')
+
+    def test_missing_independent_review_withholds_click_and_refuses_even_authenticated_post(self):
+        ident = self.import_letter()
         self.make_export(mutate=lambda dest: (dest / 'console-model' / 'ask-ledger.json').unlink())
         self.up()
         token = self.key.token()
@@ -29,15 +203,16 @@ class HostedClickTests(home.HostedDecisions):
         self.assertNotIn('approve it below', re.search(r'</h1><p role="status">(.*?)</p>', page[2]).group(1))
         self.assertEqual(self.public('POST', '/approvals/edit-click-approve', token, id=ident,
                                      body=self.row(ident)['body'], expected_revision='0')[0], 409)
+        fields = {'id': ident, 'body': 'My <changed> words', 'expected_revision': '0', 'return': 'review', 'signature': ''}
+        status, _, page = self.public('POST', '/approvals/edit-click-approve', token, **fields)
+        self.assertEqual(status, 409)
+        self.assertIn('The letter needs a fresh check before approval', page)
+        self.assertIn('My &lt;changed&gt; words', page)
+        self.assertNotIn('>Save and approve</button>', page)
         self.assertEqual(self.lines(), [])
 
     def test_authenticated_click_journals_and_applies_once(self):
-        path = self.tmp / 'synthetic-click.json'
-        path.write_text(json.dumps(document()), encoding='utf-8')
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
-        ident = json.loads(output.getvalue())['id']
+        ident = self.import_letter()
         self.make_export()
         self.up()
         token = self.key.token()
@@ -45,42 +220,27 @@ class HostedClickTests(home.HostedDecisions):
         fields = {'id': ident, 'body': 'Edited synthetic letter', 'expected_revision': '0'}
         page = self.public('GET', '/review?id=' + ident, token)
         self.assertEqual(page[0], 200)
-        self.assertIn('<button type="submit">Approve this letter</button>', page[2])
-        # AGE-3184 live census 12-18 (390 px): the letter page's status line read "Waiting for you." over the letter,
-        # and the one button G presses sits under it. With that button on the page the line says what to do.
+        self.assertIn('>Save and approve</button>', page[2])
         self.assertEqual(re.search(r'</h1><p role="status">(.*?)</p>', page[2]).group(1),
-                         'Read the letter, then approve it below.')
+                         'Operator checked source.')
         self.assertNotIn('Waiting for you.', page[2])
-        # AGE-3184 live census 12-15: the draft check box and the button line both said approving does not send.
-        # Contract: said once on the open page, under the button G presses; the closed "Review notes and other
-        # actions" box keeps its own line for its own controls. Census 12-16: the check box no longer says "Read the
-        # letter before you decide." under the letter G has just read, and Edit draft is not a second filled button.
-        shown, folded = page[2].split('<summary>Review notes and other actions</summary>', 1)
+        # Only one visible decision. The check, alternate signature and history remain accessible.
+        shown, folded = page[2].split('<summary>Check of the saved letter</summary>', 1)
         shown = re.sub(r'<[^>]+>', ' ', shown)
-        self.assertIn('Ready for your review', shown)
+        self.assertIn('Ready for your review', folded)
         self.assertEqual(len(re.findall(r'(?i)does not send|nothing is sent|not sent', shown)), 1, shown)
         self.assertNotIn('Read the letter before you decide', page[2])
-        editor = re.search(r'main a\.draft-editor-link\{([^}]*)\}', page[2])
-        self.assertIsNotNone(editor)
-        editor = editor.group(1) if editor else ''
-        self.assertIn('background:transparent', editor)
-        self.assertNotIn('background:var(--ink)', editor)
-        self.assertIn('min-height:44px', editor)
-        self.assertIn('<a class="draft-editor-link" href="#draft-editor">Edit draft</a>', page[2])
+        self.assertNotIn('href="#draft-editor"', page[2])
+        self.assertNotIn('>Save edit</button>', page[2])
+        self.assertIn('formaction="/approvals/approve"', folded)
         self.assertIn('Approving does not send or publish anything.', folded)
-        # AGE-3184: one line under the button; no "request a new review" (there is none to request) and no
-        # "Drafts placement". Terra RETURN on #2417: the click is only recorded, so the line never promises the letter
-        # is in Drafts; it says where to check.
-        self.assertIn('<p>Approving is for your mail Drafts only. Nothing is sent. The Approve page then says whether '
-                      'it got there.</p></form>', page[2])
-        # AGE-3184 one journey (census 12-16: on a phone the button sat 1,363 px below the letter's end): who it goes
-        # to and the button follow the letter and its check, in the letter's column, before the office's history;
-        # each is on the page once.
-        order = [page[2].index(mark) for mark in ('<div class="ask-pair">', 'class="ask-text"', 'Ready for your review',
-                                                  '<p>To: ', 'Approve this letter</button>', 'id="office-history"')]
+        self.assertIn('For your mail Drafts only. Nothing is sent.', shown)
+        order = [page[2].index(mark) for mark in ('<div class="ask-pair">', '<dt>To</dt>', '<dt>Subject</dt>',
+                                                  'id="body"', 'Save and approve</button>', 'id="office-history"')]
         self.assertEqual(order, sorted(order), order)
-        for once in ('<p>To: ', 'Approve this letter</button>', 'Approving is for your mail Drafts only.'):
+        for once in ('class="envelope"', 'Save and approve</button>', 'For your mail Drafts only.'):
             self.assertEqual(page[2].count(once), 1, once)
+
         self.assertNotIn('puts it in your Drafts', page[2])
         # AGE-3184 live census 12-15: this synthetic letter is a first letter to its office (no messages on record,
         # no request on the timeline). The page says so once, in the office history, with no past-due guess, no
@@ -105,14 +265,13 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
         self.assertEqual(self.lines(), [])
         fields['body'] = self.row(ident)['body']
-        # AGE-3184 census of main 6678b5a6 (12-18): on Approve itself the line under the button said "The Approve page
-        # then says whether it got there." Fails if Approve names itself as another page; the letter page above keeps
-        # "The Approve page".
+        fields.update({'return': 'review', 'signature': ''})
         approve = self.public('GET', '/approve?id=' + ident, token)
         self.assertEqual(approve[0], 200)
-        self.assertIn('Approve this letter</button>', approve[2])
-        self.assertIn('<p>Approving is for your mail Drafts only. Nothing is sent. This page then says whether it '
-                      'got there.</p></form>', approve[2])
+        self.assertIn('Save and approve</button>', approve[2])
+        self.assertIn('For your mail Drafts only. Nothing is sent.', approve[2])
+        self.assertLess(approve[2].index(' left</span>'), approve[2].index('id="body"'))
+
         self.assertNotIn('The Approve page then says', approve[2])
         # AGE-3184 one journey: the click goes on to Approve with the saved note on top, not back to this letter.
         self.assertEqual(self.public('POST', route, token, **fields)[:2], (303, '/approve?done=' + ident))
@@ -127,12 +286,7 @@ class HostedClickTests(home.HostedDecisions):
         self.assertIn('Approved for Drafts placement, not sent', page)
 
     def test_a_turn_down_that_the_hourly_run_put_off_refuses_the_click_also_under_a_newer_refused_line(self):
-        path = self.tmp / 'synthetic-click.json'
-        path.write_text(json.dumps(document()), encoding='utf-8')
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
-        ident = json.loads(output.getvalue())['id']
+        ident = self.import_letter()
         self.make_export()
         pin = console_snapshot.Pinner(str(self.root)).pin()
         console_journal.append(str(self.j), pin, 'G', '/approvals/reject', 'reject', ident, 0, 'not now')

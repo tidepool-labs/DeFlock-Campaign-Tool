@@ -218,8 +218,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             esc(text), esc(detail), tech)))
 
     def _stale(self, ident, kept=None):
-        """409 for an edit made from an older page: nothing was saved. Only a stale-token form (kept) echoes its text,
-        escaped and outside any form, so G can copy it into the newer draft by hand."""
+        """409 for an older page. Offer recovered edits outside any form, never on a newer revision."""
         copy = "" if kept is None else ("<p>Your text, not saved (copy it into the newer draft if you still want it):"
                                         "</p><pre>%s</pre>" % esc(kept))
         self._send(409, console_layout.shell("Draft changed", "<h1>Draft changed</h1><p>This draft changed after your "
@@ -441,8 +440,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(303, "", location="/review?id=" + ident)  # there it says when it goes, with Cancel right below
 
     def _post_edit_click(self):
-        """Journal one Access-verified click: "Approve this letter", which is for Drafts placement only and cannot be sent by
-        letter_send.py, or one of the two taps of the button."""
+        """One verified click. The Drafts editor can save new text or approve checked text.
+        Only the separate letter controls can request or cancel a send."""
         if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
             return self._fail(403, ACCESS_REFUSED)
         try:
@@ -456,6 +455,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if isinstance(fields, int):
             return self._fail(fields)
         seen = {name: fields.pop(name, None) for name in LETTER_TAPS.get(self.path, ())}
+        # The inline editor also offers the existing signed form under review notes.
+        # Only its empty signature field belongs on the click route. Older click
+        # forms and both send controls must still match their exact field sets.
+        editor = (self.path == "/approvals/edit-click-approve" and fields.get("return") == "review"
+                  and fields.get("signature") == "")
+        if editor:
+            del fields["return"], fields["signature"]
         if set(fields) != {"csrf_token", "id", "body", "expected_revision"}:
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
@@ -463,33 +469,62 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._stale_form(fields["id"], fields, ("body", fields["body"].replace("\r\n", "\n")))
             return self._fail(403)
         ident, body, revision = fields["id"], fields["body"].replace("\r\n", "\n"), fields["expected_revision"]
-        if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
+        if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision):
+            return self._fail(400)
+        invalid = not body.strip() or len(body.encode()) > approval_queue.MAX_BODY
+        if invalid and not editor:
             return self._fail(400)
         if self.path in LETTER_TAPS:
             return self._post_letter(ident, int(revision), body, claims, seen)
         if self._old_page(ident):
             return
         try:
-            row = next((r for r in self.options["source"].queue_rows() if r["id"] == ident), None)
+            rows = {r["id"]: r for r in self.options["source"].queue_rows()}
+            row = rows.get(ident)
             if row is None:
                 return self._fail(404)
             if row["revision"] != int(revision) or row["status"] != "pending" or row.get("approval_unverified"):
-                return self._stale(ident)
+                return self._stale(ident, body if editor else None)
             if row["kind"] != approval_queue.CORRESPONDENCE:
                 return self._fail(400)
-            if body != row["body"]:
+            if invalid:
+                reason = "Enter the letter text" if not body.strip() else "Shorten the letter"
+                return console_review.refuse(self, ident, reason, ("body", body), rows=rows)
+            changed = body != row["body"]
+            if changed and not editor:
                 return self._approve_refused("approve_unsaved_text")
             if not ask_gate.eligible(self.options["source"].ask_history(), row):
+                if editor:
+                    return console_review.refuse(self, ident, "The letter needs a fresh check before approval",
+                                                 ("body", body), rows=rows, status=409)
                 return self._fail(409, "ask_review_required")
-            value = console_journal._canon({"body": body, "claims": claims})
-            console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, "edit_click_approve",
-                                   ident, int(revision), value,
+            # A reader cleared the original wording only. Record exactly one
+            # decision under the existing lock, never an approval on old text.
+            action = "edit" if changed else "edit_click_approve"
+            value = body if changed else console_journal._canon({"body": body, "claims": claims})
+        except (OSError, ValueError, KeyError, TypeError, console_journal.JournalError, approval_queue.ApprovalQueueError):
+            return self._fail(503, "journal_unavailable")
+        return self._save_letter(ident, int(revision), action, value, after_approve(row, ident),
+                                 body if editor else None)
+
+    def _save_letter(self, ident, revision, action, value, location, kept=None):
+        """All letter forms can hold the same revision. Check for a competing choice under the existing lock."""
+        try:
+            if action == "approve" and console_journal.pending_edit(self.server, ident, pin=self.pin):
+                return self._approve_refused("approve_edit_pending")
+            console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, action,
+                                   ident, revision, value,
                                    check=lambda _: not console_journal.waits(self.server.decisions_dir, self.pin, ident))
         except console_journal.JournalError as error:
-            return self._stale(ident) if str(error) == "stale_revision" else self._fail(503, "journal_unavailable")
+            if str(error) == "stale_revision":
+                if kept is not None:
+                    return self._stale(ident, kept)
+                return self._fail(409, detail="An earlier choice on this letter is still waiting. This choice was not "
+                                  "saved. Check the letter again after the records update.")
+            return self._fail(503, "journal_unavailable")
         except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
             return self._fail(503, "journal_unavailable")
-        self._send(303, "", location=after_approve(row, ident))
+        self._send(303, "", location=location)
 
     def do_POST(self):
         if not console_origin.request_ok(self, post=True):
@@ -532,6 +567,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         # A shared editor posts its optional signature on Save, but Save never approves.
         if action == "edit":
             fields.pop("signature", None)
+        versioned_reject = action == "reject" and "expected_revision" in fields
+        if versioned_reject:
+            names += ("expected_revision",)
         link_approve = action == "approve" and choice is not None
         if link_approve:
             names = names[:3]  # message ties retain their choice-bound form, with no editor
@@ -568,7 +606,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(400)
         except (approval_queue.ApprovalQueueError, OSError):
             return self._fail(503)
-        if (action == "edit" or (action == "approve" and not link_approve)) and not REVISION.fullmatch(fields["expected_revision"]):
+        letter = row is not None and row["kind"] == approval_queue.CORRESPONDENCE
+        if versioned_reject and not letter:
+            return self._fail(400)
+        needs_revision = action == "edit" or versioned_reject or (action == "approve" and not link_approve)
+        if needs_revision and not REVISION.fullmatch(fields["expected_revision"]):
             return self._fail(400)
         if action == "approve" and not link_approve:
             if row is None:
@@ -583,9 +625,24 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     and not ask_gate.eligible(self.options["source"].ask_history(), row)):
                 return self._fail(409, "ask_review_required")
         review = after_approve(row, ident) if action == "approve" else "/review?id=" + urllib.parse.quote(ident)
+        location = review if back == "review" else back
+        if letter:
+            # Keep the queue's limits on the older forms. A pre-upgrade Turn down form
+            # has no revision and can only refer to the original letter.
+            if action != "edit" and (row["status"] != "pending" or row.get("approval_unverified")):
+                return self._fail(409)
+            if ((action == "reject" and len(value) > 2000)
+                    or (action == "edit" and len(value.encode()) > approval_queue.MAX_BODY)):
+                return self._fail(400)
+            if action == "edit" and row["revision"] != int(fields["expected_revision"]):
+                return self._stale(ident, value)
+            if action == "reject" and row["revision"] != int(fields.get("expected_revision", "0")):
+                return self._fail(409, detail="The letter changed. Read it again before turning it down.")
+            return self._save_letter(ident, row["revision"], action, value, location,
+                                     value if action == "edit" else None)
         # validated against the snapshot and journaled; the next records update applies it
         if console_journal.queue(self, action, ident, value, row, fields.get("expected_revision"), choice):
-            self._send(303, "", location=review if back == "review" else back)
+            self._send(303, "", location=location)
 
 
 def _access_cfg(public_origin, access_config, access_keys):
