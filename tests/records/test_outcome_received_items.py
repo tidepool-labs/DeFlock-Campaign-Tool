@@ -394,6 +394,33 @@ class ReceivedItemsTests(unittest.TestCase):
         self.assertEqual(item["comparison_status"], "partial")
         self.assertTrue({"comparison_evidence_unresolved", "practice_policy_citation_missing"} <= set(report["diagnostics"]))
 
+    def test_malformed_comparison_rows_keep_output_and_mark_affected_coverage_partial(self):
+        cal, _ = self.document(CALTRANS, "caltrans")
+        ata, _ = self.document(ATASCADERO, "atascadero")
+        cal_row = self.row("caltrans", cal, "page 1", field="cpra_response_deadline")
+        ata_row = self.row("atascadero", ata, "page 3", field="cpra_response_deadline")
+        cases = (
+            ("missing-field", dict(cal_row, field=None, evidence=[]), "mapped"),
+            ("cited-null-field", dict(cal_row, field=None), "mapped"),
+            ("unhashable-agency", dict(cal_row, agency_id=[]), "partial"),
+            ("non-object", None, "partial"),
+        )
+        for run_id, malformed, other_status in cases:
+            with self.subTest(run_id=run_id):
+                run_dir = self.project / "run-outputs" / run_id
+                run_dir.mkdir(parents=True, mode=0o700)
+                source = run_dir / "comparison.json"
+                source.write_text(json.dumps(dict(self.comparison([malformed, cal_row, ata_row]), run_id=run_id)))
+                source.chmod(0o600)
+                report = ri.write_run_received_items(self.project, run_id)
+                artifact = run_dir / "outcomes" / "received-items.json"
+                self.assertEqual(json.loads(artifact.read_text()), report)
+                self.assertEqual(report["diagnostics"].count("comparison_row_invalid"), 1)
+                for sha, status, index in ((cal, "partial", 1), (ata, other_status, 2)):
+                    item = self.item(report, sha)
+                    self.assertEqual(item["comparison_status"], status)
+                    self.assertEqual([f["comparison_ref"]["row_index"] for f in item["findings"]], [index])
+
     def test_stage_artifact_modes_replay_conflict_and_no_coordinator_input(self):
         doc, _ = self.document(CALTRANS, "caltrans")
         (self.processing / "runs").mkdir(mode=0o700)
