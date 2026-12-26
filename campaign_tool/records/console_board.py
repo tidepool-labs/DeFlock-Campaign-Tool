@@ -812,14 +812,18 @@ def _agency_draft(project, source, model, agency):
 
 
 def _agency_next(model, views):
+    """The task and its request number, only when the ready draft has one exact match."""
     draft = model.get("agency_draft")
+    number = None
     link = ""
     if draft and "id" in draft:
         label = "Next for you"
         matches = [n for n, view in enumerate(views, 1)
                    if draft.get("request") and draft["request"] in (view["request_id"], view["ledger_request_id"])]
-        if len(views) > 1 and len(matches) == 1:
-            label += " · Request %d" % matches[0]
+        if len(matches) == 1:
+            number = matches[0]
+            if len(views) > 1:
+                label += " · Request %d" % number
         action = draft["description"]
         link = '<a class="task-primary" href="/approve?id=%s">Review and approve</a>' % esc(draft["id"])
     elif draft is None:
@@ -861,7 +865,7 @@ def _agency_next(model, views):
             label, action = "Requests closed", "No open requests for this agency."
         else:
             label, action = "Next step", "Check the request details for any outstanding work."
-    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(label), esc(action), link)
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s</section>' % (esc(label), esc(action), link), number
 
 
 def _request_summary(view, number, today=None, only=False):
@@ -1063,32 +1067,32 @@ def render_agency(model, agency, request=None, today=None):
     # A valid tracker slug may not yet be in the documents index. Match the
     # same agency and alias checks as /documents before offering a filter.
     docs_href = _documents_href(agency) if cd._key(model, agency) in cd.agencies(model) else "/documents"
-    top = ""
+    top, current = "", None
     if model["timeline"]["state"] != "ok":
         out.append('<p class="diag" role="status">We could not load this agency\'s requests, so the next step is not '
                    'known.</p>')
     elif not views:
         out.append("<p>No requests for this agency yet.</p>")
     else:
-        top = _agency_next(model, views)
+        top, current = _agency_next(model, views)
         out.append(top)
     missing = {k: state for k, state in sources(model).items() if state["state"] != "ok"}
     if missing.keys() - {"timeline"}:
         unavailable = console_layout.plain(k for k in missing if k != "timeline")
         out.append('<p class="diag" role="status">We could not load %s. Check the original records before acting.</p>'
                    % esc(", ".join(unavailable)))
-    out.append('<nav class="agency-links" aria-label="Related pages"><a href="%s">%s</a>'
-               '<a href="/next-steps">Next steps</a></nav>' % (
-                   esc(docs_href), "All documents" if docs_href == "/documents" else "Documents"))
     only = len(views) == 1
+    # Keep the numbered anchors stable. An explicit link from Home wins over the draft.
+    focus = current if request is None else None
     if views:
+        prompt = ("Check the dates and sources for this draft." if focus else
+                  "Open it to check the dates and sources." if only else "Open a request to check the dates and sources.")
         out.append('<section class="task-list requests"><h2>%s</h2><p class="muted">%s</p>' % (
-            ("The request", "Open it to check the dates and sources.") if only
-            else ("Requests", "Open a request to check the dates and sources.")))
+            "The request" if only else "Requests", prompt))
     for number, v in enumerate(views, 1):
         c = v["clocks"]
         reference = v["request_id"] or v.get("ledger_request_id")
-        chosen = request is not None and request in (v["request_id"], v.get("ledger_request_id"))
+        chosen = number == focus or (request and request in (v["request_id"], v.get("ledger_request_id")))
         out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "")
                    + _request_summary(v, number, today, only))
         # AGE-3184 live census 12-15: an open request read "Request 1 · Sent, date not known", then "Sent date not
@@ -1177,6 +1181,9 @@ def render_agency(model, agency, request=None, today=None):
         out.append("</section></details>")
     if views:
         out.append("</section>")
+    out.append('<nav class="agency-links" aria-label="Related pages"><a href="%s">%s</a>'
+               '<a href="/next-steps">All next steps</a></nav>' % (
+                   esc(docs_href), "All documents" if docs_href == "/documents" else "Documents"))
     out.append('<div class="task-list agency-records"><h2>Agency records</h2>')
     if "message_links" in model:
         out.append('<details><summary>Check which emails belong to each request</summary>')
@@ -1440,6 +1447,6 @@ def serve(handler):
         model["facts_policy"] = facts_policy(options)
     request = query.get("request", [None])[0] if parts.path == "/agency" else None
     if request is not None and not (0 < len(request) <= 256 and request.isprintable()):
-        request = None  # an odd value opens nothing; the page still shows every request
+        request = ""  # an odd value opens nothing, including the default draft history
     handler._send(200, render_board(model, today, which) if parts.path == "/board"
                   else render_agency(model, agency, request, today))
