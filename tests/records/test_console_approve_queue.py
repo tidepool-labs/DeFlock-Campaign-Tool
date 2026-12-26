@@ -159,7 +159,10 @@ class ApproveQueue(ServerCase):
         self.assertLess(page.index('Nothing to approve'), page.index('approved-waiting'))
         named = done.split('<section class="approved-waiting" role="status">')[1].split('</section>')[0]
         self.assertNotIn(first['id'], named)
-        self.assertIn('You approved 1 letter.', named)
+        self.assertIn('You approved 1 other letter.', named)
+        self.assertIn('You approved 2 letters.', cpa.saved_note([first, second], skip=held['id']))
+        self.assertIn('You approved 2 other letters.', cpa.saved_note(
+            [first, second, second | {'id': 'd' * 64}], skip=first['id']))
         self.assertIn('Open the letter you just approved', done)
         # A letter to approve: the page stays on it.
         context['ready_mail'] = {held['id']}

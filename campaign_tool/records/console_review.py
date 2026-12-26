@@ -70,8 +70,9 @@ CORRESPONDENCE_STYLE = """
 @media(max-width:58rem){.letter-task #office-history{max-height:24rem;overflow:auto}}
 .letter-task .alternate{margin-top:.5rem}
 .letter-task .alternate button{background:transparent;color:var(--ink);border:1px solid var(--ink)}
-.left-count{display:inline-block;background:var(--mint);color:var(--ink);border-radius:1rem;
-    padding:.12rem .7rem;font-size:.9rem;font-weight:650;margin:0 0 .5rem}
+.letter-progress{display:flex;align-items:center;justify-content:space-between;margin:-.5rem 0 .25rem}
+.left-count{background:var(--mint);color:var(--ink);border-radius:1rem;
+    padding:.12rem .7rem;font-size:.9rem;font-weight:650}
 """
 
 
@@ -884,7 +885,8 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         "Revise draft" if revise else "Edit draft")) if editable else ""
     out = [queue_note]
     if inline and remaining is not None:
-        out.append('<span class="left-count">%d left</span>' % remaining)
+        out.append('<div class="letter-progress"><span class="left-count">%d left</span>'
+                   '<a href="/?view=all">All tasks</a></div>' % remaining)
     out.append("<h1>%s</h1><p role=\"status\">%s</p>" % (
         esc(title), status if letter.get("words") else saved_status(row, status)) + saved_tech(row))
     if click_available and letter.get("cancel"):
