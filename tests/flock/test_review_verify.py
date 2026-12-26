@@ -324,6 +324,33 @@ class FlockReviewVerifyTest(unittest.TestCase):
         self.assertEqual({f.name: f.read_bytes() for f in report.iterdir()}, made)
 
         receipt.rename(saved)
+        candidate = self.tmp / "replacement"
+        original = config.read_bytes()
+        cfg = json.loads(original)
+        cfg["review"]["report_denylist"] = ["document 1"]
+        candidate.write_text(json.dumps(cfg))
+        edit = [str(engine / "tools/flock_review.py"), "set-report-input", str(config), "config", str(candidate)]
+        hook = ("import subprocess\n_require = require_review_inputs\n_checks = 0\n"
+                "def require_review_inputs(*args):\n    global _checks\n    _require(*args)\n    _checks += 1\n"
+                "    if _checks == 2:\n        edit = subprocess.run([sys.executable, '-B', *%r], capture_output=True, text=True)\n"
+                "        if edit.returncode != 1 or not edit.stdout.startswith('locked: '):\n            raise Fail('concurrent edit was not refused')\n"
+                "        print('concurrent edit refused')\n") % edit
+        script.write_text(source.replace(main, hook + main))
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        self.assertIn("concurrent edit refused", (p["out"] / ".review/logs/report.log").read_text())
+        self.assertEqual(config.read_bytes(), original)
+        self.assertTrue(all((report / name).is_file() for name in made))
+        self.assertEqual(tool("set-report-input", config, "config", candidate)[0], 0)
+        self.assertEqual(config.read_bytes(), candidate.read_bytes())
+        self.assertFalse(report.exists())
+        candidate.write_bytes(original)
+        self.assertEqual(tool("set-report-input", config, "config", candidate)[0], 0)
+        script.write_text(source)
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        direct = subprocess.run([sys.executable, "-B", str(script), "build", str(config)], capture_output=True, text=True)
+        self.assertEqual(direct.returncode, 1, direct.stdout)
+        self.assertIn("use flock_review.py run", direct.stdout)
+
         verdicts = p["CO"] / "VERIFY.csv"
         for name, path, new in (("CONFIG", config, json.dumps(dict(json.loads(config.read_text()), not_posted_analysis_only_ids=["1"])).encode()),
                                 ("VERIFY.csv", verdicts, verdicts.read_bytes().replace(b",agree,", b",disagree,"))):
@@ -342,6 +369,14 @@ class FlockReviewVerifyTest(unittest.TestCase):
                 self.assertIn("%s changed during the review stage" % name, (p["out"] / ".review/logs/report.log").read_text())
                 self.assertFalse(report.exists())
                 self.assertEqual(tool("run", config, full=True)[0], 0)
+
+        candidate.write_bytes(verdicts.read_bytes().replace(b",agree,", b",disagree,"))
+        self.assertEqual(tool("set-report-input", config, "verify", candidate)[0], 0)
+        self.assertEqual(verdicts.read_bytes(), candidate.read_bytes())
+        self.assertFalse(report.exists())
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 3, out)
+        self.assertIn("stage verify WAITING (changed since mark)", out)
 
     def test_derived_counts_only_invalidate_the_report_stage(self):
         config, p, code, out = self.reach_verify()

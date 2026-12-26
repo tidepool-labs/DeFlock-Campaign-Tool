@@ -374,6 +374,58 @@ def locked(c, body):
         os.rename(lock, dest), print("lock: stale (%s), moved aside" % why)
     try: return body()
     finally: os.unlink(lock)  # only the tool's own LOCK
+def replace_config(c, target, data, expected, read_current):  # caller holds the review lock
+    if read_current(target) != expected:
+        raise Fail("config: CONFIG changed before replacement")
+    if data != expected:
+        aside(c, "report", c["CO"] / "report")
+        put(target, data)
+
+def report_config(cfg):  # the two eligibility fields are the only edits admitted by set-report-input config
+    rest = {k: v for k, v in cfg.items() if k != "not_posted_analysis_only_ids"}
+    rest["review"] = {k: v for k, v in cfg["review"].items() if k != "report_denylist"}
+    return rest
+
+def set_report_input(c, kind, candidate):  # do not mark a verdict or edit canonical data
+    tool = _tool("flock_report")
+    data = tool.on_disk(Path(candidate))
+    if not isinstance(data, bytes):
+        raise Fail("report input: candidate must be a readable regular file")
+    if kind == "config":
+        try:
+            updated = json.loads(data.decode("utf-8"))
+            deny = (updated.get("not_posted_analysis_only_ids"), updated["review"].get("report_denylist"))
+            valid = all(d is None or isinstance(d, list) and all(isinstance(v, str) for v in d) for d in deny)
+            if not valid or report_config(updated) != report_config(c["cfg"]):
+                raise ValueError
+        except (UnicodeError, ValueError, TypeError, AttributeError, KeyError):
+            raise Fail("report input: only the CONFIG deny lists can change") from None
+        old = tool.on_disk(c["path"])
+        if not isinstance(old, bytes) or hashlib.sha256(old).hexdigest() != c["cfg_sha"]:
+            raise Fail("config: CONFIG changed before replacement")
+        replace_config(c, c["path"], data, old, tool.on_disk)
+    else:
+        target = c["CO"] / "VERIFY.csv"
+        try:
+            tool.table(target, tool.VHEADER, data=data)
+        except (ValueError, tool.Fail):
+            raise Fail("report input: invalid VERIFY.csv candidate") from None
+        if target.is_symlink():
+            raise Fail("report input: refusing linked VERIFY.csv")
+        if not target.is_file() or target.read_bytes() != data:
+            aside(c, "report", c["CO"] / "report")
+            put(target, data)
+    print("report input: %s ready" % kind)
+    return 0
+
+def locked_context(c, body):
+    def current():
+        fresh = context(c["path"])
+        if fresh["cfg_sha"] != c["cfg_sha"] or fresh["out"] != c["out"]:
+            raise Fail("config: CONFIG changed before acquiring the review lock; retry")
+        return body(fresh)
+    return locked(c, current)
+
 def run(c, until):
     state, dig, n, halt = load_state(c), {}, {"done": 0, "cached": 0, "skip": 0}, {"waiting": "-", "failed": "-"}
     for i, (sid, kind, _) in enumerate(STAGES):
@@ -469,13 +521,14 @@ def status(c, as_json=False):  # read-only: no lock, no writes, no .review creat
     return 0
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("words", nargs="*", metavar="run|status|mark CONFIG [STAGE]")
+    parser.add_argument("words", nargs="*", metavar="run|status|mark|set-report-input CONFIG [ARGS]")
     for name in ("--check", "--seed-dir", "--until", "--provider", "--model"): parser.add_argument(name)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     cmd, rest = (args.words or [""])[0], args.words[1:]
-    if not (args.check and not args.words) and not (cmd in ("run", "status") and len(rest) == 1) and not (cmd == "mark" and len(rest) == 2):
-        parser.error("usage: --check CONFIG | run CONFIG [--until STAGE] | status CONFIG | mark CONFIG STAGE --provider P --model M")
+    editing = cmd == "set-report-input" and len(rest) == 3 and rest[1] in ("config", "verify")
+    if not (args.check and not args.words) and not (cmd in ("run", "status") and len(rest) == 1) and not (cmd == "mark" and len(rest) == 2) and not editing:
+        parser.error("expected --check CONFIG, run/status CONFIG, mark CONFIG STAGE, or set-report-input CONFIG config|verify FILE")
     if args.json and (cmd != "status" or args.check):
         parser.error("usage: --json goes only with status CONFIG")
     say = emit if args.json else (lambda lines: print("\n".join(lines)))  # noqa: E731
@@ -491,7 +544,9 @@ def main(argv=None):
             print("\n".join(errs + ["stages=%d skip=%d errors=%d" % (len(STAGES), len(c["skip"]), len(errs))]))
             return 1 if errs else 0
         if cmd == "status": return status(c, args.json)
-        return locked(c, (lambda: run(c, args.until)) if cmd == "run" else lambda: mark(c, rest[1], args.provider, args.model))
+        if editing: return locked_context(c, lambda fresh: set_report_input(fresh, rest[1], rest[2]))
+        if cmd == "run": return locked_context(c, lambda fresh: run(fresh, args.until))
+        return locked_context(c, lambda fresh: mark(fresh, rest[1], args.provider, args.model))
     except Fail as exc:
         return say([str(exc)]) or exc.code
     except OSError as exc:

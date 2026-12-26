@@ -50,8 +50,9 @@ After `counts`, stages 21-27 plan and check an independent verify pass (a differ
 1. `run` writes `<CO>/VERIFY-PLAN.json` (seed = run_date digits, `review.verify_sample` rows, default 30: every contradicted / not met
    row plus a seeded sample of met / cannot tell rows; FINDINGS sha256 frozen), recounts FINDINGS vs BUILD-REPORT and re-runs the
    log summary into `<CO>/verify-recount` (byte-compared), then stops at `verify` (exit 3).
-2. A card of another provider writes `<CO>/VERIFY.csv` (`row_id,result,reason,page_cite`; result agree / disagree / needs-source)
+2. A card of another provider prepares a candidate CSV (`row_id,result,reason,page_cite`; result agree / disagree / needs-source)
    and `<CO>/VERIFY.md` covering every planned id, priority first, each with a page cite. Not-posted ids stay out of both files.
+   Install the CSV with `python3 tools/flock_review.py set-report-input CONFIG verify CANDIDATE.csv`, not a direct edit of `VERIFY.csv`.
 3. `mark CONFIG verify --provider <its provider> --model <its actual model>`: refused (exit 3) for `local` or the assess /
    f3-findings provider. `run` writes `VERIFY-CHECK.txt` (counts only; errors name rows and fields, never text) and starts F4.
 4. The same card writes `<RUN>/VERIFY.csv` per `skills/flock-verify/PROMPT.md`, then `mark CONFIG f4` with the same provider; `run`
@@ -65,7 +66,7 @@ unreviewed rows (disagree / needs-source rows are withheld downstream, and verif
 1. After verify-check passes, `flock_review.py run CONFIG` builds the draft as stage 28 `report` with `tools/flock_report.py build
    CONFIG` (output `<compare.out>/report/`, never inside the repository; log `.review/logs/report.log`). It writes `REPORT-DRAFT.md`
    and `SOURCES.json` only when its final lint passes; a lint error fails the stage, which re-runs on the next `run`. The manual
-   `python3 tools/flock_report.py build CONFIG` still works for a re-run after an upstream wording fix.
+   `flock_review.py run CONFIG` owns active output; use `flock_report.py build CONFIG --out DIR` outside the review for a separate draft.
 2. Before handing the draft on, `python3 tools/flock_report.py check CONFIG` exits 0 (last line ends `state=current`).
    For a machine copy add `--json` (`check CONFIG --json`: flock-report-check-v1; `region --check ... --json`: flock-report-region-check-v1).
    Several agencies in one private draft: `python3 tools/flock_verify.py matrix RUNDIR ... --out DIR` writes COMPARE-MATRIX.csv from
@@ -75,7 +76,9 @@ unreviewed rows (disagree / needs-source rows are withheld downstream, and verif
 3. Shown: priority rows (contradicted / not met) and sample rows the independent check agreed with, each with numbered cites to a
    record page or rule section. Withheld and only counted: not-posted rows and rows the check disputed or could not source.
 4. On `row <id>: <rule>` or `line N: <rule>`, fix the wording in ASSESSMENTS (G1 `assess` re-mark) or add the derived name to
-   `review.report_denylist`, then re-run. Errors never echo the offending text.
+   `review.report_denylist` in a copy of CONFIG, then use `flock_review.py set-report-input CONFIG config CANDIDATE.json` and re-run.
+   Use the same command for `not_posted_analysis_only_ids`. Both input commands refuse while the review lock is held and move any active
+   report pair aside before writing a changed input. Do not directly edit the live CONFIG deny lists or `<CO>/VERIFY.csv`.
 5. REPORT-DRAFT.md is a private research draft, not legal advice. Publication goes through F9, redaction, review and G.
    Outputs: `check` writes nothing and names each file that is stale, missing or a link (refused); rerun `build` to refresh.
 - **Never:** hand-edit the report, include unchecked rows as findings, or name, quote or cite a not-posted record.

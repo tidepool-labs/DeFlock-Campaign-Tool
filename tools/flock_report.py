@@ -17,7 +17,7 @@ Rows from not-posted records and rows the verifier disputed or could not source 
 otherwise. Prints counts and `line N: <rule>` / `row <id>: <rule>` errors only, never the offending text. No network.
 Exit 0 written (check: current), 1 validation/lint/IO (check: stale/missing/invalid), 2 usage. The draft is private: public use
 goes through F9, redaction, review and G."""
-import argparse, contextlib, csv, errno, hashlib, importlib.util, io, json, os, re, stat, sys, tempfile
+import argparse, contextlib, csv, errno, hashlib, importlib.util, io, json, os, re, socket, stat, sys, tempfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -399,6 +399,41 @@ def disk_state(c, report, sources_text, errs, files=None):  # check and region: 
         state = "invalid" if hard else "missing" if missing else "stale" if errs else "current"
     return state
 def build(config, out, expected_derived=None, review_inputs=None, allow_unavailable=False):
+    # The stage is a child of the run which owns the review lock. Public callers may
+    # still build a read-only review into a separate folder, never over an active DAG.
+    try:
+        cfg = json.loads(Path(config).read_text(encoding="utf-8"))
+        rv, cp = cfg.get("review") or {}, cfg.get("compare") or {}
+        root, co = P(rv.get("out")), P(cp.get("out"))
+        target = P(out) if out else co and co / "report"
+        active = co is not None and target is not None and under(target, (co / "report").resolve())
+        managed = next((p for p in (target, *target.parents) if (p / "REVIEW-STATE.json").is_file()), None) if target else None
+        if review_inputs is not None:
+            owner = "%d %s\n" % (os.getppid(), socket.gethostname())
+            if not root or not active or not under(co, root) or on_disk(root / ".review" / "LOCK") != owner.encode():
+                raise Fail("report: review stage does not hold the report writer lock")
+        elif managed:
+            raise Fail("report: use flock_review.py run for active review output; use --out outside the review for a separate draft")
+        elif active and root and not under(root, REPO) and under(co, root):
+            review = _tool("flock_review")
+            def unmanaged():
+                if (root / "REVIEW-STATE.json").is_file():
+                    raise Fail("report: use flock_review.py run for active review output")
+                return write_report(config, out, expected_derived, None, False)
+            try:
+                return review.locked({"out": root}, unmanaged)
+            except review.Fail as exc:
+                raise Fail(str(exc)) from None
+            except OSError as exc:
+                raise Fail("report: cannot acquire review lock (%s)" % type(exc).__name__) from None
+    except (Fail, OSError, ValueError, TypeError, AttributeError) as exc:
+        if isinstance(exc, Fail):
+            print(exc)
+            return 1
+        # The existing builder formats all ordinary input errors.
+    return write_report(config, out, expected_derived, review_inputs, allow_unavailable)
+
+def write_report(config, out, expected_derived, review_inputs, allow_unavailable):
     c, report, sources_text, n, errs = prepare(config, out, expected_derived, review_inputs, allow_unavailable)
     try:
         if not errs and c is not None:
