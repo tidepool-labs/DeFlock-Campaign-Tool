@@ -6,8 +6,9 @@ import stat
 import unittest
 from unittest.mock import patch
 
-from campaign_tool.records import run_stages
+from campaign_tool.records import followup_state, run_stages
 from campaign_tool.records.outcomes import response_items as rs
+from campaign_tool.records.outcomes import timeline
 from tests.records import test_outcome_received_items as home  # module import only: a ReceivedItemsTests bound here would run its tests again
 
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "response_items"
@@ -89,16 +90,19 @@ class RatingTests(unittest.TestCase):
 
     def test_negation_and_no_records(self):
         self.assertEqual(run("audit logs", "We are not withholding the audit logs.")[0]["rating"], "missing")
-        got = run("audit logs", "There are no responsive records for the audit logs.")[0]
+        quote = "There are no responsive records for the audit logs."
+        got = run("audit logs", quote)[0]
         self.assertEqual(got["rating"], "no_records_stated")
-        self.assertEqual(len(got["evidence"]), 1)  # "responsive records" inside the no-records cue is not also an answer
+        self.assertEqual(got["evidence"], [{"item_id": H1, "page": 1, "quote": quote}])
 
     def test_conflict_is_unclear_with_both_quotes(self):
-        text = "The audit logs are attached.\nThe audit logs for March are withheld."
+        text = "The responsive records for audit logs are attached.\nThe audit logs for March are withheld."
         got = run("audit logs", text)[0]
         self.assertEqual(got["rating"], "unclear")
-        self.assertEqual([e["quote"] for e in got["evidence"]],
-                         ["The audit logs for March are withheld.", "The audit logs are attached."])
+        self.assertEqual(got["evidence"], [
+            {"item_id": H1, "page": 1, "quote": "The audit logs for March are withheld."},
+            {"item_id": H1, "page": 1, "quote": "The responsive records for audit logs are attached."},
+        ])
         self.assertIn("conflicting_cues:withheld+answered", got["flags"])
 
     def test_one_keyword_ask_and_stopword_only_ask(self):
@@ -124,10 +128,14 @@ class RatingTests(unittest.TestCase):
                          "exemption_cited")
 
     def test_unreviewed_text_turns_missing_into_unclear(self):
-        got = run("audit logs", "Nothing here.", needs_visual_review_unresolved=True)[0]
+        got = run("audit logs", "Our search for responsive records concerning audit logs is ongoing.",
+                  needs_visual_review_unresolved=True)[0]
         self.assertEqual((got["rating"], "unclear_reason:text_unreviewed" in got["flags"]), ("unclear", True))
-        got = run("audit logs", "Audit logs attached.", diagnostics=["page_locator_unavailable"])[0]
+        self.assertEqual(got["evidence"], [])
+        quote = "Audit logs attached."
+        got = run("audit logs", quote, diagnostics=["page_locator_unavailable"])[0]
         self.assertEqual((got["rating"], "text_unreviewed" in got["flags"]), ("answered", True))
+        self.assertEqual(got["evidence"], [{"item_id": H1, "page": 1, "quote": quote}])
 
     def test_long_quote_is_clipped_and_flagged(self):
         sentence = "Audit logs attached " + "x" * 700 + "."
@@ -137,6 +145,26 @@ class RatingTests(unittest.TestCase):
 
 
 class JoinTests(unittest.TestCase):
+    def test_ongoing_search_stays_open_when_another_item_is_attached(self):
+        day = "2030-01-27"
+        reg = register("1. Audit logs\n2. Sharing policy") | {"as_of": day}
+        received = {"items": [item(H1, kind="response", received_at="2030-01-12T12:00:00Z")]}
+        history = timeline.build_timeline(reg, received, [], [], [], run_id="t")["requests"][0]
+        search = "Our search for responsive records concerning audit logs is ongoing."
+        attached = "The sharing policy is attached."
+        for sep in (" ", "\n"):
+            with self.subTest(separator=repr(sep)):
+                report = rs.analyse(reg, received, {H1: [(3, search + sep + attached)]}, run_id="t")
+                logs, policy = asks = report["requests"][0]["asks"]
+                state = followup_state.classify(history, asks, day)
+                self.assertEqual((state["state"], state["item_needs"]["produced"], state["open_items"]),
+                                 ("partial", [2], [1]))
+                self.assertEqual((logs["rating"], logs["flags"], logs["evidence"]),
+                                 ("missing", ["mentioned_without_status"], []))
+                self.assertEqual(policy["rating"], "answered")
+                self.assertEqual(policy["evidence"], [{"item_id": H1, "page": 3, "quote": attached}])
+                self.assertTrue(report["review_required"])
+
     def test_null_identity_unlinked_other_ignored_and_no_response_omitted(self):
         received = {"items": [item(H1, agency=None), item(H2, request=None), item(H3, kind="other"),
                               item("44" * 32, agency="z")]}

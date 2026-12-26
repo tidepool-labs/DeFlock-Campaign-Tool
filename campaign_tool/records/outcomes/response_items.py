@@ -66,8 +66,9 @@ WITHHELD = re.compile(r"\bwithh[eo]ld\w*|\bredact(?:ed)? in (?:full|its entirety
                       r"\bwill not (?:be )?(?:produce|release|provide)\b|\bden(?:y|ied|ies|ying)\b", _I)
 NO_RECORDS = re.compile(r"\bno (?:responsive )?records\b|\bdo(?:es)? not (?:have|possess|maintain)\b|"
                         r"\bunable to locate\b", _I)
+# "Responsive records" can describe the scope of a search, not delivery.
 ANSWERED = re.compile(r"\battached\b|\benclosed\b|\bproduc(?:ed|ing)\b|\bprovid(?:ed|ing)\b|"
-                      r"\bplease find\b|\bresponsive records\b", _I)
+                      r"\bplease find\b", _I)
 NEGATORS = frozenset({"not", "no", "never", "without"})
 
 
