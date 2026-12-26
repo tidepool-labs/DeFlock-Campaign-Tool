@@ -26,11 +26,11 @@ class HealthPage(Panel):
         self.alerts.mkdir(parents=True)
         self.report_path = str(self.target / "run-report.json")
 
-    def start_health(self, *, export=False, system=False, backups=""):
+    def start_health(self, *, export=False, system=False, backups="", analysis_root=None):
         if backups == "":  # a fresh, whole backup, so that a test about something else meets no other problem
             backups = self.backup_log(self.row())
         options = dict(actor="operator", system=system, as_of="2026-11-12", run_report_path=self.report_path,
-                       backup_alerts_dir=backups)
+                       backup_alerts_dir=backups, analysis_root=analysis_root)
         with mock.patch("time.time", return_value=datetime(2026, 11, 11, 23, tzinfo=timezone.utc).timestamp()):
             server = (admin_panel.build_server(export_root=str(self.root), run_id="auto", **options) if export
                       else serve_export(self.live, RUN, **options))
@@ -53,7 +53,7 @@ class HealthPage(Panel):
                 return console_page_health.assessment(options, None, None, now)[0]
 
             def oversight():
-                return console_oversight._load_health(str(self.live), self.target, now)["report"]
+                return console_oversight._load_health(options, None, None, now)["report"]
 
             for read in (page, oversight, oversight, page):
                 item, = [c for c in read()["checks"] if c["check"] == "mail_poll"]
@@ -543,6 +543,37 @@ class HealthPage(Panel):
                 self.assertIn(box, html)
                 self.assertIn(line, visible_text(html))
                 self.assertEqual(banned_words(html), [])
+
+    def test_oversight_reads_the_same_checks_as_health(self):
+        # Different pins, clocks or input directories can turn a working check into an unconfigured one.
+        self.make_export()
+        analysis = self.tmp / "analysis"
+        analysis.mkdir()
+        self.start_health(export=True, analysis_root=str(analysis))
+        with mock.patch.object(ph, "assess", wraps=ph.assess) as assess:
+            for path in ("/health", "/oversight"):
+                self.get(path)
+        health, oversight = [call.kwargs for call in assess.call_args_list]
+        self.assertEqual(health["pinned_export_run_id"], RUN)
+        self.assertEqual(health["analysis_root"], str(analysis))
+        self.assertFalse(health["check_disk"])
+        self.assertEqual(health, oversight)
+
+    def test_oversight_counts_only_problems_and_never_guesses_when_checks_are_empty(self):
+        self.start_health()
+        off = ph._check("analysis", "unknown", "analysis_not_configured")
+        warn = ph._check("schedule", "warn", "schedule_gaps")
+        for checks, verdict, line in (
+            ([off, warn], "Needs a look", "1 check needs a look."),
+            ([off], "Working, but not everything is set up", "All configured checks are fine."),
+            ([], "We cannot tell", "System health: not known."),
+        ):
+            with self.subTest(checks=checks), mock.patch.object(ph, "assess", return_value=dict(checks=checks)), \
+                    mock.patch.object(ph, "status_line", return_value="line"):
+                self.assertIn("<h2>%s</h2>" % verdict, self.get("/health"))
+                page = self.get("/oversight")
+                self.assertIn(line, visible_text(page))
+                self.assertNotIn("All checks are fine.", page)
 
     # Owner: Oversight's system line. Fails if it says all is fine while System health reports a failed backup.
     def test_oversight_counts_the_backup_as_system_health_does(self):
