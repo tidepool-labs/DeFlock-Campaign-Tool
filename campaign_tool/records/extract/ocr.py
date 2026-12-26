@@ -23,6 +23,7 @@ import time
 import uuid
 
 from campaign_tool.records import pdf_eligibility
+from campaign_tool.records.stage_timeout import StageTimeout
 
 VERSION = "local-ocr-3"
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -259,6 +260,8 @@ def _raster_pixels(page) -> float:
         box = page.mediabox
         width, height = abs(float(box.width)), abs(float(box.height))
         unit = float(getattr(page, "user_unit", 1) or 1)
+    except StageTimeout:
+        raise
     except Exception as error:
         raise PageFailure("page_geometry_unavailable") from error
     if not all(math.isfinite(v) and v > 0 for v in (width, height, unit)):
@@ -662,6 +665,8 @@ def _page_pdf(reader, raw: bytes, number: int) -> bytes:
 
     try:
         return copy(reader)
+    except StageTimeout:
+        raise
     except Exception:
         if not reader.is_encrypted:
             raise
@@ -765,6 +770,8 @@ def extract_image_only_pages(
             else:
                 try:
                     machine_text = reader.pages[number - 1].extract_text() or ""
+                except StageTimeout:
+                    raise
                 except Exception:
                     receipt["blocked_reason"] = "page_text_probe_failed"
                 else:
@@ -780,6 +787,8 @@ def extract_image_only_pages(
                         page_pdf = temporary / "page.pdf"
                         try:
                             one_page = _page_pdf(reader, raw, number)
+                        except StageTimeout:
+                            raise
                         except Exception as error:
                             raise PageFailure("page_writer_failed") from error
                         _write_new(page_pdf, one_page)
@@ -812,6 +821,10 @@ def extract_image_only_pages(
                             receipt["visual_check_required"] = True
                         else:
                             receipt["status"] = "ocr_text_unreviewed"
+        except StageTimeout:
+            # This attempt never reached publication. Leave the same identity retryable.
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
         except PageFailure as error:
             receipt["blocked_reason"] = str(error)
         except FileNotFoundError:

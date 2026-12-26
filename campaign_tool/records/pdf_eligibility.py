@@ -14,6 +14,8 @@ import math
 import unicodedata
 from fractions import Fraction
 
+from .stage_timeout import StageTimeout
+
 POLICY = 'x6-eligibility-v1'
 PROBE = 'pypdf-painted-rects-3'
 # -3 only adds the bounded text-PDF constructs below; it never changes a
@@ -308,6 +310,8 @@ def probe(page, source_sha256, number, text):
         _group(page)
         traversal.walk(page.get_contents(), page.get('/Resources', {}), (1,0,0,1,0,0), domain)
         evidence['probe_complete'] = True
+    except StageTimeout:
+        raise
     except Exception as error:
         evidence['unavailable'].append(str(error) if isinstance(error, UnknownGeometry) else 'geometry_probe_failed')
     if images:

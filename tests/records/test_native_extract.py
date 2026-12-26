@@ -1073,6 +1073,77 @@ class OverboundWorkbookStageTests(ExtractStageCase):
         self.assertEqual((dry["released"], dry["items"]), (0, [{"sha256_prefix": subject[:12], "attempts": 1}]))
 
 
+@unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+class OCRStageAlarmTests(ExtractStageCase):
+    @property
+    def attachments(self):
+        from tests.records import ocr_fixtures
+
+        return (("scan.pdf", ocr_fixtures.mixed_pdf()),)
+
+    def assert_ocr_alarm_defers_and_retries(self, target, attribute, **patch_options):
+        from campaign_tool.records import extraction_routes
+        from tests.records import ocr_fixtures
+
+        subject = hashlib.sha256(self.payloads["scan.pdf"]).hexdigest()
+        runner = ocr_fixtures.FakeOCRRunner(confidence="97")
+        extract, pending = extraction_routes.extract, native_extract.pending_subjects
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.getsignal(signal.SIGALRM))
+
+        def interrupted(*args, **kwargs):
+            signal.raise_signal(signal.SIGALRM)
+
+        def ordinary_run(run_id):
+            with (mock.patch.object(stages, "_INSTALLED_VALIDATORS", {}),
+                  mock.patch.object(stages, "_INSTALLED_PROFILES", {}),
+                  mock.patch.object(native_extract, "pending_subjects",
+                                    lambda p: sorted(pending(p), key=lambda row: row[0] == subject)),
+                  mock.patch("campaign_tool.records.run.local_ocr_tools",
+                             return_value=(ocr_fixtures.TOOLS, "stub-v1")),
+                  mock.patch.object(extraction_routes, "extract",
+                                    side_effect=lambda *a, **kw: extract(*a, **kw, ocr_runner=runner))):
+                code, parsed, raw = run_main(["extract", "--project", str(self.project), "--timeout", "120",
+                                              "--run-id", run_id, "--ocr", "--ocr-page-timeout", "10"])
+            self.assertContract(code, parsed, raw)
+            return self.outcomes(parsed)
+
+        page = self.processing / "ocr" / subject / "page-000002"
+        state = "SELECT status,receipt_sha256 IS NOT NULL FROM stage_state WHERE original_sha256=? AND stage='extract'"
+        with mock.patch.object(target, attribute, side_effect=interrupted, **patch_options):
+            self.assertEqual(ordinary_run("run-ocr-alarm"), {"EXTRACTED": 1, "DEFERRED_RUN_BUDGET": 1})
+        self.assertEqual(self.query(state, (subject,)), [("pending", 0)])
+        self.assertEqual(self.query("SELECT key FROM alerts WHERE key LIKE ?", (f"extract:{subject}:%",)), [])
+        self.assertEqual(list(page.glob("*/receipt.json")), [])
+        self.assertEqual(list(page.glob(".attempt-*")), [])
+        self.assertEqual(runner.calls, [])
+
+        self.assertEqual(ordinary_run("run-ocr-retry"), {"EXTRACTED": 1})
+        self.assertEqual(self.query(state, (subject,)), [("done", 1)])
+        self.assertEqual(runner.calls, ["pdftoppm", "tesseract"])
+        receipt, = page.glob("*/receipt.json")
+        self.assertEqual(json.loads(receipt.read_bytes())["status"], "ocr_text_unreviewed")
+
+    def test_alarm_during_ocr_text_probe_defers_without_caching_a_failure(self):
+        from pypdf import PageObject
+
+        self.assert_ocr_alarm_defers_and_retries(PageObject, "extract_text")
+
+    def test_alarm_during_ocr_geometry_probe_defers_without_caching_a_failure(self):
+        from campaign_tool.records import pdf_eligibility
+
+        self.assert_ocr_alarm_defers_and_retries(pdf_eligibility, "_annotations")
+
+    def test_alarm_during_ocr_raster_sizing_defers_without_caching_a_failure(self):
+        from pypdf import PageObject
+
+        self.assert_ocr_alarm_defers_and_retries(PageObject, "user_unit", new_callable=mock.PropertyMock)
+
+    def test_alarm_during_ocr_page_copy_defers_without_caching_a_failure(self):
+        from pypdf import PdfWriter
+
+        self.assert_ocr_alarm_defers_and_retries(PdfWriter, "add_page")
+
+
 class ImageWithoutPillowStageTests(ExtractStageCase):
     """REPIN-5: with OCR on and no Pillow, an image is a counted PARSER_MISSING, never a stage crash."""
 
