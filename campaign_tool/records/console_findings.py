@@ -112,7 +112,9 @@ STYLE = """
 .claim{font-size:1.12rem;font-weight:600;line-height:1.4}
 .quotes{padding-left:1.1rem}.quotes li{margin:.4rem 0}
 .decide{display:grid;gap:.75rem;margin-top:1rem}.decide form{display:grid;gap:.4rem}
-.decide button{width:100%}.tech{font-size:.9rem;color:var(--muted)}
+.decide button{width:100%}
+.decide form+form button{border:1px solid var(--ink);background:transparent;color:var(--ink)}
+.tech{font-size:.9rem;color:var(--muted)}
 .later{border-top:1px solid var(--line)}.later>summary{padding:.75rem 0}
 """
 
@@ -213,57 +215,82 @@ def unread_note(broken):
         "1 agency" if broken == 1 else "%d agencies" % broken)
 
 
-def _task(doc, token, held=frozenset()):
-    """The one job on this page, in one box: how many findings still need a decision, or why none can be decided.
+def decided(row, held):
+    """Only a saved decision about this exact version counts."""
+    return (str(row.get("agency")) + ":" + str(row.get("finding_id")), row.get("finding_sha256")) in held
 
-    With an unreadable agency every count covers only the readable agencies and the box says more may wait."""
-    count = sum(1 for r in doc["rows"] if (r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) not in held)
-    more = unread_note(doc["broken"])
-    if not count:
-        if doc["rows"]:
-            title, text = "Nothing to review", ("Your decisions on the findings we could read are saved." + more
-                                                if doc["broken"] else "Your decisions are saved. Nothing else waits for you.")
-        else:
-            title, text = ("Nothing to review", "No readable finding waits for your review." + more if doc["broken"]
-                           else "No finding waits for your review.")
+
+def review_order(rows, held):
+    """Stable in each group. Leave the source and its ordering untouched."""
+    return sorted(rows, key=lambda row: not reviewable(row) or decided(row, held))
+
+
+def review_task(rows, broken, held, *, overview=False, pending_ok=True, writable=True):
+    """Both pages count the same actionable findings. Missing reviews never mean all clear."""
+    eligible = [row for row in rows if reviewable(row)]
+    waiting = sum(not decided(row, held) for row in eligible)
+    link = ""
+    if not pending_ok and eligible:
+        title = "Next for you"
+        text = ("We could not check which findings you already decided. Up to %d%s may wait for your review." % (
+            len(eligible), " of the findings we could read" if broken else ""))
+        link = "Check again"
+    elif waiting:
+        title = "Next for you" if writable else "Waiting for review"
+        text = _plural(waiting, "finding waits", "findings wait") + " for your review."
+        if overview:
+            link = "Review findings"
     else:
-        title = "Next for you" if token is not None else "Waiting for review"
-        text = "%s for your review.%s" % (_plural(count, "finding waits", "findings wait"), more)
-    return '<section class="task"><h2>%s</h2><p>%s</p></section>' % (esc(title), esc(text))
+        title = "Nothing to review"
+        if eligible and not overview:
+            text = ("Your decisions on the findings we could read are saved." if broken else
+                    "Your decisions are saved. Nothing else waits for you.")
+        else:
+            text = "No readable finding waits for your review." if broken else "No finding waits for your review."
+    help_text = ""
+    if broken:
+        title = "Check incomplete"
+        text += unread_note(broken)
+        help_text = "<p>Tell the records owner how many agency reviews could not be opened.</p>"
+    action = '<a class="task-primary" href="/findings/review">%s</a>' % link if link else ""
+    return '<section class="task"><h2>%s</h2><p>%s</p>%s%s</section>' % (title, esc(text), help_text, action)
+
 
 
 def render_body(doc, token, held=frozenset(), names=None):
     """The page fragment. token None: the read-only list (no form, button, token or submit URL). names: office_names()."""
     out = ["<h1>Review findings</h1>",
-           '<p class="purpose">Check each finding against the records it cites. Then approve or reject it.</p>',
-           '<p><a href="/findings">All findings</a></p>']
+           '<p class="purpose">Check each finding against the records it cites. Then approve or reject it.</p>']
+    back = '<p><a href="/findings">All findings</a></p>'
     if doc is None:
         out.append('<p class="diag" role="status">This page is not set up yet. Ask the operator to connect the '
                    'findings folder.</p>')
-        return "".join(out) + console_layout.run_details(TECH % (
+        return "".join(out) + back + console_layout.run_details(TECH % (
             "<p>Finding review needs configuration: start the console with --analysis-root ROOT.</p>"))
     if doc["state"] != "ok":
         out.append('<p class="diag" role="status">We could not read the findings, so none are shown. '
                    'This does not mean there are none.</p>')
-        return "".join(out) + console_layout.run_details(TECH % (
+        return "".join(out) + back + console_layout.run_details(TECH % (
             "<p>Finding review: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"])))
-    out.append(_task(doc, token, held))
+    out.append(review_task(doc["rows"], doc["broken"], held, writable=token is not None))
     if token is None:
         out.append('<p class="diag" role="status">View only. Decisions can be saved only on the console that '
                    'keeps your decisions.</p>')
     if doc["deferred"]:
         out.append('<p class="diag" role="status">%s cannot be reviewed right now: the review record or the '
                    'signature check could not be read.</p>' % _plural(doc["deferred"], "finding", "findings"))
-    keys = [(r["agency"] + ":" + r["finding_id"], r["finding_sha256"]) for r in doc["rows"]]
-    shown = next((i for i, key in enumerate(keys) if key not in held), 0)
-    for i, (r, key) in enumerate(zip(doc["rows"], keys)):
-        item = _item(r, token, key in held, names)
-        if i != shown:  # one decision at a time: every other finding stays folded until G opens it
+    rows = review_order(doc["rows"], held)
+    for i, row in enumerate(rows):
+        saved = decided(row, held)
+        item = _item(row, token, saved, names)
+        if i:  # one open finding at a time, the first one still awaiting a decision
             item = '<details class="later"><summary>%s: %s%s</summary>%s</details>' % (
-                esc(office(r, names)), esc(console_layout.words(r["topic"])),
-                " · decision saved" if key in held else "", item)
+                esc(office(row, names)), esc(console_layout.words(row["topic"])),
+                " · decision saved" if saved else "", item)
         out.append(item)
-    count = len(doc["rows"])
+    out.append(back)
+    count = len(rows) if doc["broken"] else sum(not decided(row, held) for row in rows)
+
     # AGE-3184 census 12-16: "About this data" said "Queue incomplete. Readable agencies only: ... listed for human
     # review", "deferred", "(finding_inputs_unavailable)" and "a model's (F4) ... applied at the next analysis tick".
     # The same counts now read in words; the code stays for checking, folded.
