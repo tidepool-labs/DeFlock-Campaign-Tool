@@ -69,6 +69,11 @@ PORTAL_DOCUMENT_GAPS = ("PORTAL_FETCH_BLOCKED", "PORTAL_HTTP_404")
 # Written by the operator in the target folder (docs/RECORDS-RUNTIME.md). Health only reads it.
 ACCEPTED_GAPS_NAME = "accepted-gaps.json"
 ACCEPTED_GAPS_SCHEMA = "records-accepted-gaps-v1"
+# The only needs_g items an operator may accept: named gaps of single messages and documents.
+ACCEPTABLE_GAPS = frozenset({
+    ("adoption", "ADOPTION_CODED_GAPS"), *(("portal", code) for code in PORTAL_DOCUMENT_GAPS),
+    *(("extract", "EXTRACT_" + code)
+      for code in ("CORRUPT_DOCUMENT", "NOT_ACCEPTED", "ERROR", "INCOMPLETE", "TIMEOUT", "DECODER_NEEDED"))})
 
 
 class HealthError(Exception):
@@ -370,22 +375,28 @@ def _coded_document_gaps(result, report, *, snapshot):
 
 
 def _accepted_gaps(path, report):
-    """True when a coded-gap report holds nothing beyond what was counted and accepted before: every ``action``
-    item of any stage, and the adoption gaps, is listed and no larger, and the listed counts of each warning
-    stage cover its failures."""
+    """True when a coded-gap report holds nothing beyond what was counted and accepted before. Every ``action`` or
+    ``blocking`` item, and the adoption gaps, must be a named document gap, listed and no larger; the counts of
+    each warning stage must cover its failures."""
     try:
         data = _read_json(path)
         if not data or data.get("schema") != ACCEPTED_GAPS_SCHEMA:
             return False
-        counted = [item for item in report["needs_g"]
-                   if item["severity"] == "action" or item["code"] == "ADOPTION_CODED_GAPS"]
-        for item in counted:
+        counted = []
+        for item in report["needs_g"]:
+            gap = (item["stage"], item["code"])
+            if item["severity"] == "info" and gap != ("adoption", "ADOPTION_CODED_GAPS"):
+                continue
             limit = data["accepted"].get(item["code"])
-            if type(limit) is not int or item["count"] > limit:
+            if (item["severity"] == "blocking" or gap not in ACCEPTABLE_GAPS
+                    or type(limit) is not int or item["count"] > limit):
                 return False
+            counted.append(item)
         for stage in report["stages"]:
             if stage["status"] != "ok":
-                own = [item["count"] for item in counted if item["stage"] == stage["name"]]
+                # A document waiting for a decoder is skipped, not failed: it covers no failure.
+                own = [item["count"] for item in counted
+                       if item["stage"] == stage["name"] and item["code"] != "EXTRACT_DECODER_NEEDED"]
                 if not own or stage["counts"]["failed"] > sum(own):
                     return False
     except (ValueError, OSError, KeyError, TypeError, AttributeError):  # damaged or wrong shape: keep the warning

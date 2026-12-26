@@ -197,13 +197,26 @@ class SnapshotTests(Base):
         self.assertEqual(check(), ("ok", "schedule_gaps_accepted"))
         item = self.check(self.assess(schedule_snapshot_path=snapshot, spec=spec), "schedule")
         self.assertEqual(item["reason_code"], "schedule_gaps_accepted")  # assess reads the file in the target folder
-        # The run report schema allows an action on a stage that is ok; it counts like any other.
-        aside = dict(report, needs_g=needs(extra=[("outputs", "OUTPUTS_SYNTHETIC", "action", 1)]))
-        run_report.validate_run_report(aside)
-        self.assertEqual(check(latest=aside), warn)
+        # Only the named document gaps can be accepted. The report schema allows an action or a blocking item on a
+        # stage that is ok; neither may read ok, even when someone listed its code.
+        listed = dict(good, accepted=dict(good["accepted"], OUTPUTS_SYNTHETIC=9, EXTRACT_SYNTHETIC=9))
+        for stage, code, severity in (("outputs", "OUTPUTS_SYNTHETIC", "action"),
+                                      ("outputs", "OUTPUTS_SYNTHETIC", "blocking"),
+                                      ("extract", "EXTRACT_SYNTHETIC", "action"),
+                                      ("outputs", "EXTRACT_CORRUPT_DOCUMENT", "action"),
+                                      ("adoption", "ADOPTION_CODED_GAPS", "blocking")):
+            rows = [r for r in needs() if (r["stage"], r["code"]) != (stage, code)]
+            aside = dict(report, needs_g=rows + [dict(stage=stage, code=code, severity=severity, count=1)])
+            run_report.validate_run_report(aside)
+            for body in (good, listed):
+                with self.subTest(stage=stage, code=code, severity=severity, listed=body is listed):
+                    self.assertEqual(check(body, aside), warn)
         for name, needed in (("more mail gaps", needs(adoption=6)), ("more bad documents", needs(corrupt=4)),
                              ("a new code", needs(extra=[("extract", "EXTRACT_DECODER_NEEDED", "action", 1)])),
-                             ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:])):
+                             ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:]),
+                             # A document waiting for a decoder is skipped, so it covers no failure.
+                             ("a decoder wait covers no failure", needs(corrupt=2, extra=[
+                                 ("extract", "EXTRACT_DECODER_NEEDED", "action", 1)]))):
             with self.subTest(name):
                 self.assertEqual(check(latest=dict(report, needs_g=needed)), warn)
         for name, body in (("damaged", "{"), ("other schema", dict(good, schema="x")),
