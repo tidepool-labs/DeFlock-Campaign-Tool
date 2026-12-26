@@ -9,6 +9,7 @@ import unittest
 
 from campaign_tool import outbox as outbox_mod
 from campaign_tool.records import approval_queue
+from campaign_tool.records.outcomes import register as outcome_register
 from campaign_tool.records.outcomes import timeline as tl
 
 AS_OF = "2026-11-05"
@@ -73,6 +74,41 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(future["overdue_marks"], [])
         met = only(build(reg(row(promised={"state": "none", "date": "2026-11-04"}))))
         self.assertEqual((met["overdue_marks"], [e for e in met["events"] if e["type"] == "promised date"]), ([], []))
+
+    def test_partial_installment_leaves_only_the_active_register_promise_overdue(self):
+        data = {table: [] for table in outcome_register.correspondence.TABLES}
+        data["agencies"] = [{"id": "ag1", "name": "Fable Bay"}]
+        request = {"id": "L-1", "agency_id": "ag1", "external_ref": "R-1", "submitted_at": "2030-01-03"}
+        tracker = {"agency": "Fable Bay", "request_id": "R-1", "asked": "Policies and audit logs",
+                   "source": {"row": 2}, "received_at": "2030-01-04", "determination_at": "2030-01-06",
+                   "production_at": "2030-01-07", "promised_at": "2030-01-20"}
+
+        def history(events=(), status="partial", **overrides):
+            ledger = {**data, "requests": [{**request, "status": status}]}
+            report = outcome_register.build_register(ledger, [{**tracker, **overrides}], as_of="2030-01-27")
+            return only(build(report, manual=events))
+
+        other_past = manual("m1", "promised date", "2030-01-09", new_date="2030-01-24")
+        future = manual("m2", "extension notice", "2030-01-25", new_date="2030-02-02")
+        correction = manual("m3", "hand note", "2030-01-26", corrects="m2")
+        expected = [{"kind": "promised_date_passed", "date": "2030-01-20", "basis": "agency_promised",
+                     "label": tl.OVERDUE_LABEL}]
+        out = history()
+        self.assertEqual(out["overdue_marks"], expected)
+        self.assertIn(("2030-01-20", {"kind": "register", "request": "R-1"}),
+                      [(e["date"], e["source"]) for e in out["events"] if e["type"] == "promised date"])
+        self.assertEqual(history([other_past])["overdue_marks"], expected)
+        self.assertEqual(history([future, correction])["overdue_marks"], expected)
+
+        for overrides in ({"production_at": "2030-01-20"}, {"production_at": "2030-01-21"},
+                          {"status": "closed"}, {"status": "open"}):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(history(**overrides)["overdue_marks"], [])
+        for event in (future, *(manual("m4", kind, "2030-01-21")
+                                for kind in ("production", "closed", "denial", "no records"))):
+            with self.subTest(event=event["type"]):
+                self.assertEqual(history([event])["overdue_marks"], [])
+        self.assertEqual(history([other_past], promised_at=None)["overdue_marks"], [])
 
     def test_promised_date_passed_marked_but_future_promise_is_not(self):
         past = only(build(reg(row()), manual=[manual("m1", "promised date", "2026-10-30", new_date="2026-11-04")]))
