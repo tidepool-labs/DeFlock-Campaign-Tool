@@ -293,6 +293,27 @@ class CPRAComparison(unittest.TestCase):
                                       determination_state="pending", determination_on=None), "2026-05-01")
         self.assertEqual(row["status"], "gap")
 
+    def test_conflicting_extension_flags_withhold_timing_verdict(self):
+        request = self.request(received_on="2030-01-04", determination_on="2030-01-22",
+                               calendar_start="2030-01-01", calendar_end="2030-12-31",
+                               extension_claimed=False, extension_notice_qualified=True,
+                               extension_notice_on="2030-01-10", extension_days=14)
+        as_of = "2030-01-22"
+        row = request_row(request, as_of)
+        self.assertEqual(row["status"], "unknown")
+        self.assertEqual(row["reason"], "incomplete_or_contradictory_evidence")
+        self.assertEqual(row["evidence"], request["citations"])
+        for key in ("extension_claimed", "extension_notice_qualified", "extension_notice_on", "extension_days"):
+            self.assertEqual(row["observed"][key], request[key])
+        for key in ("base_due_on", "due_on"):
+            self.assertNotIn(key, row)
+            self.assertNotIn(key, row["observed"])
+        self.assertTrue(row["needs_attorney_review"])
+        self.assertIs(row["legal_conclusion"], False)
+        self.assertEqual(request_row(dict(request, extension_claimed=True), as_of)["status"], "meets")
+        no_extension = {k: v for k, v in request.items() if not k.startswith("extension_")}
+        self.assertEqual(request_row(dict(no_extension, extension_claimed=False), as_of)["status"], "gap")
+
     def test_unknown_receipt_calendar_extension_and_inconsistent_dates(self):
         cases = [dict(receipt_confirmed=False), dict(calendar_confirmed=False),
                  dict(received_on="not a date"), dict(received_on="2026-05-01"),
