@@ -272,22 +272,132 @@ class FlockReviewVerifyTest(unittest.TestCase):
         golden, script = engine / "tests/fixtures/flock/morrobay-golden.csv", engine / "tools/flock_report.py"
         golden.parent.mkdir(parents=True)
         shutil.copyfile(FIX / golden.name, golden)
-        with patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py"):
-            config, p, _, _ = self.reach_verify(review__text_state_file=str(FIX / "report/text-state.json"))
-            self.write_verify(p)
-            self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
-            self.assertEqual(tool("run", config, full=True)[0], 3)
-            shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
-            self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
-            self.assertEqual(tool("run", config, full=True)[0], 0)
-            report, state = p["CO"] / "report", p["out"] / "REVIEW-STATE.json"
-            made, before = {f.name: f.read_bytes() for f in report.iterdir()}, json.loads(state.read_text())["stages"]
-            script.write_bytes(script.read_bytes() + b"\n# later engine revision\n")
-            code, out = tool("run", config, full=True)
+        receipt = self.tmp / "text-state.json"
+        shutil.copyfile(FIX / "report/text-state.json", receipt)
+        engine_patch = patch("tests.flock.test_review.TOOL", engine / "tools/flock_review.py")
+        engine_patch.start()
+        self.addCleanup(engine_patch.stop)
+        config, p, _, _ = self.reach_verify(review__text_state_file=str(receipt))
+        self.write_verify(p)
+        self.assertEqual(mark_all(config, {"verify": "openai"}), [0])
+        self.assertEqual(tool("run", config, full=True)[0], 3)
+        shutil.copy(FIX / "verify-sample.csv", p["RUN"] / "VERIFY.csv")
+        self.assertEqual(mark_all(config, {"f4": "openai"}), [0])
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        report, state = p["CO"] / "report", p["out"] / "REVIEW-STATE.json"
+        made, before = {f.name: f.read_bytes() for f in report.iterdir()}, json.loads(state.read_text())["stages"]
+        script.write_bytes(script.read_bytes() + b"\n# later engine revision\n")
+        code, out = tool("run", config, full=True)
         self.assertEqual((code, [line.split()[1] for line in out.splitlines() if "rc=" in line], out.count("WAITING")), (0, ["report"], 0), out)
         self.assertEqual({f.name: f.read_bytes() for f in report.iterdir()}, made)
         after = json.loads(state.read_text())["stages"]
         self.assertEqual([sid for sid in after if after[sid] != before[sid]], ["report"])
+
+        saved = receipt.rename(receipt.with_suffix(".saved"))
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("review.text_state_file is missing or unreadable", out)
+        self.assertIn("stage report done rc=0", out)
+        self.assertIn("(text state unavailable)", (report / "REPORT-DRAFT.md").read_text())
+        self.assertIn('"text_state": "text state unavailable"', (report / "SOURCES.json").read_text())
+        self.assertIn("stage report cached", tool("run", config, full=True)[1])
+
+        source, main = script.read_text(), 'if __name__ == "__main__":'
+        saved.rename(receipt)
+        hook = ("_open = os.open\ndef receipt_open(path, *args, **kwargs):\n    if str(path) == %r:\n"
+                "        raise PermissionError(errno.EACCES, 'test')\n    return _open(path, *args, **kwargs)\n"
+                "if __name__ == '__main__': os.open = receipt_open\n") % str(receipt)
+        script.write_text(source.replace(main, hook + main))
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn("review.text_state_file is missing or unreadable", out)
+        self.assertIn("inputs changed", tool("status", config)[1].splitlines()[27])
+        script.write_text(source)
+        receipt.rename(saved)
+
+        receipt.write_text("{}")  # a readable receipt with invalid schema must not become 'unavailable'
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 1, out)
+        self.assertFalse(any((report / name).exists() for name in made))
+        saved.replace(receipt)
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        self.assertEqual({f.name: f.read_bytes() for f in report.iterdir()}, made)
+
+        receipt.rename(saved)
+        candidate = self.tmp / "replacement"
+        original = config.read_bytes()
+        cfg = json.loads(original)
+        cfg["review"]["report_denylist"] = ["document 1"]
+        candidate.write_text(json.dumps(cfg))
+        edit = [str(engine / "tools/flock_review.py"), "set-report-input", str(config), "config", str(candidate)]
+        review_script = Path(edit[0])
+        review_source = review_script.read_text()
+        lock = p["out"] / ".review/LOCK"
+        lock.write_bytes(b"abandoned\n")
+        os.utime(lock, (1, 1))
+        recovery_hook = ("_rename = os.rename\ndef during_recovery(src, dst):\n"
+                         "    if src.name == 'LOCK':\n"
+                         "        edit = subprocess.run([sys.executable, '-B', *%r], capture_output=True, text=True)\n"
+                         "        if edit.returncode != 1 or not edit.stdout.startswith('locked: '):\n"
+                         "            raise Fail('input edit entered during stale lock recovery')\n"
+                         "        print('recovery edit refused')\n"
+                         "    return _rename(src, dst)\n"
+                         "if sys.argv[1] == 'run': os.rename = during_recovery\n") % edit
+        review_script.write_text(review_source.replace(main, recovery_hook + main))
+        hook = ("import subprocess\n_require = require_review_inputs\n_checks = 0\n"
+                "def require_review_inputs(*args):\n    global _checks\n    _require(*args)\n    _checks += 1\n"
+                "    if _checks == 2:\n        edit = subprocess.run([sys.executable, '-B', *%r], capture_output=True, text=True)\n"
+                "        if edit.returncode != 1 or not edit.stdout.startswith('locked: '):\n            raise Fail('concurrent edit was not refused')\n"
+                "        print('concurrent edit refused')\n") % edit
+        script.write_text(source.replace(main, hook + main))
+        try:
+            code, out = tool("run", config, full=True)
+        finally:
+            review_script.write_text(review_source)
+        self.assertEqual(code, 0, out)
+        self.assertIn("recovery edit refused\nlock: stale", out)
+        self.assertEqual([item.read_bytes() for item in lock.parent.glob("stale-LOCK-*")], [b"abandoned\n"])
+        self.assertFalse(lock.exists())
+        self.assertIn("concurrent edit refused", (p["out"] / ".review/logs/report.log").read_text())
+        self.assertEqual(config.read_bytes(), original)
+        self.assertTrue(all((report / name).is_file() for name in made))
+        self.assertEqual(tool("set-report-input", config, "config", candidate)[0], 0)
+        self.assertEqual(config.read_bytes(), candidate.read_bytes())
+        self.assertFalse(report.exists())
+        candidate.write_bytes(original)
+        self.assertEqual(tool("set-report-input", config, "config", candidate)[0], 0)
+        script.write_text(source)
+        self.assertEqual(tool("run", config, full=True)[0], 0)
+        direct = subprocess.run([sys.executable, "-B", str(script), "build", str(config)], capture_output=True, text=True)
+        self.assertEqual(direct.returncode, 1, direct.stdout)
+        self.assertIn("use flock_review.py run", direct.stdout)
+
+        verdicts = p["CO"] / "VERIFY.csv"
+        for name, path, new in (("CONFIG", config, json.dumps(dict(json.loads(config.read_text()), not_posted_analysis_only_ids=["1"])).encode()),
+                                ("VERIFY.csv", verdicts, verdicts.read_bytes().replace(b",agree,", b",disagree,"))):
+            with self.subTest(changed=name):
+                frozen = path.read_bytes()
+                hook = ("_replace = os.replace\ndef changed_on_replace(tmp, path):\n    if path.name == 'SOURCES.json':\n"
+                        "        Path(%r).write_bytes(%r)\n    return _replace(tmp, path)\n"
+                        "if __name__ == '__main__': os.replace = changed_on_replace\n") % (str(path), new)
+                script.write_text(source.replace(main, hook + main))
+                try:
+                    code, out = tool("run", config, full=True)
+                finally:
+                    path.write_bytes(frozen)
+                    script.write_text(source)
+                self.assertEqual(code, 1, out)
+                self.assertIn("%s changed during the review stage" % name, (p["out"] / ".review/logs/report.log").read_text())
+                self.assertFalse(report.exists())
+                self.assertEqual(tool("run", config, full=True)[0], 0)
+
+        candidate.write_bytes(verdicts.read_bytes().replace(b",agree,", b",disagree,"))
+        self.assertEqual(tool("set-report-input", config, "verify", candidate)[0], 0)
+        self.assertEqual(verdicts.read_bytes(), candidate.read_bytes())
+        self.assertFalse(report.exists())
+        code, out = tool("run", config, full=True)
+        self.assertEqual(code, 3, out)
+        self.assertIn("stage verify WAITING (changed since mark)", out)
 
     def test_derived_counts_only_invalidate_the_report_stage(self):
         config, p, code, out = self.reach_verify()

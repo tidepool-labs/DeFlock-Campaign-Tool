@@ -380,14 +380,18 @@ def write_config(root, slug, *, created_date=None, check_only=False):
     with tempfile.TemporaryDirectory(prefix="analysis-config-") as tmp:
         candidate = Path(tmp) / "review-config.json"
         candidate.write_bytes(data)
-        errors = tool.check(tool.context(candidate))
+        review = tool.context(candidate)
+        errors = tool.check(review)
     if errors:
         return "CONFIG_INVALID " + errors[0].split()[1]
     if data == old:
         return "CONFIG_UNCHANGED"
     if check_only:
         return "CONFIG_PENDING"
-    tool.put(target, data)
+    try:
+        tool.locked(review, lambda: tool.replace_config(review, target, data, old, _read_retained))
+    except (ValueError, tool.Fail):
+        return "CONFIG_REFUSED review_lock_or_changed"
     return "CONFIG_WRITTEN"
 
 

@@ -80,8 +80,17 @@ never changes which findings are included. Point the config of a new review at t
 report makes no claim about text state. Leave the config of a finished review alone: it belongs to every stage, so all of
 them would start again. To get newer words there, build from a copy of the config into another folder (`--out`).
 
-A finished review that names this file needs it again whenever stage `report` runs again, for example after a change of
-`tools/flock_report.py`: without it the stage fails, and the old report is in `.review/superseded`. Put the file back and `run`.
+In `flock_review.py run`, if a finished review's text-state file goes missing or cannot be read, stage `report` moves the
+old draft to `.review/superseded` as usual and builds a new private draft. It warns and labels cited records `text state
+unavailable` without reusing old labels. Citation and privacy checks still apply; if the current inputs fail those checks
+or the config or marked verdict bytes are observed to change during the build, no new draft is left in place. When the
+receipt returns, `run` rebuilds with its actual text state. Invalid (including linked or oversized) receipts still fail;
+standalone `flock_report.py build`, `check` and `region` still require any configured receipt to be readable and valid.
+
+Use `flock_review.py set-report-input CONFIG config CANDIDATE.json` to change the deny lists or `set-report-input CONFIG
+verify CANDIDATE.csv` to replace the verifier CSV. These commands and the analysis config generator share the report stage's
+review lock and withdraw the old report pair before replacing an input. Direct file edits do not participate in the lock.
+Use `flock_review.py run` to write active review drafts, or `flock_report.py build --out DIR` with a separate output directory.
 
 ## Store write lock
 

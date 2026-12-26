@@ -59,6 +59,6 @@ EMISSION_SITES = (
     ("flock-publish", "tools/flock_publish.py", "export"), ("flock-publish", "tools/flock_publish.py", "recheck"),
     ("flock-publish", "tools/flock_publish.py", "change"),
     ("flock-publish-stage", "tools/flock_publish_stage.py", "link"), ("flock-publish-stage", "tools/flock_publish_stage.py", "stage"),
-    ("flock-report", "tools/flock_report.py", "build"), ("flock-report", "tools/flock_report.py", "region"),
+    ("flock-report", "tools/flock_report.py", "write_report"), ("flock-report", "tools/flock_report.py", "region"),
     ("flock-report", "tools/flock_report.py", "write"),
 )

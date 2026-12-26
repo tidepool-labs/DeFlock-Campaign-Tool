@@ -25,9 +25,11 @@ class Boom:  # an fdopen handle whose write raises
         raise self.exc
 
 
-def failing(real, nth, exc, wrap=None):  # real call except the nth one
+def failing(real, nth, exc, wrap=None):  # real call except the nth report write or rename
     calls = []
     def fake(*args, **kwargs):
+        if real is REAL_FDOPEN and kwargs.get("newline") != "":
+            return real(*args, **kwargs)  # lock and input descriptors are not draft writes
         calls.append(args)
         if len(calls) != nth:
             return real(*args, **kwargs)

@@ -95,6 +95,28 @@ class AnalysisConfigTest(unittest.TestCase):
         self.assertEqual(len(after["facts_intake"]["extra_sources"]), 2)
         self.flock_check(self.root)
 
+    def test_config_update_withdraws_the_report_under_the_review_lock(self):
+        target = self.config_path(self.root)
+        self.assertEqual(analysis_config.write_config(self.root, SLUG), "CONFIG_WRITTEN")
+        old = target.read_bytes()
+        review = analysis_config._flock_review()
+        c = review.context(target)
+        report = c["CO"] / "report"
+        report.mkdir(parents=True)
+        (report / "REPORT-DRAFT.md").write_text("synthetic draft")
+        (report / "SOURCES.json").write_text("[]")
+        profile = self.root / "profiles" / (SLUG + ".json")
+        profile.write_text(json.dumps(dict(json.loads(profile.read_text()), not_posted_analysis_only_ids=["1"])))
+        write = lambda: analysis_config.write_config(self.root, SLUG)  # noqa: E731
+        self.assertEqual(review.locked(c, write), "CONFIG_REFUSED review_lock_or_changed")
+        self.assertEqual(target.read_bytes(), old)
+        self.assertTrue(report.is_dir())
+        self.assertEqual(write(), "CONFIG_WRITTEN")
+        self.assertEqual(json.loads(target.read_text())["not_posted_analysis_only_ids"], ["1"])
+        self.assertFalse(report.exists())
+        kept = list(c["out"].glob(".review/superseded/report-*/report/*"))
+        self.assertEqual({p.name for p in kept}, {"REPORT-DRAFT.md", "SOURCES.json"})
+
     def test_private_counts_declaration_round_trips_without_changing_stage_config(self):
         root = self.root
         target = self.config_path(root)
