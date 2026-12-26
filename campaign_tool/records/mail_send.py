@@ -16,10 +16,10 @@ import ssl
 import sys
 from datetime import datetime, timedelta, timezone
 from email import policy
+from email.errors import MessageError
 from email.parser import BytesParser
-from email.utils import getaddresses
 
-from . import approval_queue, draft_residue, mail_drafts, mail_poll
+from . import approval_queue, draft_import, draft_residue, mail_drafts, mail_poll
 from .intake import imap_intake
 
 SCHEMA = "records-mail-send-v1"
@@ -178,6 +178,47 @@ def _keep_copy(project, imap, row, raw, message_id, thread, reason, now):
         return "SENT nocopy"
 
 
+def _reviewed_to(project, row, thread):
+    """The independently checked audience; neither source authorizes Cc or Bcc."""
+    if row["kind"] == approval_queue.CORRESPONDENCE:
+        try:
+            envelope, current, _ = mail_drafts.correspondence_envelope(project, row)
+        except mail_drafts.MailDraftError:
+            raise No("changed") from None
+        if current != thread:
+            raise No("changed")
+        # The validated envelope joins only literal addr-specs with this delimiter.
+        return envelope["to"].split(", ")
+    if thread is None:
+        raise No("changed")
+    item = row["evidence"]["thread_item_id"] if row["kind"] == "followup-playbook" else row["item_id"]
+    current, reason = mail_drafts.find_thread(project, item, strict=True)
+    if current is None or reason is not None or any(current[k] != thread[k] for k in ("message_id", "reply_to")):
+        raise No("changed")
+    return [current["reply_to"]]
+
+
+def _checked_audience(raw, expected_to):
+    """Check roles in the exact rendered bytes before using them for transport."""
+    try:
+        msg = BytesParser(policy=policy.SMTP).parsebytes(raw)
+        headers = msg.get_all("To", [])
+        # An empty Cc/Bcc is still an unreviewed recipient header. Never flatten roles.
+        if (msg.defects or len(headers) != 1
+                or any(name in msg for name in ("Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc"))):
+            raise No("changed")
+        header, = headers
+        if header.defects or any(group.display_name is not None for group in header.groups):
+            raise No("changed")
+        to = [address.addr_spec for address in header.addresses]
+    except (MessageError, ValueError, IndexError, RecursionError):
+        raise No("changed") from None
+    if (not to or any(not draft_import.ADDRESS.fullmatch(a) for a in to)
+            or len({a.casefold() for a in to}) != len(to) or set(to) != set(expected_to)):
+        raise No("changed")
+    return msg, to
+
+
 def send(project, order, hear, say, *, config, imap_factory, smtp_factory, now):
     """One look at the letter of one tap; with the host's GO, one hand-over. ``order``: the tap's line, and whether it is due."""
     from .console_apply import NOT_FINAL  # not above: that module imports this one
@@ -190,7 +231,12 @@ def send(project, order, hear, say, *, config, imap_factory, smtp_factory, now):
     row = next((r for r in approval_queue.load_queue(project) if r["id"] == ident), None)
     if row is None or draft_residue.codes(row["body"]):
         raise No("changed")
-    thread, reason = mail_drafts._thread_for(project, row)  # a mail history nobody can read just now is silence, not "changed"
+    try:
+        thread, reason = mail_drafts._thread_for(project, row)
+    except mail_drafts.MailDraftError as error:
+        if error.code in ("envelope_invalid", "recipient_invalid", "thread_provenance_invalid", "thread_provenance_contradiction"):
+            raise No("changed") from None
+        raise  # A mail history nobody can read just now still yields silence.
     if mail_drafts.letter_digest(row, thread) != value["letter"]:
         raise No("changed")
     held = False
@@ -206,20 +252,23 @@ def send(project, order, hear, say, *, config, imap_factory, smtp_factory, now):
             held = True
     if not (held or order["due"]):
         return say("READY")
+    expected_to = _reviewed_to(project, row, thread)
     raw = mail_drafts.build_message(row, thread, config["from_addr"], now=now)
-    msg = BytesParser(policy=policy.SMTP).parsebytes(raw)
-    to = [address for _, address in getaddresses(msg.get_all("To", []) + msg.get_all("Cc", []))]
+    msg, office_to = _checked_audience(raw, expected_to)
+    to = office_to
+    if not live:
+        del msg["To"]
+        msg["To"] = config["test_recipient"]
+        raw = msg.as_bytes()
+        _, to = _checked_audience(raw, [config["test_recipient"]])
     imap = mail_poll.connect(config, imap_factory)
     try:
-        if _office_wrote(imap, to, msg, since):
+        if _office_wrote(imap, office_to, msg, since):
             raise No("new_mail")
         if held:
             return say("LATER")
         mail_drafts._imap_ok(imap.select("Sent"), "imap_select_failed")
-        if not live:
-            del msg["To"], msg["Cc"]
-            msg["To"] = config["test_recipient"]
-            to, raw = [config["test_recipient"]], msg.as_bytes()
+
         with contextlib.closing(smtp_factory()) as smtp:  # no QUIT: an odd answer to it must not change ours
             smtp.starttls(context=ssl.create_default_context())
             try:
