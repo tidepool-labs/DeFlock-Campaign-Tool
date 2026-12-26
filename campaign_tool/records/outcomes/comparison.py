@@ -273,6 +273,11 @@ def _cpra_row(agency, request, as_of, baseline):
         extended = request.get("extension_claimed")
         if type(extended) is not bool:
             raise ValueError("extension_status_unresolved")
+        if extended is False and request.get("extension_notice_qualified") is True:
+            row["observed"].update(extension_notice_qualified=True,
+                                   extension_notice_on=request.get("extension_notice_on"))
+            row["reason"] = "conflicting_extension_evidence"
+            return row
         due = base
         if extended:
             days = request.get("extension_days")
