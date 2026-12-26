@@ -5,14 +5,16 @@ recomputes a project id or creates anything. A model file that is missing, inval
 another project raises the error class the live reader would, so every existing diagnostic path shows
 "unavailable: <code>" and never an empty list or a zero.
 """
+import fcntl
 import hashlib
 import os
 import re
 import stat
 import sys
 import threading
-from collections import namedtuple
 from contextlib import ExitStack
+from dataclasses import dataclass, field
+from weakref import finalize
 
 from . import approval_queue as aq, console_cited_pages, console_export as ce, console_holds, console_ocr, mail_drafts, mail_send, public_packets as pp, public_updates as pu
 
@@ -20,7 +22,24 @@ MAX_MODEL = 64 * 1024 * 1024
 MAX_MANIFEST = 8 * 1024 * 1024
 LINK = re.compile(r"exports/(" + ce.NAME.pattern + ")")
 PROJECT_ID = re.compile(r"[0-9a-f]{16}")
-Pin = namedtuple("Pin", "path run_id source_project_id name exported_at ask_digest", defaults=[None])
+
+
+class _ReaderLease:
+    """Keep the shared directory lock for the lifetime of all references to a Pin."""
+
+    def __init__(self, fd):
+        finalize(self, os.close, os.dup(fd))
+
+
+@dataclass(frozen=True)
+class Pin:
+    path: str
+    run_id: str
+    source_project_id: str
+    name: str
+    exported_at: str
+    ask_digest: str | None = None
+    _lease: _ReaderLease | None = field(default=None, repr=False, compare=False)
 
 
 class SnapshotError(Exception):
@@ -96,6 +115,7 @@ def sealed_release_register(root, run_id, cap):
             match = LINK.fullmatch(target)
             _need(match and match[1][17:] == run_id, "export_run_mismatch")
             top = sealed_dir(keep(ce._open_chain(base, target.split("/"))))
+            fcntl.flock(top, fcntl.LOCK_SH | fcntl.LOCK_NB)
             manifest = aq._strict_load(member(top, ce.MANIFEST, MAX_MANIFEST), "export_manifest_invalid")
             _need(manifest["schema"] == ce.SCHEMA and manifest["run_id"] == run_id and
                   PROJECT_ID.fullmatch(manifest["source_project_id"]), "export_manifest_invalid")
@@ -164,8 +184,12 @@ class Pinner:
         try:
             _need(_private_dir(os.fstat(root_fd)), "export_root_unsafe")
             fd = ce._open_chain(root_fd, ["exports", name])
-            _need(fd is not None, "export_missing")
+            if fd is None:
+                raise SnapshotError("export_missing")
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             info = os.fstat(fd)
+            _need(os.path.samestat(info, os.stat(f"exports/{name}", dir_fd=root_fd, follow_symlinks=False)),
+                  "export_moved")
             _need(_private_dir(info), "export_unsafe")
             raw = _read_file(fd, ce.MANIFEST, MAX_MANIFEST)
             if raw is None:
@@ -183,7 +207,7 @@ class Pinner:
             exported_at = manifest.get("exported_at")
             return Pin(os.path.join(self.root, "exports", name), run_id, pid, name,
                        exported_at if isinstance(exported_at, str) else "unknown time",
-                       files.get(ce.MODEL_DIR + "/" + ce.ask_ledger.MODEL)), raw
+                       files.get(ce.MODEL_DIR + "/" + ce.ask_ledger.MODEL), _ReaderLease(fd)), raw
         finally:
             os.close(root_fd)
             if fd is not None:
