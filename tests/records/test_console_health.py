@@ -559,6 +559,19 @@ class HealthPage(Panel):
         self.assertFalse(health["check_disk"])
         self.assertEqual(health, oversight)
 
+    def test_partial_processing_is_not_a_missed_update(self):
+        self.start_health()
+        for state, code, words in (
+            ("warn", "schedule_gaps", "An update ran, but some work is incomplete."),
+            ("stop", "schedule_gaps", "An update ran, but some work is incomplete."),
+            ("stop", "schedule_missed", "A planned update did not start."),
+            ("stop", "missed_slot", "A planned update did not start."),
+        ):
+            with self.subTest(state=state, code=code), mock.patch.object(
+                    ph, "assess", return_value=dict(checks=[ph._check("schedule", state, code)])), \
+                    mock.patch.object(ph, "status_line", return_value="line"):
+                self.assertIn(words, visible_text(self.get("/health")))
+
     def test_oversight_counts_only_problems_and_never_guesses_when_checks_are_empty(self):
         self.start_health()
         off = ph._check("analysis", "unknown", "analysis_not_configured")

@@ -242,7 +242,7 @@ SAYS = {
     "missed_slot": "A planned update did not start.",
     "schedule_failed": "A planned update failed.",
     "schedule_stalled": "A planned update has not finished in time.",
-    "schedule_gaps": "Some planned updates are missing.",
+    "schedule_gaps": "An update ran, but some work is incomplete.",
     "schedule_held": "Planned updates are paused.",
     "schedule_never": "No planned update has run yet.",
     "analysis_not_configured": "Document analysis is not set up here.",
