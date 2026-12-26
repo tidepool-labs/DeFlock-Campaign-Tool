@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 
 from campaign_tool import law
-from campaign_tool.records import run_stages
+from campaign_tool.records import followup_clock, run_stages
 from campaign_tool.records.ledger.migrations import v001
 from campaign_tool.records.outcomes import register
 from contextlib import closing
@@ -424,6 +424,30 @@ class PromisedDateTests(unittest.TestCase):
 
     def promised(self, **values):
         return next(r for r in self.build(**values) if r["request_id"] == "FB-09")
+
+    def test_promise_before_request_start_requires_clarification_not_reminder(self):
+        ledger = data()
+        ledger["requests"] = [request(submitted_at="2030-01-03")]
+        source = {"file": "synthetic.csv", "row": 2}
+        tracker = {"agency": "a1", "request_id": "FB-01", "asked": "Audit logs", "source": source,
+                   "received_at": "2030-01-04", "determination_at": "2030-01-06"}
+        settings = followup_clock._off()
+        settings["default"]["autonomy"] = "draft"
+        as_of = "2030-01-27"
+        for promise, day, early in (("2030-01-02", "2030-01-02", True),
+                                    ("2030-01-04T01:00:00Z", "2030-01-03", True),
+                                    ("2030-01-05T01:00:00Z", "2030-01-04", False),
+                                    ("2030-01-20", "2030-01-20", False)):
+            with self.subTest(promise=promise):
+                report = register.build_register(ledger, [dict(tracker, promised_at=promise)], as_of=as_of)
+                row, = report["requests"]
+                self.assertIn(source, row["sources"])
+                self.assertEqual(row["request_date"], "2030-01-04")
+                self.assertEqual(row["promised"], {"state": "invalid" if early else "passed", "date": day})
+                self.assertEqual(row["issues"], ["promised_date_before_request_start"] if early else [])
+                self.assertEqual(row["next_action"], "clarify" if early else "follow up")
+                self.assertEqual([c["kind"] for c in followup_clock.plan(report, settings, [], as_of=as_of)],
+                                 [] if early else ["reminder-promised-date"])
 
     def test_states_alias_and_markdown_clause(self):
         for text, state in (("2030-01-11", "passed"), ("2030-01-12", "due_today"), ("2030-01-13", "upcoming")):

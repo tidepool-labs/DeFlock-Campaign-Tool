@@ -248,6 +248,9 @@ def promised(row, today, issues):
     produced, issue = production_admission(row.get("production_at"), today, start)
     if issue:
         issues.append(issue)
+    if start and day < start:
+        issues.append("promised_date_before_request_start")
+        return {"state": "invalid", "date": day.isoformat()}
     if produced and produced >= day:
         return {"state": "none", "date": day.isoformat()}
     state = "passed" if day < today else "due_today" if day == today else "upcoming"
