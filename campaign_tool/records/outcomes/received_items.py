@@ -687,7 +687,14 @@ def _project(report, comparison, by_original):
     unresolved_agencies = set()
     policy_gap_items = set()
     for index, row in enumerate(comparison["rows"]):
-        agency, field = row.get("agency_id"), row.get("field")
+        agency, field = (row.get("agency_id"), row.get("field")) if isinstance(row, dict) else (None, None)
+        if not isinstance(agency, str) or not agency.strip():
+            agency = None
+        if not isinstance(row, dict) or agency is None or not isinstance(field, str) or not field.strip():
+            report["diagnostics"].append("comparison_row_invalid")
+            # Without an agency, we cannot assert complete coverage for any item.
+            unresolved_agencies.add(agency)
+            continue
         evidence = row.get("evidence") if isinstance(row.get("evidence"), list) else []
         matched = False
         for entry in evidence:
@@ -742,8 +749,9 @@ def _project(report, comparison, by_original):
         item = info["item"]
         item["findings"].sort(key=lambda f: f["finding_id"])
         if item["findings"]:
-            item["comparison_status"] = ("partial" if item["agency_id"] in unresolved_agencies\
-                                        or item["original_sha256"] in policy_gap_items else "mapped")
+            partial = (None in unresolved_agencies or item["agency_id"] in unresolved_agencies
+                       or item["original_sha256"] in policy_gap_items)
+            item["comparison_status"] = "partial" if partial else "mapped"
 
 
 def _safe_dir(path):
