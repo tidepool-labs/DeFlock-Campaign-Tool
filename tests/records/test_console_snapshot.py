@@ -268,11 +268,13 @@ class ServedExport(Panel):
             with self.assertRaises(BlockingIOError):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             historical = pinner.historical(name)
+            copy = historical._replace(ask_digest=None)
+            del historical
             self.make_export(RUN2)
             self.assertEqual(pinner.pin().run_id, RUN2)
             with self.assertRaises(BlockingIOError):
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            del historical
+            del copy
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         finally:
             os.close(fd)

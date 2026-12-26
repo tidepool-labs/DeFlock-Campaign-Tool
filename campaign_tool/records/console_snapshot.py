@@ -13,7 +13,7 @@ import stat
 import sys
 import threading
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from weakref import finalize
 
 from . import approval_queue as aq, console_cited_pages, console_export as ce, console_holds, console_ocr, mail_drafts, mail_send, public_packets as pp, public_updates as pu
@@ -40,6 +40,10 @@ class Pin:
     exported_at: str
     ask_digest: str | None = None
     _lease: _ReaderLease | None = field(default=None, repr=False, compare=False)
+
+    def _replace(self, **changes):
+        """Preserve the former namedtuple's copy interface and share the reader lease."""
+        return replace(self, **changes)
 
 
 class SnapshotError(Exception):
