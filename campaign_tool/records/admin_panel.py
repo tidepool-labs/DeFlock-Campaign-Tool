@@ -507,15 +507,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         return self._save_letter(ident, int(revision), action, value, after_approve(row, ident),
                                  body if editor else None)
 
-    def _save_letter(self, ident, revision, action, value, location, kept):
-        """Both editors can hold the same revision. Recheck all pending choices under the append lock."""
+    def _save_letter(self, ident, revision, action, value, location, kept=None):
+        """All letter forms can hold the same revision. Check for a competing choice under the existing lock."""
         try:
+            if action == "approve" and console_journal.pending_edit(self.server, ident, pin=self.pin):
+                return self._approve_refused("approve_edit_pending")
             console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, action,
                                    ident, revision, value,
                                    check=lambda _: not console_journal.waits(self.server.decisions_dir, self.pin, ident))
         except console_journal.JournalError as error:
             if str(error) == "stale_revision":
-                return self._stale(ident, kept)
+                if kept is not None:
+                    return self._stale(ident, kept)
+                return self._fail(409, detail="An earlier choice on this letter is still waiting. This choice was not "
+                                  "saved. Check the letter again after the records update.")
             return self._fail(503, "journal_unavailable")
         except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
             return self._fail(503, "journal_unavailable")
@@ -562,6 +567,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         # A shared editor posts its optional signature on Save, but Save never approves.
         if action == "edit":
             fields.pop("signature", None)
+        versioned_reject = action == "reject" and "expected_revision" in fields
+        if versioned_reject:
+            names += ("expected_revision",)
         link_approve = action == "approve" and choice is not None
         if link_approve:
             names = names[:3]  # message ties retain their choice-bound form, with no editor
@@ -598,7 +606,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(400)
         except (approval_queue.ApprovalQueueError, OSError):
             return self._fail(503)
-        if (action == "edit" or (action == "approve" and not link_approve)) and not REVISION.fullmatch(fields["expected_revision"]):
+        letter = row is not None and row["kind"] == approval_queue.CORRESPONDENCE
+        if versioned_reject and not letter:
+            return self._fail(400)
+        needs_revision = action == "edit" or versioned_reject or (action == "approve" and not link_approve)
+        if needs_revision and not REVISION.fullmatch(fields["expected_revision"]):
             return self._fail(400)
         if action == "approve" and not link_approve:
             if row is None:
@@ -614,14 +626,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._fail(409, "ask_review_required")
         review = after_approve(row, ident) if action == "approve" else "/review?id=" + urllib.parse.quote(ident)
         location = review if back == "review" else back
-        if action == "edit" and row is not None and row["kind"] == approval_queue.CORRESPONDENCE:
-            # Keep the queue's edit limits on older forms. An already open tab
-            # must not claim success after a different tab saved a choice.
-            if len(value.encode()) > approval_queue.MAX_BODY:
+        if letter:
+            # Keep the queue's limits on the older forms. A pre-upgrade Turn down form
+            # has no revision and can only refer to the original letter.
+            if action != "edit" and (row["status"] != "pending" or row.get("approval_unverified")):
+                return self._fail(409)
+            if ((action == "reject" and len(value) > 2000)
+                    or (action == "edit" and len(value.encode()) > approval_queue.MAX_BODY)):
                 return self._fail(400)
-            if row["revision"] != int(fields["expected_revision"]):
+            if action == "edit" and row["revision"] != int(fields["expected_revision"]):
                 return self._stale(ident, value)
-            return self._save_letter(ident, row["revision"], action, value, location, value)
+            if action == "reject" and row["revision"] != int(fields.get("expected_revision", "0")):
+                return self._fail(409, detail="The letter changed. Read it again before turning it down.")
+            return self._save_letter(ident, row["revision"], action, value, location,
+                                     value if action == "edit" else None)
         # validated against the snapshot and journaled; the next records update applies it
         if console_journal.queue(self, action, ident, value, row, fields.get("expected_revision"), choice):
             self._send(303, "", location=location)

@@ -246,6 +246,10 @@ def post(handler):
     if code is not None:
         handler._fail(409, code, detail=REFUSED[code])
         return True
+    if row["kind"] == aq.CORRESPONDENCE:
+        handler._save_letter(ident, row["revision"], ACTION, console_journal._canon(tap),
+                             "/approve?done=" + urllib.parse.quote(ident))
+        return True
     if console_journal._record(handler, ACTION, ident, row["revision"], console_journal._canon(tap), choice):
         if row["kind"] in ask_gate.MAIL:  # AGE-3184 one journey: the letter goes away and the next thing shows
             handler._send(303, "", location="/approve?done=" + urllib.parse.quote(ident))

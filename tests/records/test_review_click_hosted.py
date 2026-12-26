@@ -113,6 +113,84 @@ class HostedClickTests(home.HostedDecisions):
             row = self.row(ident)
             self.assertEqual((row['status'], row['body'], row['revision']), ('pending', 'First edit', 1))
 
+    def test_a_letter_edit_and_a_decision_only_apply_the_first_choice(self):
+        from campaign_tool.records import console_phone
+        from tests.phone_signing import Phone
+
+        # Use the same throwaway signer and phone as the normal decisions-apply tests.
+        phone = Phone()
+        signers = self.tmp / 'with-phone'
+        signers.write_text(self.signer.signers.read_text() + phone.signers_line())
+        self.enterContext(self.signer.trust(signers))
+        cases = [(choice, order) for choice in ('reject', 'approve', 'phone_approve', 'edit_click_approve')
+                 for order in ('edit first', 'choice first', 'edit during submit')]
+        letters = [self.import_letter(draft_key='letter-%d' % i, agency_id='office-%d' % i, request_id='req-%d' % i,
+                                      body='Please provide record %d.' % i) for i in range(len(cases))]
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        inline = '/approvals/edit-click-approve'
+        append = console_journal.append
+        for ident, (choice, order) in zip(letters, cases):
+            with self.subTest(choice=choice, order=order):
+                edit = {'id': ident, 'body': 'First edit', 'return': 'review', 'signature': '', 'expected_revision': '0'}
+                if choice == 'reject':
+                    route, fields = '/approvals/reject', {'id': ident, 'reason': 'No'}
+                elif choice == 'approve':
+                    route = '/approvals/approve'
+                    fields = {'id': ident, 'signature': self.sign(self.exported('queue.json', ident))}
+                elif choice == 'phone_approve':
+                    page = self.public('GET', '/review?id=' + ident, token)[2]
+                    envelope = html.unescape(re.search(r'name="envelope" value="([^"]*)"', page)[1])
+                    route, fields = console_phone.ROUTE, {'id': ident, 'expected_revision': '0', **phone.tap(envelope)}
+                else:
+                    route, fields = inline, edit | {'body': self.row(ident)['body']}
+
+                def concurrent_edit(journal, pin, actor, *args, **kwargs):
+                    # Interleave after the POST's snapshot, eligibility, signature fields and pending-edit reads.
+                    append(journal, pin, actor, inline, 'edit', ident, 0, 'First edit')
+                    return append(journal, pin, actor, *args, **kwargs)
+
+                if order == 'choice first':
+                    self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
+                    self.assertEqual(self.public('POST', inline, token, **edit)[0], 409)
+                else:
+                    if order == 'edit first':
+                        self.assertEqual(self.public('POST', inline, token, **edit)[0], 303)
+                    writer = concurrent_edit if order == 'edit during submit' else append
+                    with mock.patch.object(console_journal, 'append', side_effect=writer):
+                        self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
+                saved = [e['action'] for e in self.lines() if e['target_id'] == ident]
+                self.assertEqual(saved, [choice if order == 'choice first' else 'edit'])
+        self.assertEqual(self.apply(), ['APPLIED'] * len(letters))
+        for ident, (choice, order) in zip(letters, cases):
+            row = self.row(ident)
+            if order == 'choice first':
+                self.assertEqual(row['status'], 'rejected' if choice == 'reject' else 'approved')
+                self.assertNotEqual(row['body'], 'First edit')
+            else:
+                self.assertEqual((row['status'], row['body']), ('pending', 'First edit'))
+
+    def test_an_old_turn_down_cannot_reject_a_new_version_after_an_update(self):
+        ident = self.import_letter()
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        self.assertEqual(self.public('POST', '/approvals/edit-click-approve', token, id=ident, body='Revised',
+                                     expected_revision='0', signature='', **{'return': 'review'})[0], 303)
+        self.assertEqual(self.apply(), ['APPLIED'])
+        self.make_export(RUN + '-2')
+        page = self.public('GET', '/review?id=' + ident, token)[2]
+        form = re.search(r'<form[^>]*action="/approvals/reject"[^>]*>(.*?)</form>', page, re.S)[1]
+        for old in ({}, {'expected_revision': '0'}):
+            self.assertEqual(self.public('POST', '/approvals/reject', token, id=ident, reason='No', **old)[0], 409)
+        self.assertEqual(self.public('POST', '/approvals/reject', token, id=ident, reason='No', expected_revision='')[0], 400)
+        self.assertEqual(len(self.lines()), 1)
+        self.assertIn('name="expected_revision" value="1"', form)
+        self.assertEqual(self.public('POST', '/approvals/reject', token, id=ident, reason='No', expected_revision='1')[0], 303)
+        self.assertEqual(self.apply(), ['ALREADY', 'APPLIED'])
+        self.assertEqual(self.row(ident)['status'], 'rejected')
+
     def test_missing_independent_review_withholds_click_and_refuses_even_authenticated_post(self):
         ident = self.import_letter()
         self.make_export(mutate=lambda dest: (dest / 'console-model' / 'ask-ledger.json').unlink())

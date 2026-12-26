@@ -1191,6 +1191,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
             out.append('<p>Nothing is sent. After you approve, the next letter shows here.</p>')
     if pending and not unverified and journal and not in_queue:
         out.append(ap._form("/approvals/reject", token, row["id"], "",
+                            (ap.revision_field(row) if row["kind"] == approval_queue.CORRESPONDENCE else "") +
                             '<label for="reason">Why not? (required)</label>'
                             '<input id="reason" name="reason" required maxlength="2000" value="%s">' % esc(
                                 typed if field_name == "reason" else ""),
