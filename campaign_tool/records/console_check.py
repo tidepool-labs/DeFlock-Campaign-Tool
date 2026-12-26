@@ -16,6 +16,8 @@ from . import admin_panel, console_snapshot, pipeline_health
 PAGES = ("/", "/board", "/documents", "/calendar", "/settings", "/next-steps", "/golive")
 POST_PATH = "/approvals/reject"
 CSP = dict(admin_panel.SECURITY)["Content-Security-Policy"]
+# Home opens the first ready letter, and that letter's phone approval adds this one source (admin_panel._send).
+HOME_CSPS = ([CSP], [CSP + "; script-src 'self'"])
 FAILURES = ("FINGERPRINT_MISSING", "SEND_EXPOSED", "POST_ACCEPTED", "EXPORT_STALE", "EXPORT_BROKEN",
             "HTTP_UNAVAILABLE")
 # http.client admits three-digit statuses in this range. Include all of them so
@@ -42,7 +44,8 @@ def _http_check(port, method, path):
                 if 200 <= status < 300:
                     return "SEND_EXPOSED"
             elif status == 200:
-                return "PASS" if response.headers.get_all("Content-Security-Policy") == [CSP] else "FINGERPRINT_MISSING"
+                allowed = HOME_CSPS if path == "/" else ([CSP],)
+                return "PASS" if response.headers.get_all("Content-Security-Policy") in allowed else "FINGERPRINT_MISSING"
             return f"HTTP_{status}"
     except (OSError, http.client.HTTPException):
         return "HTTP_UNAVAILABLE"

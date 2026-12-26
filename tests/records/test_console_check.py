@@ -110,6 +110,11 @@ class ConsoleCheckTests(unittest.TestCase):
             (("POST", "/approvals/reject"), (303, None), "POST_ACCEPTED"),
             (("POST", "/approvals/reject"), (503, None), "PASS"),
             (("GET", "/settings"), (302, None), "HTTP_302"),
+            # Home may show a letter with the phone approval script; no other page or source may.
+            (("GET", "/"), (200, CSP + "; script-src 'self'"), "PASS"),
+            (("GET", "/"), (200, CSP + "; script-src *"), "FINGERPRINT_MISSING"),
+            (("GET", "/"), (200, CSP + "; script-src 'self' 'unsafe-inline'"), "FINGERPRINT_MISSING"),
+            (("GET", "/board"), (200, CSP + "; script-src 'self'"), "FINGERPRINT_MISSING"),
         ]
         for key, response, code in cases:
             with self.subTest(key=key, response=response):
