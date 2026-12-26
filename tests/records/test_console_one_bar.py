@@ -19,7 +19,7 @@ from tests.records.test_console_layout import Markup
 
 ROUTES = ("/", "/approve", "/asks", "/board", "/timeline", "/calendar", "/settings", "/next-steps", "/oversight",
           "/packets", "/changes", "/findings/review", "/ocr-review", "/documents", "/nope")
-CURRENT = {"/": ["/"], "/approve": ["/approve"], "/board": ["/board"], "/timeline": ["/timeline"], "/nope": []}
+CURRENT = {"/": ["/?view=all"], "/approve": ["/approve"], "/board": ["/board"], "/timeline": ["/timeline"], "/nope": []}
 
 
 def bar(page):
@@ -63,7 +63,7 @@ class OneBar(unittest.TestCase):
             with self.subTest(url=url, name=name):
                 status, page = self.opened[url]
                 self.assertEqual(status, 200)
-                self.assertIn(name.lower(), "home" if url == "/" else h1(page).lower())
+                self.assertIn(name.lower(), h1(page).lower())
 
     def test_no_page_named_means_nothing_marked(self):
         for task in (True, False):

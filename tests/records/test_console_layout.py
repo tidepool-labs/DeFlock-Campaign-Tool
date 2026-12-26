@@ -34,7 +34,7 @@ class LayoutTests(Base):
         more = layout.more_links()
         self.assertEqual(more[:len(layout.MORE)], layout.MORE)
         expected = [url for _, url in layout.LINKS + more]
-        for active, current in ((None, []), ('Calendar', ['/calendar']), ('unknown', []),
+        for active, current in ((None, []), ('Home', ['/?view=all']), ('Calendar', ['/calendar']), ('unknown', []),
                                 ('<script>', [])):
             with self.subTest(active=active):
                 html = layout.nav(active)
@@ -77,6 +77,7 @@ class LayoutTests(Base):
                 nav_urls = [u for _, u in layout.LINKS + layout.more_links()]
                 registered = set(nav_urls[len(layout.LINKS + layout.MORE):])
                 paths = dict.fromkeys(url.split('#')[0] for url in nav_urls)
+                paths['/'] = None  # keep direct entry covered separately from the Home tab
                 paths['/agency?agency=alpha-pd'] = None
                 for path in paths:
                     with self.subTest(path=path, populated=populated):
@@ -92,7 +93,7 @@ class LayoutTests(Base):
                         if task:  # the task-shell pages (AGE-3184)
                             tabs = html.split('<nav aria-label="Sections" class="tabs">', 1)[1].split('</nav>', 1)[0]
                             primary, menu = tabs.split('<details class="more">')
-                            self.assertEqual(Markup(primary).links, ["/", "/board", "/approve", "/findings"])
+                            self.assertEqual(Markup(primary).links, ["/?view=all", "/board", "/approve", "/findings"])
                             self.assertIn("Agencies</a>", primary)
                             self.assertIn("System</summary>", menu)
                             self.assertEqual(Markup(menu).links.count("/timeline"), 1)
@@ -104,13 +105,14 @@ class LayoutTests(Base):
                         self.assertIn(layout.STYLE, html)
                         self.assertEqual(html.count('<p class="notice">' + layout.NOTICE + '</p>'), 1)
                         self.assertNotIn(BANNER, html)
-                        active = {'/': '/', '/approve': '/approve', '/board': '/board', '/calendar': '/calendar',
+                        active = {'/': '/?view=all', '/?view=all': '/?view=all',
+                                  '/approve': '/approve', '/board': '/board', '/calendar': '/calendar',
                                   '/documents': '/documents', '/timeline': '/timeline', '/settings': '/settings', '/agency?agency=alpha-pd': '/board',
                                   '/automation': '/automation', '/ocr-review': '/ocr-review', '/findings/review': '/findings',
                                   '/packets': '/packets'}
                         current = active.get(path, path if path in registered else None)
                         self.assertEqual(parsed.current, [current] if current else [])
-                        if path == '/':
+                        if path in ('/', '/?view=all'):
                             self.assertTrue({'decide', 'more'} <= set(parsed.ids))
                         if path == '/calendar':
                             self.assertIn('/calendar.ics', parsed.links)

@@ -116,7 +116,8 @@ def saved_note(rows, held=None, offices=None, skip=None):
     and Paso Robles at 08:10; then Home said "Nothing needs your decision", Approve said "Nothing to approve" and no
     page named the two letters, so it looked as if they had vanished. The words never say whether a letter is in
     Drafts or when it gets there (console_review.approved_check). skip: the letter the page already names."""
-    saved = [r for r in rows if _saved(r) and r['id'] != skip]
+    approved = [r for r in rows if _saved(r)]
+    saved = [r for r in approved if r['id'] != skip]
     if not saved:
         return ''
     items = []
@@ -124,8 +125,10 @@ def saved_note(rows, held=None, offices=None, skip=None):
         name = (offices or {}).get(r['id'], (None, None))[1] or console_layout.words(r['agency_id'])
         why = (held or {}).get(r['id'])
         items.append('<li><a href="/review?id=%s">%s</a>%s</li>' % (esc(r['id']), esc(name), esc(': ' + why) if why else ''))
-    head = 'You approved %s. %s' % ('1 letter' if len(saved) == 1 else '%d letters' % len(saved),
-                                    console_review.approved_check(len(saved)))
+    # The receipt above already names one letter. Make clear this is a count of the others.
+    count = len(saved)
+    head = 'You approved %d%s %s. %s' % (count, ' other' if count < len(approved) else '',
+                                           'letter' if count == 1 else 'letters', console_review.approved_check(count))
     return ('<section class="approved-waiting" role="status"><h2>%s</h2><p>%s</p>'
             '<ul class="named">%s</ul></section>' % (esc(SAVED_HEAD), esc(head), ''.join(items)))
 
@@ -259,7 +262,8 @@ def serve(handler):
             # hold:", so G had to work out from the list that there was nothing to approve. The answer comes first.
             body = ('<section class="task"><h2>Nothing to approve</h2>%s</section>' % blocked if blocked else
                     '<p>All caught up. No letters wait for your approval.</p>')
-            return handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body + saved,
+            overview = '<p>%s</p>' % console_layout.overview_link('See all tasks')
+            return handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body + overview + saved,
                                                            active='Approve'))
         index = ids.index(ident) if field == 'id' else 0
         row = queue[index]

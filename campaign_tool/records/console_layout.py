@@ -9,9 +9,10 @@ from .outcomes.reading import esc
 # "PRIVATE — REVIEW REQUIRED — NOT FOR PUBLICATION", in plain words and not shouted.
 NOTICE = "Private. Do not share or publish anything on this page."
 
-# Messages uses the existing timeline until its dedicated page lands.
-LINKS = (("Home", "/"), ("Requests", "/board"), ("Approve", "/approve"), ("Messages", "/timeline"))
-TASK_LINKS = (("Home", "/"), ("Agencies", "/board"), ("Approve", "/approve"), ("Findings", "/findings"))
+# A fresh visit to / can open a letter. Home always asks for the overview, even without browser headers.
+OVERVIEW = "/?view=all"
+LINKS = (("Home", OVERVIEW), ("Requests", "/board"), ("Approve", "/approve"), ("Messages", "/timeline"))
+TASK_LINKS = (("Home", OVERVIEW), ("Agencies", "/board"), ("Approve", "/approve"), ("Findings", "/findings"))
 MORE = (("Settings", "/settings"), ("Calendar", "/calendar"), ("Library", "/documents"),
         ("What needs attention", "/oversight"),
         ("Public updates", "/public-updates"), ("Packets", "/packets"), ("OCR pages", "/ocr-review"), ("Finding review", "/findings/review"), ("Automation", "/automation"), ("Jobs", "/jobs"),
@@ -312,6 +313,10 @@ def _task_menu(link):
             out.append('<div role="group" aria-label="%s"><strong aria-hidden="true">%s</strong>%s</div>' %
                        (esc(title), esc(title), links))
     return "".join(out)
+
+
+def overview_link(label):
+    return '<a href="%s">%s</a>' % (esc(OVERVIEW), esc(label))
 
 
 def nav(active=None, *, task=False):

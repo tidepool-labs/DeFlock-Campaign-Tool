@@ -75,7 +75,7 @@ class ErrorPages(unittest.TestCase):
             body = stub.sent[0][1]
             self.assertIn("<h1>%s</h1>" % ap.REASONS[status], body)
             self.assertIn(ap.DETAIL.get(status, ap.NOTHING), body)
-            self.assertIn('href="/"', body)
+            self.assertIn('href="/?view=all">Back to Home', body)
             self.assertEqual(banned_words(body), [], status)  # AGE-3184: system messages in plain words too
 
     def test_named_refusals_and_empty_dashboard_field_get_plain_detail(self):

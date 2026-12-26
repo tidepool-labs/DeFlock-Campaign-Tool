@@ -24,6 +24,66 @@ class HostedClickTests(home.HostedDecisions):
             self.assertEqual(draft_import.main(['--project', str(self.live), '--file', str(path), '--apply']), 0)
         return json.loads(output.getvalue())['id']
 
+    def test_sign_in_opens_the_first_ready_letter_unless_home_has_a_warning(self):
+        from campaign_tool.records import approval_queue, console_home
+        from tests.records.test_console_calendar import put, register, tl
+
+        outcomes = self.live / 'run-outputs' / RUN / 'outcomes'
+        put(outcomes / 'timeline.json', tl.build_timeline(register([]), {'items': []}, [], [], [], run_id=RUN))
+        put(outcomes / 'received-items.json', {'schema': 'records-received-item-v1', 'run_id': RUN, 'items': []})
+        approval_queue.reject(self.live, self.pending_id, 'operator', 'fixture')
+        ident = self.import_letter()
+        other = self.import_letter(draft_key='second', agency_id='another-office', request_id='req-2',
+                                   body='Please supply the second set of records.')
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        self.assertEqual(self.public('GET', '/')[0], 403)
+        code, _, task = self.public('GET', '/', token)
+        self.assertEqual(code, 200)
+        self.assertIn('>2 left<', task)
+        self.assertEqual(task.count('>Save and approve</button>'), 1)
+        self.assertNotIn('/review/send', task)
+        # This client sends neither Sec-Fetch-Site nor a referrer. Follow the rendered
+        # links while the letters are still waiting, including a refusal's way back.
+        review = self.public('GET', '/review?id=' + ident, token)[2]
+        error = self.public('GET', '/not-a-page', token)[2]
+        for label, page in (('Home', task), ('All tasks', task), ('Back', review),
+                            ('All drafts', review), ('Back to Home', error)):
+            with self.subTest(link=label):
+                link = re.search(r'<a href="([^"]+)"[^>]*>(?:<svg.*?</svg>)?' + label + r'</a>', page)
+                self.assertIsNotNone(link)
+                code, _, view = self.public('GET', html.unescape(link[1]), token, origin=None)
+                self.assertEqual(code, 200)
+                self.assertTrue('<h1>Home</h1>' in view)
+                self.assertNotIn('>Save and approve</button>', view)
+        code, location, _ = self.public('GET', '/dashboard', token)
+        self.assertEqual(code, 303)
+        self.assertTrue('<h1>Home</h1>' in self.public('GET', location, token, origin=None)[2])
+        with mock.patch.object(console_home, 'render_home', wraps=console_home.render_home) as show:
+            self.assertIn('<h1>Home</h1>', self.public('GET', '/?view=all', token)[2])
+            model = show.call_args.args[0]
+        for change in ({'approval_anchor': 'unavailable'}, {'timeline': {'state': 'unavailable'}},
+                       {'health': {'report': {'checks': [{'check': 'agency_mail', 'state': 'stop'}]}}}):
+            with mock.patch.object(console_home, 'load', return_value=model | change):
+                self.assertIn('<h1>Home</h1>', self.public('GET', '/', token)[2])
+        self.assertEqual(self.lines(), [])
+        waiting = {ident, other}
+        while waiting:
+            self.assertIn('>%d left<' % len(waiting), task)
+            form = re.search(r'<form class="letter-task".*?</form>', task, re.S)[0]
+            item = re.search(r'name="id" value="([^"]+)"', form)[1]
+            waiting.remove(item)
+            body = html.unescape(re.search(r'<textarea[^>]*name="body"[^>]*>\n(.*?)</textarea>', form, re.S)[1])
+            fields = {'id': item, 'body': body, 'expected_revision': '0', 'return': 'review', 'signature': ''}
+            status, location, _ = self.public('POST', '/approvals/edit-click-approve', token, **fields)
+            self.assertEqual((status, location), (303, '/approve?done=' + item))
+            task = self.public('GET', location, token)[2]
+        self.assertNotIn('Save and approve</button>', task)
+        self.assertIn('href="/?view=all">See all tasks</a>', task)
+        self.assertIn('<h1>Home</h1>', self.public('GET', '/', token)[2])
+        self.assertEqual(len(self.lines()), 2)
+
     def test_inline_edit_waits_for_its_own_check_and_never_approves_the_previous_words(self):
         ident = self.import_letter()
         self.make_export()

@@ -214,8 +214,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             text = TITLES.get(code) or REASONS.get(status, "Something went wrong")
         tech = ('<details class="tech"><summary>Technical details</summary><p>Code: %s</p></details>' % esc(code)
                 if code else "")
-        self._send(status, console_layout.shell(text, "<h1>%s</h1><p>%s</p><p><a href=\"/\">Back to Home</a></p>%s" % (
-            esc(text), esc(detail), tech)))
+        self._send(status, console_layout.shell(text, "<h1>%s</h1><p>%s</p><p>%s</p>%s" % (
+            esc(text), esc(detail), console_layout.overview_link("Back to Home"), tech)))
 
     def _stale(self, ident, kept=None):
         """409 for an older page. Offer recovered edits outside any form, never on a newer revision."""
@@ -380,7 +380,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if console_journal.relink(self, sha, supersedes):
             self._send(200, console_layout.shell("Saved", "<h1>Saved</h1><p>You said this message is under the wrong "
                        "request. A later records update may bring it back to you to choose the right one, or turn "
-                       "it down. Nothing has changed yet, and nothing is sent.</p><p><a href=\"/\">Back to Home</a></p>"))
+                       "it down. Nothing has changed yet, and nothing is sent.</p><p>%s</p>" %
+                       console_layout.overview_link("Back to Home")))
 
     def _row(self, ident, *, anew=False):
         """The queue row with what its page says and offers (``letter``); {} for an unknown one. ``anew``: the journal as it is now."""

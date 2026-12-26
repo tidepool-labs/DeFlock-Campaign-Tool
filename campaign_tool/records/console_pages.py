@@ -7,8 +7,8 @@ from collections import namedtuple
 from urllib.parse import urlsplit
 
 from . import (console_automation, console_board, console_calendar, console_documents, console_findings, console_holds,
-               console_home, console_jobs, console_manual_events, console_ocr, console_oversight, console_packets,
-               console_page_approve, console_page_asks, console_page_changes, console_page_comparison,
+               console_home, console_jobs, console_layout, console_manual_events, console_ocr, console_oversight,
+               console_packets, console_page_approve, console_page_asks, console_page_changes, console_page_comparison,
                console_page_coverage, console_page_decisions, console_page_document, console_page_drafts,
                console_page_facts, console_page_findings, console_page_golive, console_page_health, console_page_motion,
                console_page_next_steps, console_page_page, console_page_run, console_page_runs, console_page_stages,
@@ -25,7 +25,7 @@ Page = namedtuple("Page", "path serve takes menu", defaults=(None,))  # menu: it
 
 def _home_instead(handler):
     """The address of a page that left: a saved link or an open form of it."""
-    handler._send(303, "", location="/")
+    handler._send(303, "", location=console_layout.OVERVIEW)
 
 
 PAGES = (

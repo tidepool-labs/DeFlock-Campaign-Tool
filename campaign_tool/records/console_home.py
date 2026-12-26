@@ -61,7 +61,9 @@ HOME_STYLE = """
     min-height:48px;max-width:100%;padding:.45rem .9rem;border-radius:.6rem;background:var(--ink);color:var(--cream);
     font-weight:650;line-height:1.25;text-align:center;overflow-wrap:anywhere;text-decoration:none}
 #decide .approve-all{margin-bottom:.75rem}
-#decide :is(.decision-action,.approve-all):hover{background:#0f3d40}
+#decide :where(.approve-all~.decision-cards,.decision-cards>li+li) .decision-action{
+    background:transparent;color:var(--ink);border:1px solid var(--ink)}
+#decide :is(.decision-action,.approve-all):hover{background:#0f3d40;color:var(--cream)}
 #decide a:focus-visible{outline-offset:2px}
 .agency-cards,.stage-list{display:grid;gap:.5rem;padding:0;margin:.5rem 0;list-style:none}
 .agency-cards a{display:grid;gap:.1rem;padding:.65rem .8rem;border:1px solid var(--line);border-left:5px solid var(--coral);
@@ -699,6 +701,11 @@ def render_in_drafts(model, agency_names):
         esc(head), "".join(items))
 
 
+def _mail_check(model):
+    checks = model.get("health", {}).get("report", {}).get("checks", [])
+    return next((c for c in checks if c.get("check") == "agency_mail"), None)
+
+
 def render_home(model, token):
     from . import console_page_approve
     today = model["now"].date()
@@ -736,8 +743,7 @@ def render_home(model, token):
                if waiting["state"] == "ok" and "received" not in missing else None)
     out = ["<h1>Home</h1>"]
     from . import mail_coverage
-    checks = model.get("health", {}).get("report", {}).get("checks", [])
-    mail = next((c for c in checks if c.get("check") == "agency_mail"), None)
+    mail = _mail_check(model)
     # AGE-3184 live census 12-17 (390 px): "In the last day, 1 email reached What happened more than an hour after it
     # came in" stood red above the status line and pushed "Needs you" off the phone screen. An email off What happened
     # now, or a check that failed, stays on top; a late email already filed, or an old copy of the mail check, is
@@ -912,6 +918,18 @@ def _week_line(entry, numbers):
 
 
 
+def _start_on_letter(handler, model):
+    """Choose the view only. Internal Home links and explicit views still open the overview."""
+    from . import approval_queue, console_page_approve, mail_coverage
+
+    if (handler.path != "/" or handler.server.decisions_dir is None or handler.server.access_keys is None
+            or handler.options["source"].sending or model["approval_anchor"] != approval_anchor_status.OK
+            or unavailable_sources(model) or mail_coverage.needs_you(_mail_check(model))):
+        return False
+    ready = console_page_approve.pending(model["queue"]["rows"], model, model["now"].date())
+    return bool(ready) and ready[0]["kind"] == approval_queue.CORRESPONDENCE
+
+
 def serve(handler):
     options = handler.options
     try:
@@ -919,6 +937,9 @@ def serve(handler):
                      meetings_dir=getattr(handler.server, "meetings_dir", None), source=options.get("source"))
     except ValueError:
         return handler._fail(503)
+    if _start_on_letter(handler, model):
+        from . import console_page_approve
+        return console_page_approve.serve(handler)
     model["findings_configured"] = getattr(handler.server, "analysis_root", None) is not None
     model["redactions_configured"] = getattr(handler.server, "flock_store", None) is not None
     model["site_prs"] = site_prs.read(handler)  # independent of the timeline and queue
