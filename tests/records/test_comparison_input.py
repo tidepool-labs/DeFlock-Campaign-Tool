@@ -94,15 +94,15 @@ class CompileTest(unittest.TestCase):
         rows = c.compare(loaded["agencies"], run_id="syn-run", as_of="2026-04-30")["rows"]
         return {r["field"]: r for r in rows if r["agency_id"] == "alpha"}, loaded["agencies"][0], stdout
 
-    def refused(self, code, mutate=None):
+    def refused(self, code, mutate=None, *, out="in.json"):
         before = snapshot(self.dir)
         if mutate:
             mutate(self.doc)
-        status, stdout, stderr = self.run_cli()
+        status, stdout, stderr = self.run_cli(out=out)
         self.assertEqual((status, stdout), (1, ""))
         self.assertTrue(stderr.startswith("comparison_input_%s" % code), stderr)
         self.assertNotIn(CANARY, stderr)
-        self.assertFalse((self.out_dir / "in.json").exists())
+        self.assertFalse((self.out_dir / out).exists())
         after = snapshot(self.dir)
         after.pop("worksheet.json"), before.pop("worksheet.json", None)
         self.assertEqual(after, before)
@@ -263,6 +263,26 @@ class CompileTest(unittest.TestCase):
         self.assertEqual(self.run_cli(out="first.json")[0], 0)  # worksheet bytes stay unchanged; the store changes underneath it
         self.review("Alpha", [self.f1], "disputed")
         self.refused("citation_not_checked")
+
+    def test_refuses_ambiguous_ids_and_noninteger_pages(self):
+        cases = [("citation_id_conflict", {"source_id": self.f2})]
+        cases += [("citation_page_non_int", {"page": page}) for page in (True, 1.0, "1", None)]
+        for key in ("citations", "counterevidence"):
+            for number, (code, extra) in enumerate(cases):
+                with self.subTest(key=key, extra=extra):
+                    self.put("custodian", **{key: [{"fact_id": self.f1, **extra}]})
+                    stderr = self.refused(code, out=f"refused-{key}-{number}.json")
+                    self.assertEqual(stderr, f"comparison_input_{code} agency=1 field=custodian key={key}\n")
+
+    def test_checked_citation_identity_forms_compile(self):
+        for number, ids in enumerate(({"fact_id": self.f1}, {"source_id": self.f1},
+                                      {"fact_id": self.f1, "source_id": self.f1})):
+            with self.subTest(ids=ids):
+                self.put("custodian", citations=[{**ids, "page": 1}])
+                rows, agency, _ = self.ok(f"identity-{number}.json")
+                self.assertEqual(agency["facts"]["custodian"]["citations"], [{"source_id": self.f1, "locator": "page 1"}])
+                row = rows["custodian"]
+                self.assertEqual((row["status"], row["needs_attorney_review"], row["legal_conclusion"]), ("meets", True, False))
 
     def test_deterministic_private_output_no_overwrite(self):
         self.put("custodian")
