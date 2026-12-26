@@ -10,7 +10,7 @@ import json
 import re
 import sys
 import unittest
-from datetime import timedelta
+from datetime import timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
@@ -28,10 +28,11 @@ UNDER_WAY = ("send it yourself", "from your mail app", "not sent", "did not send
              "Check your Drafts", "no record of it being sent", "1 letter to approve", "All caught up. Nothing needs you")
 
 
-def time_of(minute, *, up=False):
-    """"3:42 PM" of a minute after the tap, as the page names it: ``up`` to the next full minute, else down."""
+def time_of(minute, viewed_at, *, up=False):
+    """Round from the tap, then show the day relative to when the page is viewed."""
     moment = later(minute).replace(microsecond=0)
-    return ls._clock(moment + timedelta(seconds=-moment.second % 60) if up else moment - timedelta(seconds=moment.second), later(0))
+    shown = moment + timedelta(seconds=-moment.second % 60) if up else moment - timedelta(seconds=moment.second)
+    return ls._clock(shown, later(viewed_at))
 
 
 def words(page):
@@ -173,11 +174,20 @@ class Pages(Console):
         return html.unescape(re.search(r'</h1><p role="status">(.*?)</p>', page).group(1))
 
     def test_each_state_says_its_words_and_offers_its_buttons_alone(self):
+        # Start after the export. The send and the deadline straddle Pacific midnight.
+        tomorrow = later(0).astimezone(ls.PACIFIC) + timedelta(days=1)
+        tap = tomorrow.replace(hour=23, minute=24, second=30, microsecond=0).astimezone(timezone.utc)
+
+        def at(minute):
+            return tap + timedelta(minutes=minute)
+
+        self.enterContext(mock.patch.object(letter_world, "later", at))
+        self.enterContext(mock.patch.object(sys.modules[__name__], "later", at))
         for name, mode, word, lines, minute, said, offered, copy in STATES:
             with self.subTest(name):
                 self.switch(word)
                 self.write(*lines, mode=mode)
-                said = said.format(due=time_of(30, up=True), until=time_of(60), sent=time_of(31))
+                said = said.format(due=time_of(30, minute, up=True), until=time_of(60, minute), sent=time_of(31, minute))
                 page = self.page("/review?id=ID", minute)
                 self.assertEqual((self.status(page), buttons(page)), (said, offered))
                 self.assertEqual('id="approved-message"' in page, copy)
