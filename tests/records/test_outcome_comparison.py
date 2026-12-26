@@ -301,7 +301,7 @@ class CPRAComparison(unittest.TestCase):
         as_of = "2030-01-22"
         row = request_row(request, as_of)
         self.assertEqual(row["status"], "unknown")
-        self.assertEqual(row["reason"], "conflicting_extension_evidence")
+        self.assertEqual(row["reason"], "incomplete_or_contradictory_evidence")
         self.assertEqual(row["evidence"], request["citations"])
         for key in ("extension_claimed", "extension_notice_qualified", "extension_notice_on", "extension_days"):
             self.assertEqual(row["observed"][key], request[key])
