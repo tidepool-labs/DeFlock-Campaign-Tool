@@ -46,6 +46,8 @@ import re
 from pathlib import Path
 import time
 
+from .stage_timeout import StageTimeout
+
 EXTRACTED = "EXTRACTED"
 AWAITING_OCR = "AWAITING_OCR"
 CORRUPT = "CORRUPT_DOCUMENT"
@@ -304,6 +306,8 @@ def classify_form(pipeline, subject, *, missing, diagnostics=None):
 
     try:
         form = pipeline._form(subject, pipeline._original(subject))
+    except StageTimeout:
+        raise
     except Exception as error:  # noqa: BLE001 - unresolved declarations or unreadable original
         _hold(pipeline, subject, ERROR_CODE)  # retryable: held after MAX_ATTEMPTS runs
         if diagnostics is not None:
@@ -353,6 +357,8 @@ def extract_one(pipeline, stage, subject, *, form, timeout):
     pipeline.document_budget = timeout
     try:
         result = pipeline.stage_extract(subject, stage)
+    except StageTimeout:
+        raise  # the run accounts for deferral, not an error or hold
     except (ExtractionBindingError, ValueError) as error:
         # Parsed and possibly enrolled, but the installed extraction check refused it.
         # Held, so later runs do not parse and enroll the same document again.
@@ -381,6 +387,25 @@ def extract_one(pipeline, stage, subject, *, form, timeout):
     accept_status, code = accept_status_code(status)
     _hold(pipeline, subject, REFUSED_CODE + ":" + code)
     return NOT_ACCEPTED, form, 0, 0, refusal_detail(code, "accept_status", accept_status)
+
+
+def _after_stage_alarm(pipeline, subject):
+    """Keep a committed result; otherwise abandon only this run's interrupted claim."""
+    from .ledger import stages
+    from .run import OWNER
+
+    row, = pipeline._query("SELECT status FROM stage_state WHERE original_sha256=? AND stage='extract'", (subject,))
+    if row["status"] == "done":
+        # The signal can arrive just after commit, while reading the result for the report.
+        current, = pipeline._query(
+            "SELECT i.id, json_array_length(i.manifest_json, '$.unit_ids') AS units "
+            "FROM extraction_adapter_current c JOIN extraction_adapter_imports i ON i.id=c.import_id "
+            "WHERE c.original_sha256=?", (subject,))
+        return EXTRACTED, current["units"], _pages(pipeline, current["id"])
+    if row["status"] == "in_progress":
+        stages.recover_abandoned_leases(pipeline.root.ledger, owner=OWNER, run_id=pipeline.run_id,
+                                        item_key=f"stage:{subject}:extract", reason="extract_run_budget")
+    return DEFERRED, 0, 0
 
 
 class ManifestWriteError(Exception):
@@ -481,7 +506,8 @@ def run(root, *, run_id, deadline, max_documents=DEFAULT_MAX_DOCUMENTS,
     only: documents classified without a parse (images, unsupported forms, missing
     parsers) and held documents are counted but never use the budget, so they cannot
     starve parseable documents behind them. Parseable documents left unstarted when
-    the budget or ``max_documents`` runs out are coded ``DEFERRED_RUN_BUDGET``.
+    the budget or ``max_documents`` runs out are coded ``DEFERRED_RUN_BUDGET``, as is
+    the unaccepted document interrupted by the stage's own alarm.
     ``native_workbook_policy`` is a ``workbook_policy.NativeWorkbookPolicy`` from
     trusted startup (``load_native_workbook_policy``), else XLSX stays held.
     ``ocr`` (Phase 2, T6) is ``{"tools", "tool_signature", "vision", "page_timeout",
@@ -515,6 +541,7 @@ def run(root, *, run_id, deadline, max_documents=DEFAULT_MAX_DOCUMENTS,
         pipeline.recover()
         subjects = pending_subjects(pipeline)
         stage = None
+        alarm_fired = False
         attempted = unexpected = 0
         try:
             for subject, preserved in subjects:
@@ -530,24 +557,30 @@ def run(root, *, run_id, deadline, max_documents=DEFAULT_MAX_DOCUMENTS,
                         detail = held_refusal_detail(held_key)
                     elif held != ERROR:
                         detail = _issue_detail(alert_codes(held_key))
-                elif remaining < MIN_DOCUMENT_SECONDS:
+                elif alarm_fired or remaining < MIN_DOCUMENT_SECONDS:
                     outcome = DEFERRED
                 else:
-                    form, outcome = classify_form(pipeline, subject, missing=missing, diagnostics=detail)
-                    if outcome is None and attempted >= max_documents:
-                        outcome = DEFERRED
-                    elif outcome is None:
-                        attempted += 1
-                        if stage is None:
-                            stage = pipeline._open_stage_run()
-                        timeout = int(max(1, min(document_timeout, remaining - 5)))
-                        outcome, form, units, pages, detail = extract_one(pipeline, stage, subject,
-                                                                          form=form, timeout=timeout)
-                        unexpected += outcome in (ERROR, NOT_ACCEPTED)
-                        if ocr_enabled and outcome == EXTRACTED:
-                            resolve_ocr_released(pipeline, subject)
-                        new_units += units
-                        new_pages += pages
+                    units = pages = 0
+                    try:
+                        form, outcome = classify_form(pipeline, subject, missing=missing, diagnostics=detail)
+                        if outcome is None and attempted >= max_documents:
+                            outcome = DEFERRED
+                        elif outcome is None:
+                            if stage is None:
+                                stage = pipeline._open_stage_run()
+                            attempted += 1
+                            timeout = int(max(1, min(document_timeout, remaining - 5)))
+                            outcome, form, units, pages, detail = extract_one(pipeline, stage, subject,
+                                                                              form=form, timeout=timeout)
+                            unexpected += outcome in (ERROR, NOT_ACCEPTED)
+                    except StageTimeout:
+                        alarm_fired = True  # the one-shot alarm has fired; admit no more work
+                        detail = {}
+                        outcome, units, pages = _after_stage_alarm(pipeline, subject)
+                    if ocr_enabled and outcome == EXTRACTED:
+                        resolve_ocr_released(pipeline, subject)
+                    new_units += units
+                    new_pages += pages
                 outcomes[outcome] += 1
                 documents.append({"original_sha256": subject, "form": form, "outcome": outcome, **detail})
         finally:

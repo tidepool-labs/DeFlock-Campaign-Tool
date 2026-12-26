@@ -9,6 +9,7 @@ import sqlite3
 import uuid
 from types import MappingProxyType
 
+from ..stage_timeout import StageTimeout
 from . import store
 from .migrations import stages_v001 as migration
 from .migrations import stages_authority_v001 as authority
@@ -426,7 +427,7 @@ def _inputs(states, stage, subject):
     return result
 
 
-def recover_abandoned_leases(database, *, owner, reason="runner_lock_recovered", run_id=None):
+def recover_abandoned_leases(database, *, owner, reason="runner_lock_recovered", run_id=None, item_key=None):
     """Expire every live lease held by ``owner`` and return its stages to pending.
 
     Only a caller that has proven no other process of that owner is alive (for
@@ -436,16 +437,23 @@ def recover_abandoned_leases(database, *, owner, reason="runner_lock_recovered",
     accepted is touched; ``done``, ``inapplicable`` and ``blocked`` stages are
     not leases. When run_id is supplied, recover only leases with a matching
     issued claim and stage state; another run's claims remain untouched.
+    A caller abandoning one item in its own run may give its item key, in
+    which case the matching claim is recovered even if its TTL has elapsed.
     Returns the recovered ``(subject, stage)`` pairs.
     """
     _require(isinstance(owner, str) and owner.strip(), "owner_required")
     if run_id is not None:
         _identity(run_id)
+    _require(item_key is None or run_id is not None, "lease_recovery_run_required")
     recovered = []
     with _transaction(database) as (c, writer):
         now = datetime.now(timezone.utc)
-        rows = c.execute("SELECT item_key,stage,leased_at FROM work_leases WHERE owner=? AND expires_at>?",
-                         (owner, now.isoformat())).fetchall()
+        if item_key is None:
+            rows = c.execute("SELECT item_key,stage,leased_at FROM work_leases WHERE owner=? AND expires_at>?",
+                             (owner, now.isoformat())).fetchall()
+        else:
+            rows = c.execute("SELECT item_key,stage,leased_at FROM work_leases WHERE owner=? AND item_key=?",
+                             (owner, item_key)).fetchall()
         for lease in rows:
             if not lease["item_key"].startswith("stage:"):
                 continue
@@ -696,6 +704,8 @@ def promote(runner, subject, stage, receipt_bytes, *, claim_id=None):
                                           "original": dict(original), "stage": stage, "subject_sha256": subject,
                                           "content_kind": content_kind,
                                           "preservation_evidence": preservation_evidence})
+                except StageTimeout:
+                    raise  # roll back the promotion; do not record a rejected attempt
                 except Exception as exc:
                     raise StageError("domain_validation_failed") from exc
                 _require(verified is True, "domain_validation_failed")
