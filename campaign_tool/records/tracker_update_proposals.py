@@ -6,6 +6,8 @@ Reads the run's CURRENT-REQUEST-REGISTER.json (DF2307-01 ``answer_arrived`` rows
 outcomes/received-items.json and the project's MASTER-REQUEST-TRACKER.csv. Writes a NEW private directory
 holding MASTER-REQUEST-TRACKER.proposed.csv (the tracker with only empty cells filled) and proposals.json
 (per cell: item id, kind, page, quote of at most 200 characters; plus every conflict, never applied).
+If the checker refuses only blank extensions with matching email-part conflicts, OUT instead holds
+only conflicts.json for private manual review. The command still fails; there is no proposed CSV.
 Installing the proposal is an attended custodian step. The live tracker, ledger and stores are never written.
 
 Threat model: OUT's parent directory must be owned by this user and not group/world-writable, so no other
@@ -32,10 +34,13 @@ SCHEMA = "records-tracker-update-proposals-v1"
 RECEIVED_SCHEMA = "records-received-item-v1"
 MAX_RECEIVED = 64 * 1024 * 1024
 CSV_NAME, JSON_NAME = "MASTER-REQUEST-TRACKER.proposed.csv", "proposals.json"
+CONFLICTS_NAME = "conflicts.json"
+MAIL_EXTENSION_CONFLICT = "extension_mail_part_only"
 # register field -> item kinds allowed to propose it (promised_at has its own rule)
 FIELD_KINDS = {"determination_at": ("denial", "records"), "production_at": ("records",), "extension": ("extension",)}
 READ_KINDS = ("response", "extension", "denial", "fee", "records")
 AFFIRMATIVE = ("yes", "true", "14", "14 days", "extended")
+MAIL_PART = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,256}")  # received-items MIME label contract
 
 
 class ProposalError(ValueError):
@@ -85,12 +90,22 @@ def _source(item, kind, page, quote):
     return {"item_id": item["item_id"], "kind": kind, "page": page, "quote": quote[:200]}
 
 
+def _paged_citation(entry):
+    page, quote = entry.get("page"), entry.get("quote")
+    return "part" not in entry and type(page) is int and page > 0 and isinstance(quote, str) and bool(quote.strip())
+
+
 def _candidates(item, row, start, today):
     """-> [(field, value, source)], conflicts for one matched item. Dates only from the item's own record."""
     out, conflicts = [], []
-    basis, kind = item.get("kind_basis") or {}, item["kind"]
+    basis, kind = item.get("kind_basis"), item["kind"]
+    basis = basis if isinstance(basis, dict) else {}
     page, quote = basis.get("page"), basis.get("quote")
-    cited = type(page) is int and page > 0 and isinstance(quote, str) and quote.strip()
+    cited = _paged_citation(basis)
+    part = basis.get("part")
+    if (kind == "extension" and page is None and isinstance(part, str) and MAIL_PART.fullmatch(part)
+            and part.strip() and isinstance(quote, str) and quote.strip()):
+        conflicts.append({"code": MAIL_EXTENSION_CONFLICT, "column": "extension", "item_ids": [item["item_id"]]})
     for field, kinds in FIELD_KINDS.items():
         if kind not in kinds or not cited:
             continue
@@ -111,7 +126,7 @@ def _candidates(item, row, start, today):
         iso = entry.get("date") if isinstance(entry, dict) else None
         if iso is None or entry.get("year_inferred") or entry.get("confidence") != "rule_match" or _day(iso) is None:
             continue
-        if type(entry.get("page")) is int and isinstance(entry.get("quote"), str) and entry["quote"].strip():
+        if _paged_citation(entry):
             stated.setdefault(iso, _source(item, kind, entry["page"], entry["quote"]))
     for iso, source in sorted(stated.items()):
         if start is None or _day(iso) < start:
@@ -210,7 +225,28 @@ def _identity(st):
     return (st.st_dev, st.st_ino)
 
 
-def _publish(out, project, files):
+def _mail_conflict_report(doc, rows, problems):
+    """Only checker refusals fully accounted for by mail-only extensions get a report."""
+    if doc is None:
+        return None
+    accounted = set()
+    for conflict in doc["conflicts"]:
+        if conflict["code"] != MAIL_EXTENSION_CONFLICT:
+            continue
+        number, request_id = conflict["row"], conflict["request_id"]
+        if 2 <= number < len(rows) + 2:
+            row = rows[number - 2]
+            if (row["request_id"] or "").strip() == request_id and not (row["extension"] or "").strip():
+                accounted.add(f"{request_id}:extension_blank")
+    if not accounted or sorted(accounted) != sorted(problems):
+        return None
+    result = {"schema": "records-tracker-update-conflicts-v1", "run_id": doc["run_id"],
+              "private": True, "review_required": True, "applicable": False, "applied": False,
+              "proposals": [], "conflicts": doc["conflicts"]}
+    return (json.dumps(result, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+
+def _publish(out, project, files, *, doc=None):
     """New 0700 directory beside OUT, outside the project; checked before the single rename into place."""
     out = Path(os.path.abspath(out))
     parent = out.parent
@@ -235,6 +271,7 @@ def _publish(out, project, files):
             return False
         return _identity(now) == _identity(held) == ident and stat.S_ISDIR(now.st_mode)
 
+    create_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         try:
             held = os.fstat(pfd)
@@ -250,7 +287,7 @@ def _publish(out, project, files):
         if not same():
             raise ProposalError("output_staging_replaced")
         for fname, data in files:
-            fd = os.open(fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=sfd)
+            fd = os.open(fname, create_flags, 0o600, dir_fd=sfd)
             written.append(fname)
             with os.fdopen(fd, "wb") as handle:
                 handle.write(data)
@@ -264,11 +301,26 @@ def _publish(out, project, files):
             anchored = "/proc/self/fd/%d" % cfd
             if not os.path.exists(anchored):
                 raise ProposalError("output_fd_paths_unavailable")
-            _, problems = tracker_proposal.check_proposal(anchored)
+            checked_rows, problems = tracker_proposal.check_proposal(anchored)
         finally:
             os.close(cfd)
-        if problems:
-            raise ProposalError("checker_problems:%d" % len(problems))
+        refusal = ProposalError("checker_problems:%d" % len(problems)) if problems else None
+        if refusal:
+            report = _mail_conflict_report(doc, checked_rows, problems)
+            if report is None:
+                raise refusal
+            if not same():
+                raise ProposalError("output_staging_replaced")
+            # Discard only our staged proposals before making the private report visible.
+            while written:
+                os.unlink(written[-1], dir_fd=sfd)
+                written.pop()
+            fd = os.open(CONFLICTS_NAME, create_flags, 0o600, dir_fd=sfd)
+            written.append(CONFLICTS_NAME)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(report)
+                handle.flush()
+                os.fsync(handle.fileno())
         if not same():
             raise ProposalError("output_staging_replaced")
         try:
@@ -298,6 +350,8 @@ def _publish(out, project, files):
             except OSError:
                 pass
             raise ProposalError("output_unverified_left_in_place")
+        if refusal:
+            raise refusal  # the report is visible, but the tracker proposal was still refused
     except BaseException as exc:
         if sfd is not None and not published and same():
             for fname in written:
@@ -326,7 +380,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         csv_bytes, json_bytes, doc = build(args.project, args.run_id)
-        _publish(args.out, args.project, ((CSV_NAME, csv_bytes), (JSON_NAME, json_bytes)))
+        _publish(args.out, args.project, ((CSV_NAME, csv_bytes), (JSON_NAME, json_bytes)), doc=doc)
     except ProposalError as exc:
         print("tracker_proposals_" + str(exc), file=sys.stderr)
         return 1
