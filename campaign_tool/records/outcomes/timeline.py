@@ -140,14 +140,25 @@ def _marks(row, today, events, closed):
     elif state == "unknown":
         marks.append({"kind": "unknown", "date": None, "basis": clock.get("basis"),
                       "label": "no usable clock on our records; overdue status unknown"})
-    finished = any(e["type"] in ("production", "denial", "no records") and not e.get("superseded") for e in events)
-    if not finished:
-        promised = sorted({d for e in events if e["type"] in ("promised date", "extension notice")
-                           and not e.get("superseded") for d in e.get("new_dates", [])})
-        passed = [d for d in promised if _day(d) and _day(d) < today]
-        if passed and not [d for d in promised if _day(d) and _day(d) >= today]:
-            marks.append({"kind": "promised_date_passed", "date": passed[-1], "basis": "agency_promised",
-                          "label": OVERDUE_LABEL})
+    finishing = [e for e in events if e["type"] in ("production", "denial", "no records")
+                 and not e.get("superseded")]
+    active_only = None
+    if finishing:
+        # An earlier installment can leave the explicit register promise outstanding,
+        # but it must not revive other past promises.
+        promise = row.get("promised") or {}
+        active = _day(promise.get("date"))
+        if (str(row.get("status", "")).casefold() != "partial" or promise.get("state") != "passed"
+                or not active or any(e["type"] != "production" or not (day := _day(e["date"])) or day >= active
+                                     for e in finishing)):
+            return marks
+        active_only = _iso(active)
+    promised = sorted({d for e in events if e["type"] in ("promised date", "extension notice")
+                       and not e.get("superseded") for d in e.get("new_dates", [])})
+    passed = [d for d in promised if _day(d) and _day(d) < today and (active_only is None or d == active_only)]
+    if passed and not any(_day(d) and _day(d) >= today for d in promised):
+        marks.append({"kind": "promised_date_passed", "date": passed[-1], "basis": "agency_promised",
+                      "label": OVERDUE_LABEL})
     return marks
 
 
