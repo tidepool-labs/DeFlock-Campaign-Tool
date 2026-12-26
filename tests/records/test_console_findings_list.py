@@ -349,7 +349,15 @@ class SourceStates(AnalysisRoot):
             config.parent.mkdir(parents=True)
             config.write_text("{broken")
             self.assertEqual(cf.load_all(root), {"state": "unavailable", "code": "finding_inputs_unavailable"})
-            self.assertIn("finding_inputs_unavailable", get_findings(root)[1])
+            for path, page_body in (("/findings", get_findings(root)[1]), ("/findings/review", get_review(root))):
+                with self.subTest(path=path):
+                    self.assertIn("finding_inputs_unavailable", page_body)
+                    visible = page_body.partition("<h1>")[2].partition("<details")[0]
+                    self.assertIn("We could not read the findings", visible)
+                    self.assertIn("Tell the records owner", visible)
+                    self.assertNotIn("Nothing to review", page_body)
+                    self.assertNotIn("There are no findings yet", page_body)
+                    self.assertNotIn('class="task-primary"', page_body)
 
     def test_no_state_match_is_not_an_unavailable_source(self):
         path = "/findings?state=approved"

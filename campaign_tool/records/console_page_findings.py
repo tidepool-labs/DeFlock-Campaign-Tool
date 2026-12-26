@@ -156,8 +156,7 @@ def render_body(doc, selected_state=None, held=frozenset(), pending_ok=True, nam
                                'the findings folder.</p>') + console_layout.run_details(cf.TECH % (
                                    "<p>%s.</p>" % esc(NOT_CONFIGURED)))
     if doc["state"] != "ok":
-        return "".join(out) + ('<p class="diag" role="status">We could not read the findings, so none are shown. '
-                               'This does not mean there are none.</p>') + console_layout.run_details(cf.TECH % (
+        return "".join(out) + cf.UNAVAILABLE + console_layout.run_details(cf.TECH % (
             "<p>Findings: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"])))
     rows, broken = doc["rows"], doc["broken"]
     # AGE-3184 live census 12-15: an unreadable agency was said three times (a line above the box, the box, and "The

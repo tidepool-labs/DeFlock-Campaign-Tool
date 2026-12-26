@@ -28,6 +28,9 @@ NOTE = ("A computer made the checks on this page. Only your signature, or your r
         "person's review. Your choice is saved here. A later analysis update may use it or turn it down. Nothing is "
         "sent or published.")
 TECH = '<details class="tech"><summary>Technical details</summary>%s</details>'
+UNAVAILABLE = ('<section class="task"><h2>Check incomplete</h2>'
+               '<p role="status">We could not read the findings, so none are shown. This does not mean there are none.</p>'
+               '<p>Tell the records owner that the findings list did not load.</p></section>')
 
 
 def check_root(root, *write_locations):
@@ -268,8 +271,7 @@ def render_body(doc, token, held=frozenset(), names=None):
         return "".join(out) + back + console_layout.run_details(TECH % (
             "<p>Finding review needs configuration: start the console with --analysis-root ROOT.</p>"))
     if doc["state"] != "ok":
-        out.append('<p class="diag" role="status">We could not read the findings, so none are shown. '
-                   'This does not mean there are none.</p>')
+        out.append(UNAVAILABLE)
         return "".join(out) + back + console_layout.run_details(TECH % (
             "<p>Finding review: unavailable (%s). Nothing is listed; this is not an empty list.</p>" % esc(doc["code"])))
     out.append(review_task(doc["rows"], doc["broken"], held, writable=token is not None))
