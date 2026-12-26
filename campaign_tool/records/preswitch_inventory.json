@@ -3,7 +3,7 @@
     "module": "campaign_tool.records.native_extract",
     "qualname": "classify_form",
     "top": "PIL",
-    "fingerprint": "sha256:b20a59fc24b18753",
+    "fingerprint": "sha256:2a20fd3b2bb8fed5",
     "when_missing": "classify_form returns PARSER_MISSING",
     "proof": "tests.records.test_native_extract.OutcomeContractTests.test_images_without_pillow_are_parser_missing_only_when_ocr_is_on"
   },
