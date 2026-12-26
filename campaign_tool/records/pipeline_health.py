@@ -370,22 +370,23 @@ def _coded_document_gaps(result, report, *, snapshot):
 
 
 def _accepted_gaps(path, report):
-    """True when a coded-gap report holds nothing beyond what was counted and accepted before: every counted code
-    of each warning stage is listed and no larger, and those counts cover the stage's failures."""
+    """True when a coded-gap report holds nothing beyond what was counted and accepted before: every ``action``
+    item of any stage, and the adoption gaps, is listed and no larger, and the listed counts of each warning
+    stage cover its failures."""
     try:
         data = _read_json(path)
         if not data or data.get("schema") != ACCEPTED_GAPS_SCHEMA:
             return False
-        for stage in report["stages"]:
-            if stage["status"] == "ok":
-                continue
-            counted = [item for item in report["needs_g"] if item["stage"] == stage["name"]
-                       and (item["severity"] == "action" or item["code"] == "ADOPTION_CODED_GAPS")]
-            if not counted or stage["counts"]["failed"] > sum(item["count"] for item in counted):
+        counted = [item for item in report["needs_g"]
+                   if item["severity"] == "action" or item["code"] == "ADOPTION_CODED_GAPS"]
+        for item in counted:
+            limit = data["accepted"].get(item["code"])
+            if type(limit) is not int or item["count"] > limit:
                 return False
-            for item in counted:
-                limit = data["accepted"].get(item["code"])
-                if type(limit) is not int or item["count"] > limit:
+        for stage in report["stages"]:
+            if stage["status"] != "ok":
+                own = [item["count"] for item in counted if item["stage"] == stage["name"]]
+                if not own or stage["counts"]["failed"] > sum(own):
                     return False
     except (ValueError, OSError, KeyError, TypeError, AttributeError):  # damaged or wrong shape: keep the warning
         return False

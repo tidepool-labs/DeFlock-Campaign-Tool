@@ -8,7 +8,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from campaign_tool.records import pipeline_health as ph, schedule, schedule_snapshot as ss
+from campaign_tool.records import pipeline_health as ph, run_report, schedule, schedule_snapshot as ss
 from tests.records.test_pipeline_health import Base, NOW, REPO, report_for
 from tests import test_records_runtime as rt
 
@@ -197,6 +197,10 @@ class SnapshotTests(Base):
         self.assertEqual(check(), ("ok", "schedule_gaps_accepted"))
         item = self.check(self.assess(schedule_snapshot_path=snapshot, spec=spec), "schedule")
         self.assertEqual(item["reason_code"], "schedule_gaps_accepted")  # assess reads the file in the target folder
+        # The run report schema allows an action on a stage that is ok; it counts like any other.
+        aside = dict(report, needs_g=needs(extra=[("outputs", "OUTPUTS_SYNTHETIC", "action", 1)]))
+        run_report.validate_run_report(aside)
+        self.assertEqual(check(latest=aside), warn)
         for name, needed in (("more mail gaps", needs(adoption=6)), ("more bad documents", needs(corrupt=4)),
                              ("a new code", needs(extra=[("extract", "EXTRACT_DECODER_NEEDED", "action", 1)])),
                              ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:])):
