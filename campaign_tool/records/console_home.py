@@ -922,8 +922,7 @@ def _start_on_letter(handler, model):
     """Choose the view only. Internal Home links and explicit views still open the overview."""
     from . import approval_queue, console_page_approve, mail_coverage
 
-    if (handler.path != "/" or handler.headers.get("Sec-Fetch-Site") == "same-origin"
-            or handler.server.decisions_dir is None or handler.server.access_keys is None
+    if (handler.path != "/" or handler.server.decisions_dir is None or handler.server.access_keys is None
             or handler.options["source"].sending or model["approval_anchor"] != approval_anchor_status.OK
             or unavailable_sources(model) or mail_coverage.needs_you(_mail_check(model))):
         return False

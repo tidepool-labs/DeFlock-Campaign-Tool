@@ -25,7 +25,7 @@ from tests.records.test_console_snapshot import OpenSpy
 from tests.records.test_site_prs import REPO, pr
 
 GET_PATHS = reads.GET_PATHS
-GONE = {"/dashboard": "/"}  # an address of a page that left, and the page that opens instead
+GONE = {"/dashboard": "/?view=all"}  # an address of a page that left, and the page that opens instead
 POST_PATHS = (
     "/approvals/approve", "/approvals/reject", "/approvals/edit", "/approvals/edit-click-approve",
     "/approvals/phone-approve", "/message-links/relink", "/packets/approve", "/packets/reject",
@@ -304,7 +304,8 @@ class Routes(Console):
         for path, instead in GONE.items():
             status, headers, page = self.ask("GET", path)
             self.assertEqual((status, dict(headers)["Location"], page), (303, instead, ""))
-            self.assertIn(instead, GET_PATHS)
+            self.assertIn(console_pages.find(instead).path, GET_PATHS)
+            self.assertEqual(self.ask("GET", instead)[0], 200)
             self.refused(403, "GET", path, host="other.example.test")
             self.refused(403, "GET", path, signed=False)
             for target in (*self.targets().values(), *self.pages):

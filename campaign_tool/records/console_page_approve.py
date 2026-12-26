@@ -262,7 +262,7 @@ def serve(handler):
             # hold:", so G had to work out from the list that there was nothing to approve. The answer comes first.
             body = ('<section class="task"><h2>Nothing to approve</h2>%s</section>' % blocked if blocked else
                     '<p>All caught up. No letters wait for your approval.</p>')
-            overview = '<p><a href="/?view=all">See all tasks</a></p>'
+            overview = '<p>%s</p>' % console_layout.overview_link('See all tasks')
             return handler._send(200, console_layout.shell('Approve', '<h1>Approve</h1>' + note + body + overview + saved,
                                                            active='Approve'))
         index = ids.index(ident) if field == 'id' else 0

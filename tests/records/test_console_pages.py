@@ -32,7 +32,8 @@ class Table(Base):
         for column in (paths, *zip(*menu)):
             self.assertEqual(len(column), len(set(column)))
         links = [path for _, path in (*layout.LINKS, *layout.TASK_LINKS, *menu)]
-        self.assertEqual({*links, *layout.MENU_NAMES, *panel.RETURNS} - set(paths), set())  # no link without its page
+        self.assertEqual({*links, *layout.MENU_NAMES, *panel.RETURNS} - set(paths), {"/?view=all"})
+        self.assertEqual(pages.find("/?view=all").path, "/")  # Home and direct entry share a registered page
 
     def test_what_may_stand_around_an_address(self):
         for path in (*GET_PATHS, "/dashboard"):

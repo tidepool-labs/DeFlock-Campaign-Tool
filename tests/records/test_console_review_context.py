@@ -144,7 +144,7 @@ class ReviewContextTests(Panel):
         page = self.get('/review?id=' + middle['id'])
         for label in ('Next draft', 'Skip for now'):
             self.assertIn(f'<a href="/review?id={last["id"]}">{label}</a>', page)
-        self.assertIn('<a href="/">All drafts</a>', page)
+        self.assertIn('<a href="/?view=all">All drafts</a>', page)
         self.assertNotIn('>Previous draft</a>', self.get('/review?id=' + first['id']))
         # Missing backward navigation or using export order instead of sorted IDs breaks this GET link.
         previous = re.findall(r'<a href="([^"]+)">Previous draft</a>', page)
@@ -163,7 +163,7 @@ class ReviewContextTests(Panel):
                 self.assertIn(f'Draft {position} of 3', links)
                 for label in ('Next draft', 'Skip for now'):
                     self.assertIn(f'<a href="/review?id={following["id"]}">{label}</a>', links)
-                self.assertIn('<a href="/">All drafts</a>', links)
+                self.assertIn('<a href="/?view=all">All drafts</a>', links)
         self.assertEqual((self.live / 'approvals/queue.jsonl').read_bytes(), before)
         aq.reject(self.live, middle['id'], 'operator', 'Deferred by human')
         after = {r['id']: r for r in aq.load_queue(self.live)}
@@ -173,7 +173,7 @@ class ReviewContextTests(Panel):
         self.assertNotRegex(console_review.navigation(unknown, after.values()), r'Draft \d+ of \d+')
         links = console_review.navigation(last, [after[middle['id']], last])
         self.assertIn('Draft 1 of 1', links)
-        self.assertIn('<a href="/">All drafts</a>', links)
+        self.assertIn('<a href="/?view=all">All drafts</a>', links)
         self.assertIn('No other drafts wait for you.', links)
         self.assertNotIn('>Next draft</a>', links)
         self.assertNotIn('>Skip for now</a>', links)

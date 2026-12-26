@@ -746,7 +746,7 @@ def render_link(row, token, payload, refusal=None, *, read_only=False, choice=No
                      # each reference under the exact words its choice shows, so two alike stay told apart
                      + [(label + (" (its request now)" if isinstance(replaces, dict) and pair == _pair(replaces) else ""),
                          "%s (agency %s)" % (pair[1], pair[0])) for pair, label in labels.items()]))
-    out.append('<p><a href="/">Back</a></p>')
+    out.append('<p>%s</p>' % console_layout.overview_link('Back'))
     return console_layout.shell(title, "\n".join(out), active="Approvals", page_style=LINK_STYLE)
 
 
@@ -885,8 +885,8 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         "Revise draft" if revise else "Edit draft")) if editable else ""
     out = [queue_note]
     if inline and remaining is not None:
-        out.append('<div class="letter-progress"><span class="left-count">%d left</span>'
-                   '<a href="/?view=all">All tasks</a></div>' % remaining)
+        out.append('<div class="letter-progress"><span class="left-count">%d left</span>%s</div>' % (
+            remaining, console_layout.overview_link('All tasks')))
     out.append("<h1>%s</h1><p role=\"status\">%s</p>" % (
         esc(title), status if letter.get("words") else saved_status(row, status)) + saved_tech(row))
     if click_available and letter.get("cancel"):
@@ -1200,7 +1200,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
                             "Turn down", back="review"))
     if simple:
         out.append('</details>')
-    out.append('<p><a href="/">Back</a></p>')
+    out.append('<p>%s</p>' % console_layout.overview_link('Back'))
     return console_layout.shell(title, "\n".join(out), active="Approve",
                                 page_style=(EDITOR_STYLE if editable else "") + REVIEW_STYLE + console_page_asks.STYLE +
                                 (CORRESPONDENCE_STYLE if simple else ""))
@@ -1226,12 +1226,13 @@ def navigation(row, rows):
                 previous_url = esc("/review?id=" + urllib.parse.quote(ids[index - 1], safe=""))
                 nav += '<a href="%s">Previous draft</a> · ' % previous_url
         ids.pop(index)
+    all_drafts = console_layout.overview_link('All drafts')
     if not ids:
-        return nav + '<a href="/">All drafts</a> · No other drafts wait for you.</nav>'
+        return nav + all_drafts + ' · No other drafts wait for you.</nav>'
     ident = next((i for i in ids if i > current), ids[0])
     url = esc("/review?id=" + urllib.parse.quote(ident, safe=""))
     leave = '<a href="%s">Skip for now</a> · ' % url if row["status"] == "pending" else ""
-    return nav + '%s<a href="%s">Next draft</a> · <a href="/">All drafts</a></nav>' % (leave, url)
+    return nav + '%s<a href="%s">Next draft</a> · %s</nav>' % (leave, url, all_drafts)
 
 
 def serve(handler):

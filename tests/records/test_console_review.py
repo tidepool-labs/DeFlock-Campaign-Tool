@@ -45,7 +45,7 @@ class ReviewTests(ServerCase):
         self.assertEqual(unescape(payload).encode(), aq.approval_payload(self.project, self.draft_row["id"]))
         for text in ("clerk@example.test", "<dt>From</dt><dd>Your Drafts mailbox", "Synthetic subject", "<dd>It answers their last email</dd>",
                      "Attachments</dt><dd>None", "[EDIT ME] placeholder left", "Lines 2, 3:",
-                     "&lt;why&gt;&amp;", "&lt;limit&gt;", "Not changed since it was written.", 'href="/">Back'):
+                     "&lt;why&gt;&amp;", "&lt;limit&gt;", "Not changed since it was written.", 'href="/?view=all">Back'):
             self.assertIn(text, page)
         self.assertNotIn("<script>", page)
         self.assertEqual(page.count('name="return" value="review"'), 2)
@@ -323,7 +323,7 @@ class ReviewTests(ServerCase):
         # to reword.
         own = re.sub(r"<dt>Subject</dt><dd>.*?</dd>", "", own)
         self.assertEqual(banned_words(own), [])
-        for text in (" of 2</p>", ">Skip for now</a>", ">Next draft</a>", '<a href="/">All drafts</a>',
+        for text in (" of 2</p>", ">Skip for now</a>", ">Next draft</a>", '<a href="/?view=all">All drafts</a>',
                      "<dt>From</dt><dd>Your Drafts mailbox&#x27;s address</dd>",
                      "Changed once. Last change by Deflock owner agent on ",
                      "<li><strong>Added:</strong> Edited &lt;b&gt;&amp;</li>",

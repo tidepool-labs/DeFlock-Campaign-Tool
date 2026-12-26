@@ -13,9 +13,9 @@ class RetiredDashboard(ServerCase):
 
     def test_a_saved_link_opens_home(self):
         status, headers, page = self.get("/dashboard?id=x")
-        self.assertEqual((status, headers["location"], page), (303, "/", ""))
+        self.assertEqual((status, headers["location"], page), (303, "/?view=all", ""))
         self.assertEqual(self.get("/dashboard/")[0], 404)
-        self.assertIn('<a href="/">Back to Home</a></p>', self.get("/nope")[2])
+        self.assertIn('<a href="/?view=all">Back to Home</a></p>', self.get("/nope")[2])
 
     def test_an_open_form_of_it_is_saved_and_ends_at_home(self):
         ident = self.draft_row["id"]
@@ -30,4 +30,4 @@ class RetiredDashboard(ServerCase):
                 status, headers, _ = self.http.post(route, {**form, "csrf_token": self.tok, **fields})
                 self.assertEqual((status, headers["location"]), (303, "/dashboard"))
                 self.assertEqual(self.server.saved(), [(action, ident, 0, "operator-1", value)])
-                self.assertEqual(self.get(headers["location"])[1]["location"], "/")
+                self.assertEqual(self.get(headers["location"])[1]["location"], "/?view=all")

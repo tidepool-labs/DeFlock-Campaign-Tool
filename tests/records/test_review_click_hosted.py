@@ -43,8 +43,23 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(code, 200)
         self.assertIn('>2 left<', task)
         self.assertEqual(task.count('>Save and approve</button>'), 1)
-        self.assertIn('href="/?view=all"', task)
         self.assertNotIn('/review/send', task)
+        # This client sends neither Sec-Fetch-Site nor a referrer. Follow the rendered
+        # links while the letters are still waiting, including a refusal's way back.
+        review = self.public('GET', '/review?id=' + ident, token)[2]
+        error = self.public('GET', '/not-a-page', token)[2]
+        for label, page in (('Home', task), ('All tasks', task), ('Back', review),
+                            ('All drafts', review), ('Back to Home', error)):
+            with self.subTest(link=label):
+                link = re.search(r'<a href="([^"]+)"[^>]*>(?:<svg.*?</svg>)?' + label + r'</a>', page)
+                self.assertIsNotNone(link)
+                code, _, view = self.public('GET', html.unescape(link[1]), token, origin=None)
+                self.assertEqual(code, 200)
+                self.assertTrue('<h1>Home</h1>' in view)
+                self.assertNotIn('>Save and approve</button>', view)
+        code, location, _ = self.public('GET', '/dashboard', token)
+        self.assertEqual(code, 303)
+        self.assertTrue('<h1>Home</h1>' in self.public('GET', location, token, origin=None)[2])
         with mock.patch.object(console_home, 'render_home', wraps=console_home.render_home) as show:
             self.assertIn('<h1>Home</h1>', self.public('GET', '/?view=all', token)[2])
             model = show.call_args.args[0]

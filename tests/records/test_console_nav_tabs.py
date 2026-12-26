@@ -24,11 +24,12 @@ class NavigationTabs(ServerCase):
         primary, more = tabs.split('<details class="more">', 1)
         # Home has the same bar as every other page: Home, Agencies, Approve, Findings, then System.
         self.assertEqual(re.findall(r'<a href="([^"]+)"[^>]*>(?:<svg.*?</svg>)?([^<]+)</a>', primary),
-                         [('/', 'Home'), ('/board', 'Agencies'), ('/approve', 'Approve'), ('/findings', 'Findings')])
+                         [('/?view=all', 'Home'), ('/board', 'Agencies'), ('/approve', 'Approve'),
+                          ('/findings', 'Findings')])
         self.assertIn('System</summary>', more)
         self.assertIn('<a href="/timeline">What happened</a>', more)
         self.assertIn('/settings', Markup(more).links)
-        self.assertEqual(Markup(tabs).current, ['/'])
+        self.assertEqual(Markup(tabs).current, ['/?view=all'])
         self.assertNotIn('/send', Markup(tabs).links)
         for text in ('of 22', 'Go-live', 'Pipeline progress', 'golive-status', '>Health</a>', '>Data age</a>'):
             self.assertNotIn(text, html)
