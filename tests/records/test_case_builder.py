@@ -8,6 +8,7 @@ import unittest
 
 from campaign_tool.records import case_builder as cb, followup_drafter as fd
 from campaign_tool.records import followup_findings as ff, followup_route as fr, followup_state as fs, playbook as pb
+from campaign_tool.records.outcomes import register, timeline
 
 DAY = "2026-11-06"
 
@@ -29,9 +30,9 @@ def items(*asks):
 
 
 class CaseTests(unittest.TestCase):
-    def chain(self, req, data, queue=(), **kwargs):
-        state = fs.classify(req, data["asks"], DAY)
-        route = fr.route(state, {}, queue, DAY, items=data)
+    def chain(self, req, data, queue=(), *, as_of=DAY, **kwargs):
+        state = fs.classify(req, data["asks"], as_of)
+        route = fr.route(state, {}, queue, as_of, items=data)
         before = copy.deepcopy((route, req, data, kwargs))
         case = cb.build(route, req, data, **kwargs)
         self.assertEqual((route, req, data, kwargs), before)
@@ -39,6 +40,41 @@ class CaseTests(unittest.TestCase):
         self.assertFalse(out["sent"])
         self.assertTrue(out["review_required"])
         return route, case, out
+
+    def test_register_extension_limit_is_not_a_reply_date(self):
+        ledger = {table: [] for table in register.correspondence.TABLES}
+        ledger["agencies"] = [{"id": "alpha-pd", "name": "Alpha PD"}]
+        ledger["requests"] = [dict(id="r1", agency_id="alpha-pd", external_ref="OLD-1",
+                                   submitted_at="2030-01-03", status="open")]
+        tracker = dict(agency="Alpha PD", request_id="OLD-1", asked="Audit logs", extension="yes",
+                       source={"row": 2}, received_at="2030-01-04")
+        identity = dict(agency_id="alpha-pd", request_id="r1")
+        denial = dict(identity, kind="denial", item_id="i1", received_at="2030-01-12T16:00:00Z")
+        extension = dict(identity, kind="extension", item_id="i2", received_at="2030-01-15T16:00:00Z")
+        sent = [dict(identity, state="sent", sent_at=day) for day in ("2030-01-03", "2030-01-05")]
+        correction = [dict(identity, type="denial", event_id="m1", date="2030-01-26"),
+                      dict(identity, type="denial", event_id="m2", date="2030-01-14", corrects="m1")]
+        for label, received, determination, manual, expected in (
+                ("before limit", [denial], "2030-01-09", [], "2030-01-12"),
+                ("after limit", [denial], "2030-01-09", [], "2030-01-12"),
+                ("notice only", [], None, [], None),
+                ("dated extension", [denial, extension], None, [], "2030-01-15"),
+                ("dated determination", [], "2030-01-09", [], "2030-01-09"),
+                ("corrected denial", [denial], None, correction, "2030-01-14")):
+            with self.subTest(label=label):
+                as_of = "2030-01-27" if label == "before limit" else "2030-01-29"
+                reg = register.build_register(ledger, [dict(tracker, determination_at=determination)], as_of=as_of)
+                req = timeline.build_timeline(reg, {"items": received}, [], sent, manual, run_id="r1")["requests"][0]
+                notice = next(e for e in req["events"] if e["type"] == "extension notice"
+                              and e["source"]["kind"] == "register")
+                self.assertEqual(notice["date"], "2030-01-28")
+                self.assertIn("no notice date held", notice["summary"])
+                route, case, draft = self.chain(req, items(ask(1, "Audit logs", "withheld")), as_of=as_of)
+                self.assertEqual(route["pattern"], "blanket_denial")
+                self.assertEqual(case["request_date"], "2030-01-03")
+                self.assertEqual(case.get("response_date"), expected)
+                when = f" of {expected}" if expected else ""
+                self.assertIn(f"Thank you for your response{when} to request OLD-1, dated 2030-01-03.", draft["body"])
 
     def questions_once(self, out, patterns, slots=None):
         letter = out["body"].split(fd.NOTES_RULE)[0]
