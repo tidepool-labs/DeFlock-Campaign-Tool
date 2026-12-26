@@ -330,13 +330,34 @@ class FlockReviewVerifyTest(unittest.TestCase):
         cfg["review"]["report_denylist"] = ["document 1"]
         candidate.write_text(json.dumps(cfg))
         edit = [str(engine / "tools/flock_review.py"), "set-report-input", str(config), "config", str(candidate)]
+        review_script = Path(edit[0])
+        review_source = review_script.read_text()
+        lock = p["out"] / ".review/LOCK"
+        lock.write_bytes(b"abandoned\n")
+        os.utime(lock, (1, 1))
+        recovery_hook = ("_rename = os.rename\ndef during_recovery(src, dst):\n"
+                         "    if src.name == 'LOCK':\n"
+                         "        edit = subprocess.run([sys.executable, '-B', *%r], capture_output=True, text=True)\n"
+                         "        if edit.returncode != 1 or not edit.stdout.startswith('locked: '):\n"
+                         "            raise Fail('input edit entered during stale lock recovery')\n"
+                         "        print('recovery edit refused')\n"
+                         "    return _rename(src, dst)\n"
+                         "if sys.argv[1] == 'run': os.rename = during_recovery\n") % edit
+        review_script.write_text(review_source.replace(main, recovery_hook + main))
         hook = ("import subprocess\n_require = require_review_inputs\n_checks = 0\n"
                 "def require_review_inputs(*args):\n    global _checks\n    _require(*args)\n    _checks += 1\n"
                 "    if _checks == 2:\n        edit = subprocess.run([sys.executable, '-B', *%r], capture_output=True, text=True)\n"
                 "        if edit.returncode != 1 or not edit.stdout.startswith('locked: '):\n            raise Fail('concurrent edit was not refused')\n"
                 "        print('concurrent edit refused')\n") % edit
         script.write_text(source.replace(main, hook + main))
-        self.assertEqual(tool("run", config, full=True)[0], 0)
+        try:
+            code, out = tool("run", config, full=True)
+        finally:
+            review_script.write_text(review_source)
+        self.assertEqual(code, 0, out)
+        self.assertIn("recovery edit refused\nlock: stale", out)
+        self.assertEqual([item.read_bytes() for item in lock.parent.glob("stale-LOCK-*")], [b"abandoned\n"])
+        self.assertFalse(lock.exists())
         self.assertIn("concurrent edit refused", (p["out"] / ".review/logs/report.log").read_text())
         self.assertEqual(config.read_bytes(), original)
         self.assertTrue(all((report / name).is_file() for name in made))

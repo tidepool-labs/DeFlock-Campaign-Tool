@@ -6,7 +6,7 @@ Runs the private method scripts and F1/F3 tools, skipping stages whose inputs ar
 wrote the input states its provider/model). Never runs a model, never deletes (old outputs move to <out>/.review/superseded), no network.
 status ends a stale/waiting/failed/pending line with (<reason>): the changed fingerprint part or output relpath, the wait reason, rc or need.
 Prints stage ids, statuses, rc, paths and warnings. Exit 0 done, 1 failed/validation/lock/IO, 2 usage, 3 waiting. done is not review or release."""
-import argparse, contextlib, datetime, hashlib, importlib.util, json, os, re, socket, stat, subprocess, sys, tempfile, time
+import argparse, contextlib, datetime, fcntl, hashlib, importlib.util, json, os, re, socket, stat, subprocess, sys, tempfile, time
 from functools import cache
 from pathlib import Path
 
@@ -364,6 +364,15 @@ def lock_state(c):  # read-only -> ("none"|"held"|"stale", detail); stale only w
 def locked(c, body):
     lock = c["out"] / ".review" / "LOCK"
     lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # LOCK is renamed during recovery; serialize on the stable review directory instead.
+    fd = os.open(lock.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: raise Fail("locked: %s" % lock) from None
+        return with_lock_marker(c, lock, body)
+    finally: os.close(fd)
+
+def with_lock_marker(c, lock, body):
     for retry in (True, False):  # a provably dead same-host LOCK is moved aside (never deleted) and the open retried once
         with contextlib.suppress(FileExistsError):
             with os.fdopen(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle: handle.write("%d %s\n" % (os.getpid(), socket.gethostname()))
