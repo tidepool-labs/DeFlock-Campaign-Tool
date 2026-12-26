@@ -252,6 +252,33 @@ class ServedExport(Panel):
             self.assertIn(name, self.get("/"))
         self.assertIn("export_pin_failed", err.getvalue())
 
+    def test_fallback_and_historical_pins_hold_the_export_directory_lock(self):
+        import fcntl
+
+        name = self.make_export()
+        pinner = console_snapshot.Pinner(str(self.root))
+        self.assertEqual(pinner.pin().name, name)
+        fd = os.open(self.root / "exports" / name, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            (self.root / "current").unlink()
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(pinner.pin().name, name)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            historical = pinner.historical(name)
+            copy = historical._replace(ask_digest=None)
+            del historical
+            self.make_export(RUN2)
+            self.assertEqual(pinner.pin().run_id, RUN2)
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            del copy
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+
     def test_a_tampered_export_file_fails_the_hash_check(self):
         name = self.make_export()
         unlock(self.root)

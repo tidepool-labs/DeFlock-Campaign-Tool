@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import io
 import json
@@ -192,6 +193,39 @@ class ConsoleExportTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertTrue(second.endswith("-second_run"))
         self.assertTrue((self.dest / first / "EXPORT.json").is_file())
+
+    def test_retention_preview_keeps_current_newest_referenced_and_busy(self):
+        exports = self.dest / "exports"
+        exports.mkdir(mode=0o700)
+        names = [f"20261225T2000{i:02d}Z-{RUN}" for i in range(34)]
+        for name in names:
+            child = exports / name
+            child.mkdir(mode=0o700)
+            manifest = child / console_export.MANIFEST
+            manifest.write_text("{}")
+            manifest.chmod(0o400)
+            child.chmod(0o500)
+        (self.dest / "current").symlink_to(f"exports/{names[0]}")
+        keep = self.tmp / "keep"
+        keep.write_text(names[1] + "\n")
+        busy = os.open(exports / names[2], os.O_RDONLY | os.O_DIRECTORY)
+        before = tree_state(self.dest)
+        try:
+            fcntl.flock(busy, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            result = self.cli("console-import", "--out", str(self.dest), "--retention-preview", str(keep))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), dict(state="PREVIEW_ONLY", current=names[0],
+                                                            kept=names[:2] + names[4:], busy=[names[2]],
+                                                            possible=[names[3]]))
+        finally:
+            os.close(busy)
+        self.assertEqual(tree_state(self.dest), before)
+
+        with mock.patch.object(console_export.os, "readlink",
+                               side_effect=[f"exports/{names[0]}", f"exports/{names[-1]}"]):
+            with self.assertRaisesRegex(console_export.ExportError, "RETENTION_CURRENT_MOVED"):
+                console_export.retention_preview(str(self.dest), [names[1]])
+        self.assertEqual(tree_state(self.dest), before)
 
     def test_dir_through_symlink_or_loose_mode_refused(self):
         link = self.tmp / "link"

@@ -10,6 +10,7 @@ views those readers computed on the live project inside the container.
 """
 import argparse
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -609,12 +611,78 @@ def install(out, handle):
     return name
 
 
+def retention_preview(out, retained):
+    """List possible old exports; never mutate the tree or authorize deletion."""
+    _check_dir(out)
+    retained = set(retained)
+    _need(all(NAME.fullmatch(name) for name in retained), "RETENTION_KEEP_LIST_INVALID")
+    with ExitStack() as stack:
+        def directory(parent, name):
+            fd = _open_dir(parent, name)
+            if fd is None:
+                raise ExportError("RETENTION_DIRECTORY_MISSING")
+            stack.callback(os.close, fd)
+            return fd
+
+        root = directory(None, out)
+        exports = directory(root, "exports")
+        target = os.readlink("current", dir_fd=root)
+        prefix, _, current = target.partition("/")
+        _need(prefix == "exports" and NAME.fullmatch(current), "RETENTION_CURRENT_INVALID")
+
+        def sealed(info):
+            return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                    and stat.S_IMODE(info.st_mode) == 0o500)
+
+        entries = {}
+        for name in os.listdir(exports):
+            if NAME.fullmatch(name):
+                info = os.stat(name, dir_fd=exports, follow_symlinks=False)
+                if sealed(info):
+                    entries[name] = info
+        _need(current in entries, "RETENTION_CURRENT_INVALID")
+        keep = set(sorted(entries, reverse=True)[:30]) | retained | {current}
+        possible, busy = [], []
+        for name in sorted(entries.keys() - keep):
+            fd = _open_dir(exports, name)
+            if fd is None:
+                raise ExportError("RETENTION_EXPORT_MOVED")
+            try:
+                info = os.fstat(fd)
+                _need(sealed(info) and os.path.samestat(entries[name], info), "RETENTION_EXPORT_MOVED")
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    busy.append(name)
+                    continue
+                manifest = os.stat(MANIFEST, dir_fd=fd, follow_symlinks=False)
+                _need(stat.S_ISREG(manifest.st_mode) and manifest.st_uid == os.geteuid()
+                      and stat.S_IMODE(manifest.st_mode) == 0o400, "RETENTION_MANIFEST_INVALID")
+                possible.append(name)
+            finally:
+                os.close(fd)
+        _need(os.readlink("current", dir_fd=root) == target, "RETENTION_CURRENT_MOVED")
+        _need(all(os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False))
+                  for fd, name, parent in ((root, out, None), (exports, "exports", root))),
+              "RETENTION_DIRECTORY_MOVED")
+        return dict(state="PREVIEW_ONLY", current=current, kept=sorted(keep & entries.keys()),
+                    busy=busy, possible=possible)
+
+
 def import_main(argv=None):
     parser = argparse.ArgumentParser(prog="records console-import", description=__doc__)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--from-tar", required=True, metavar="FILE|-")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--from-tar", metavar="FILE|-")
+    mode.add_argument("--retention-preview", metavar="KEEP_LIST",
+                      help="list possible old exports; KEEP_LIST names explicitly referenced exports, one per line")
     args = parser.parse_args(argv)
     try:
+        if args.retention_preview is not None:
+            with open(args.retention_preview, encoding="utf-8") as keep:
+                result = retention_preview(args.out, keep.read().splitlines())
+            print(json.dumps(result, sort_keys=True))
+            return 0
         if args.from_tar == "-":
             name = install(args.out, sys.stdin.buffer)
         else:

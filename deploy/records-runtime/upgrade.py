@@ -8,14 +8,28 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import sys
 
 # Support python -I -B; load only this checkout's provisioned code.
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1])]
-from upgrade_files import NAMES, Pair, exclusion, identity, need, plain_dir, put, stamp, verified_json
+from upgrade_files import NAMES, Pair, exclusion, identity, need, plain_dir, put, read, stamp, verified_json
 import upgrade_host as host
 from campaign_tool.records import writer_lease
+
+
+ENGINE_NAME = re.compile(r'source-[0-9a-f]{40}')
+UNDO_NAME = re.compile(r'upgrade-\d{8}T\d{12}Z')
+
+
+def engine_source(wrapper):
+    source = Path(host.setting(wrapper, 'ENGINE_DIR'))
+    head = host.setting(wrapper, 'RELEASE_COMMIT')
+    need(re.fullmatch(r'[0-9a-f]{40}', head) and source.name == 'source-' + head,
+         'RETENTION_ENGINE_PIN')
+    plain_dir(source)
+    return source
 
 
 class Upgrade:
@@ -74,6 +88,52 @@ class Upgrade:
         new = self.pair.capture(self.pair.candidate, 'candidate')
         engine_sha256 = self.sources(base, new, held)
         return self.observe(self.old, 'old'), engine_sha256
+
+    def retention_preview(self, retained):
+        """Read the serving wrapper and two newest undo preimages; never remove a copy."""
+        retained = set(retained)
+        need(all(ENGINE_NAME.fullmatch(name) for name in retained), 'RETENTION_KEEP_LIST_INVALID')
+        live = self.pair.capture(self.pair.live, 'candidate')
+        serving = engine_source(live[NAMES[0]][0])
+        need(serving.name == 'source-' + self.new, 'RETENTION_ENGINE_PIN')
+
+        def recent():
+            return sorted((p for p in self.backups.iterdir() if UNDO_NAME.fullmatch(p.name)), reverse=True)[:2]
+
+        backups = recent()
+        need(len(backups) == 2, 'RETENTION_UNDO_MISSING')
+        undo = []
+        preimages = {}
+        for folder in backups:
+            plain_dir(folder)
+            receipt = folder / 'manifest.json'
+            runner = folder / NAMES[0]
+            preimages.update((path, identity(path)) for path in (receipt, runner))
+            manifest = json.loads(read(receipt)[0])
+            need(isinstance(manifest, dict) and set(manifest) == {'profile', 'state'}
+                 and isinstance(manifest['state'], dict) and isinstance(manifest['profile'], str)
+                 and re.fullmatch(r'[0-9a-f]{64}', manifest['profile']), 'RETENTION_UNDO_INVALID')
+            if not undo:
+                need(manifest['profile'] == self.profile_pin, 'RETENTION_UNDO_PROFILE')
+                wrapper = self.pair.capture(self.pair.flat(folder), 'old')[NAMES[0]][0]
+            else:
+                wrapper = read(runner)[0]
+            source = engine_source(wrapper)
+            need(source.parent == serving.parent, 'RETENTION_ENGINE_ROOT')
+            undo.append(source.name)
+        need(undo[0] == 'source-' + self.old, 'RETENTION_UNDO_PIN')
+        keep = retained | {serving.name, *undo}
+        entries = set()
+        for path in serving.parent.iterdir():
+            if ENGINE_NAME.fullmatch(path.name):
+                info = path.lstat()
+                if stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid():
+                    entries.add(path.name)
+        need(recent() == backups and all(identity(path) == before for path, before in preimages.items())
+             and self.pair.capture(self.pair.live, 'candidate') == live,
+             'RETENTION_ENGINE_MOVED')
+        return {'state': 'PREVIEW_ONLY', 'serving': serving.name, 'undo': undo,
+                'kept': sorted(keep & entries), 'possible': sorted(entries - keep)}
 
     def install(self, attended, rehearsal):
         # Expensive image qualification before and again inside the quiet window;
@@ -143,6 +203,7 @@ def main(argv=None):
     i = sub.add_parser('install'); i.add_argument('--attended', type=Path, required=True)
     i.add_argument('--rehearsal', type=Path, required=True)
     u = sub.add_parser('undo'); u.add_argument('backup_name'); u.add_argument('manifest_sha256')
+    r = sub.add_parser('retention-preview'); r.add_argument('keep_list', type=Path)
     args = p.parse_args(argv)
     os.umask(0o077)
     def stop(_sig, _frame):
@@ -156,6 +217,8 @@ def main(argv=None):
             op.check(); result = {'state': 'PRECHECK_ONLY', 'head': op.new}
         elif args.command == 'install':
             result = op.install(args.attended, args.rehearsal)
+        elif args.command == 'retention-preview':
+            result = op.retention_preview(args.keep_list.read_text(encoding='utf-8').splitlines())
         else:
             result = op.undo(args.backup_name, args.manifest_sha256)
     except Exception as exc:
