@@ -647,8 +647,38 @@ class Boards(unittest.TestCase):
         self.assertNotIn("Private body sentinel", page)
         self.assertNotIn("<form", page)
         self.assertLess(page.index("Review and approve"), page.index("<h2>Requests</h2>"))
-        self.assertEqual(len(re.findall(r"<details id=\"request-\d\"><summary>Request ", page)), 2)
+        self.assertLess(page.rindex("What happened, oldest first"), page.index('class="agency-links"'))
+        self.assertIn('href="/next-steps">All next steps</a>', page)
+        self.assertEqual(re.findall(r'<details id="request-(\d+)"( open)?><summary>Request ', page),
+                         [('1', ''), ('2', ' open')])
         self.assertNotIn("Request R-2", page.split("<details id=\"request-1\"><summary>Request ", 1)[0])
+        for query in ("&request=", "&request=R-2&request=R-1", "&request=R-1&request=R-2"):
+            with self.subTest(query=query):
+                status, page = served_agency(self.project, "alpha-pd", query)
+                self.assertEqual(status, 200)
+                self.assertNotRegex(page, r'<details id="request-\d+" open>')
+
+    def test_automatic_history_requires_one_request_and_respects_an_explicit_link(self):
+        model = self.model()
+        model["agency_draft"] = {"id": "a" * 64, "request": "R-2", "description": "A letter is ready."}
+
+        def opened(reference=None):
+            body = cb.render_agency(model, "alpha-pd", request=reference)
+            return re.findall(r'<details id="request-(\d+)" open>', body)
+
+        self.assertEqual(opened("R-1"), ["1"])
+        self.assertEqual(opened("missing"), [])
+        # An office can have a tracker and a ledger reference for the same request.
+        rows = [r for r in cb._requests(model) if r["agency_key"] == "alpha-pd"]
+        rows[1]["ledger_request_id"] = "case-two"
+        model["agency_draft"]["request"] = "case-two"
+        self.assertEqual(opened(), ["2"])
+        rows[0]["ledger_request_id"] = "case-two"
+        self.assertEqual(opened(), [])
+        self.assertEqual(opened("case-two"), [])
+        self.assertNotIn("Next for you · Request", cb.render_agency(model, "alpha-pd"))
+        model["agency_draft"]["request"] = None
+        self.assertEqual(opened(), [])
 
     def test_the_team_step_reads_the_same_on_the_agency_page_and_the_agencies_list(self):
         # AGE-3184 census 12-16: the agency page said "Next for the coordinator / Prepare a follow-up with sources for
@@ -1488,12 +1518,12 @@ class _FixedNow(cb.datetime):
         return cls(TODAY.year, TODAY.month, TODAY.day, 12, tzinfo=tz)
 
 
-def served_agency(project, agency):
+def served_agency(project, agency, query=""):
     server = serve_export(project, RUN, actor="op", system=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
-            conn.request("GET", "/agency?agency=" + urllib.parse.quote(agency, safe=""))
+            conn.request("GET", "/agency?agency=" + urllib.parse.quote(agency, safe="") + query)
             r = conn.getresponse()
             return r.status, r.read().decode()
     finally:
@@ -1591,7 +1621,12 @@ class FactsAndPolicy(unittest.TestCase):
         self.assertEqual(self.section(), self.golden("alpha-pd", "could not be loaded", "could not be loaded"))
 
     def test_agency_bytes_unchanged_outside_summary(self):
-        digests = {"alpha-pd": "ccb4c5999c2b950c6b3fd8e26f6f574458602ab84115bfc8c97c103108dc0139", TRACKER: "51b75e1706e58fbabc2e2b6daa7b0e8be6889d70c1f7b8912eba34e16cbdf9d2"}  # pragma: allowlist secret -- SHA-256 of synthetic task pages outside the summary and tab shell (re-pinned for AGE-3184: the computer-reading caveat left the empty Refusals and Retention sections, and an open request no longer repeats its title's stage or "Sent date not known."; a hand-added event reads "From a note added by G", not "From added by hand by G"; a draft event reads "Draft not decided at the last update: <kind>"; the bottom box reads "About this data", not "Run details and caveats"; that box says the due-date limit in words and folds the run, code legend and agency reference under Technical details; each request's three checking boxes are one Technical details box after its events, same lines; a past-due request says its days, "16 days past due" with the route's today fixed at TODAY, not "Past due on our records"; a step on record for G with nothing to approve reads "Nothing to approve now. The request below may show an older step, so check the draft history first.", not "A draft appears in the timeline. Check its latest status first.")
+        # The related links now follow request history. Stripping the nav leaves its newline there too.
+        digests = {
+            "alpha-pd": "75d69f4e7caa5da0a0de4e8c108f7b5bc2ce486e1e3361cfd9f4c51a50cc170d",  # pragma: allowlist secret -- synthetic page SHA-256
+            TRACKER: "fd5aac2e6387c5288e5cafaccab9633019d49f42cb48bd30f273192e6e0bdd2f",  # pragma: allowlist secret -- synthetic page SHA-256
+        }
+
         for agency, digest in digests.items():
             with mock.patch.object(cb, "datetime", _FixedNow):
                 _, body = served_agency(self.project, agency)
