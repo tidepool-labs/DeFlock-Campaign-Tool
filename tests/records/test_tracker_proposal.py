@@ -175,6 +175,47 @@ class TrackerProposalProducerTests(unittest.TestCase):
         self.assertEqual(doc["conflicts"], [])
         self.assertEqual(oct(os.stat(self.dest).st_mode & 0o777), "0o700")
 
+    def test_extension_mail_part_is_reported_but_never_fills_a_cell(self):
+        names = ["request_id", "agency", "extension", "promised_at"]
+        tracker = [["26-4", "Agency", "", ""]]
+        request = {"request_id": "26-4", "agency": "Agency", "agency_key": "ag1", "ledger_request_id": "L-4",
+                   "request_date": "2026-11-01", "sources": [{"row": 2}],
+                   "answer_arrived": {"state": "arrived_unrecorded", "occurrence_ids": ["o4"]}}
+        register = {"as_of": "2026-11-20", "requests": [request]}
+        date = {"date": "2026-11-30", "confidence": "rule_match", "year_inferred": False}
+        quote = "Extension; response by November 30. Contact records@example.invalid."
+        mail = {"page": None, "part": "1", "quote": quote}
+        conflict = {"code": "extension_mail_part_only", "column": "extension", "request_id": "26-4",
+                    "row": 2, "item_ids": ["i4-extension"]}
+
+        def derive(citation, **overrides):
+            reply = item(4, "extension", deadlines=[{**date, **citation}])
+            reply.update(kind_basis=citation, **overrides)
+            return up.derive(register, {"items": [reply]}, names.copy(), names.copy(), tracker)
+
+        for label in ("1", "0|2"):
+            self.assertEqual(derive({**mail, "part": label}), (tracker, [], [conflict]))
+        for malformed in ({"part": 1}, {"part": ""}, {"part": " \u00a0"}, {"part": "1\n2"},
+                          {"part": "1\x85"}, {"part": "1" * 257}, {"quote": " "}, {"page": 3},
+                          {"page": 0}, {"page": "3"}, {"page": True}):
+            with self.subTest(malformed=malformed):
+                self.assertEqual(derive({**mail, **malformed}), (tracker, [], []))
+        for malformed_page in (0, -1, True, "3"):
+            self.assertEqual(derive({"page": malformed_page, "quote": quote}), (tracker, [], []))
+
+        filled, proposals, conflicts = derive({"page": 3, "quote": quote})
+        self.assertEqual(filled, [["26-4", "Agency", "yes", "2026-11-30"]])
+        self.assertEqual([(p["column"], p["sources"][0]["page"]) for p in proposals],
+                         [("extension", 3), ("promised_at", 3)])
+        self.assertEqual(conflicts, [])
+        self.assertEqual(tracker, [["26-4", "Agency", "", ""]])
+
+        for overrides in ({"occurrence_ids": ["unmatched"]}, {"request_id": "L-99"}):
+            self.assertEqual(derive(mail, **overrides), (tracker, [], [{"code": "reply_unmatched",
+                                                                     "item_ids": ["i4-extension"]}]))
+        request["answer_arrived"]["state"] = "none"
+        self.assertEqual(derive(mail)[2][0]["code"], "reply_unmatched")
+
     def test_filled_cell_kept_and_conflicts_never_applied(self):
         other = item(7, "records", received="2026-11-12T20:00:00Z", oid="o7")
         self.assertEqual(self.run_it([

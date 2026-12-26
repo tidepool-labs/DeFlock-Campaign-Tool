@@ -36,6 +36,7 @@ CSV_NAME, JSON_NAME = "MASTER-REQUEST-TRACKER.proposed.csv", "proposals.json"
 FIELD_KINDS = {"determination_at": ("denial", "records"), "production_at": ("records",), "extension": ("extension",)}
 READ_KINDS = ("response", "extension", "denial", "fee", "records")
 AFFIRMATIVE = ("yes", "true", "14", "14 days", "extended")
+MAIL_PART = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,256}")  # received-items MIME label contract
 
 
 class ProposalError(ValueError):
@@ -85,12 +86,22 @@ def _source(item, kind, page, quote):
     return {"item_id": item["item_id"], "kind": kind, "page": page, "quote": quote[:200]}
 
 
+def _paged_citation(entry):
+    page, quote = entry.get("page"), entry.get("quote")
+    return "part" not in entry and type(page) is int and page > 0 and isinstance(quote, str) and bool(quote.strip())
+
+
 def _candidates(item, row, start, today):
     """-> [(field, value, source)], conflicts for one matched item. Dates only from the item's own record."""
     out, conflicts = [], []
-    basis, kind = item.get("kind_basis") or {}, item["kind"]
+    basis, kind = item.get("kind_basis"), item["kind"]
+    basis = basis if isinstance(basis, dict) else {}
     page, quote = basis.get("page"), basis.get("quote")
-    cited = type(page) is int and page > 0 and isinstance(quote, str) and quote.strip()
+    cited = _paged_citation(basis)
+    part = basis.get("part")
+    if (kind == "extension" and page is None and isinstance(part, str) and MAIL_PART.fullmatch(part)
+            and part.strip() and isinstance(quote, str) and quote.strip()):
+        conflicts.append({"code": "extension_mail_part_only", "column": "extension", "item_ids": [item["item_id"]]})
     for field, kinds in FIELD_KINDS.items():
         if kind not in kinds or not cited:
             continue
@@ -111,7 +122,7 @@ def _candidates(item, row, start, today):
         iso = entry.get("date") if isinstance(entry, dict) else None
         if iso is None or entry.get("year_inferred") or entry.get("confidence") != "rule_match" or _day(iso) is None:
             continue
-        if type(entry.get("page")) is int and isinstance(entry.get("quote"), str) and entry["quote"].strip():
+        if _paged_citation(entry):
             stated.setdefault(iso, _source(item, kind, entry["page"], entry["quote"]))
     for iso, source in sorted(stated.items()):
         if start is None or _day(iso) < start:
