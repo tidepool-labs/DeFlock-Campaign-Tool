@@ -151,7 +151,17 @@ class CopyReads(Journal):
 
     def run_outputs(self, run):
         out = self.live / "run-outputs" / run
-        with mock.patch.object(board, "RUN", run):
+        register = {"schema": "records-request-register-v1", "as_of": "2026-11-05",
+                    "requests": [board.row("alpha-pd", "R-1", board.clock(state="past_due_reminder", due="2026-10-20"),
+                                           action="follow up"),
+                                 board.row("alpha-pd", "R-2", request_date="2026-10-30")]}
+        build_timeline = board.tl.build_timeline
+
+        def build_for_register(_register, *args, **kwargs):
+            return build_timeline(register, *args, **kwargs)
+
+        # The timeline and register must describe the same fictional snapshot.
+        with mock.patch.object(board, "RUN", run), mock.patch.object(board.tl, "build_timeline", build_for_register):
             board.build(self.live)
         answers = json.loads((out / "outcomes/response-items.json").read_text())
         answers["requests"][0]["ledger_request_id"] = "L-R-1"
@@ -170,10 +180,7 @@ class CopyReads(Journal):
             {"type": "denial", "date": "2026-10-28", "summary": "", "source": {"kind": "received_item", "item_id": "i-2"}})
         put(out / "outcomes/timeline.json", timeline)
         put(out / "outcomes/gap-proposals.json", {"schema": "records-gap-proposals-v1", "run_id": run, "agencies": []})
-        put(out / "CURRENT-REQUEST-REGISTER.json", {
-            "schema": "records-request-register-v1", "as_of": "2026-11-05",
-            "requests": [board.row("alpha-pd", "R-1", board.clock(state="past_due_reminder", due="2026-10-20")),
-                         board.row("alpha-pd", "R-2", request_date="2026-10-30")]})
+        put(out / "CURRENT-REQUEST-REGISTER.json", register)
         put(out / "agency-factsheets.json", facts.doc(run))
         put(out / "comparison.json", comparison.doc(run=run))
         put(out / "text-state.json", {"schema": "records-text-state-v1", "run_id": run, "records": []})

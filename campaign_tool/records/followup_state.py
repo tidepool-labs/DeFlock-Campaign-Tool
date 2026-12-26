@@ -152,11 +152,14 @@ def classify_run(project, run_id, ask=call):
     if ratings.get("schema") != response_items.SCHEMA or ratings.get("run_id") != run_id:
         raise ValueError("followup_state_ratings")
     by_items = _index(ratings["requests"])
-    # Timeline omits asked/status on main; the register is their authoritative same-run source.
+    # The timeline omits asked/status; only join a supplied register that matches its binding.
     try:
         register = response_items._parse(ask(response_items._read_bytes, root / "CURRENT-REQUEST-REGISTER.json"))
     except FileNotFoundError:
         register = {"requests": []}
+    else:
+        if "register_sha256" in report and report["register_sha256"] != timeline.register_sha256(register):
+            raise ValueError("followup_state_invalid_input")
     # Dated registers must declare the same canonical ISO day; legacy ones may omit it.
     if "as_of" in register and register["as_of"] != report_day.isoformat():
         raise ValueError("followup_state_invalid_input")
