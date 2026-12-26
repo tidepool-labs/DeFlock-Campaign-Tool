@@ -706,6 +706,35 @@ class DueClocks(Base):
 
 
 class ReminderStatus(Base):
+    def test_agency_clarification_holds_reminder_and_approved_escalation(self):
+        self.enable()
+        settings = fc.load_settings(self.root)
+        overdue = row()
+        reminder = fc.plan(doc([overdue]), settings, [], as_of=AS_OF)[0]
+        approved = {"id": "approved-reminder", "item_id": reminder["item_id"],
+                    "kind": reminder["kind"], "status": "approved", "updated_at": "2030-01-15"}
+        queue = [approved.copy()]
+        self.assertEqual([c["kind"] for c in fc.plan(doc([overdue]), settings, queue, as_of=AS_OF)],
+                         ["reminder-no-response", "formal-notice-no-response"])
+        control = row(request="ordinary-open")
+        for status in ("clarification requested", "needs clarification", "clarify"):
+            with self.subTest(status=status):
+                report = doc([overdue | {"status": status}, control])
+                for existing in ([], queue):
+                    expected = [("ordinary-open", "reminder-no-response")]
+                    planned = fc.plan(report, settings, existing, as_of=AS_OF)
+                    self.assertEqual([(c["request_id"], c["kind"]) for c in planned], expected)
+                    held = []
+                    fc._plan(report, settings, existing, AS_OF, held=held)
+                    status_row = fc.reminder_status(report, settings, existing, as_of=AS_OF)[0]
+                    self.assertEqual(held, [{"agency_key": "ag1", "request_id": "req-1",
+                                             "reason": status_row["reason"]}])
+                    self.assertIn("reply", status_row["reason"].lower())
+                    self.assertIsNone(status_row["state"])
+                    self.assertNotIn("queue_id", status_row)
+                    self.assertEqual((status_row["clock_date"], status_row["due"]), ("2030-01-12", "2030-01-13"))
+        self.assertEqual(queue, [approved])
+
     def test_six_states_identity_and_purity(self):
         self.enable()
         settings = fc.load_settings(self.root)

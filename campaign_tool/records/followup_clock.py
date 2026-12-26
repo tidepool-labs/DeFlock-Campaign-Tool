@@ -212,6 +212,7 @@ TIE_EVIDENCE_UNAVAILABLE = "Pending message ties could not be checked"
 
 
 TRACKER_ALIAS = "Tracker request reference also appears in the ledger; reconcile it before drafting"
+CLARIFICATION_PENDING = "The agency asked for clarification; reply to its question first"
 
 
 def _normalized_ref(ref):
@@ -238,6 +239,13 @@ def _arrival_hold_reason(row):
         return CHECK_REPLY_STATUS
     if state == "arrived_unrecorded":
         return RECORD_FIRST
+    return None
+
+
+def _clarification_hold_reason(row):
+    # Match explicit register statuses, not the broader next_action of "clarify".
+    if str(row.get("status", "")).strip().casefold() in ("clarification requested", "needs clarification", "clarify"):
+        return CLARIFICATION_PENDING
     return None
 
 
@@ -296,7 +304,7 @@ def tie_candidates(project):
 
 def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None):
     """-> (drafts, counts). ``held``: an optional list that receives one {agency_key, request_id, reason} per request
-    held back (a recorded-reply or pending-tie hold), for the read-only ``plan`` output; counts stay names-free."""
+    held back, for the read-only ``plan`` output; counts stay names-free."""
     today = _day(as_of)
     approved = {(r["item_id"], r["kind"]): r for r in queue_rows if r["status"] == "approved"}
     counts = {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 0,
@@ -308,10 +316,11 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
         arrival, tie = _arrival_hold_reason(row), None
         if not arrival:
             tie = _tie_hold_reason(row, waiting)  # Do not chase an agency whose reply may be waiting to be tied.
-        if arrival or tie or alias:  # One skip per row; already queued drafts are never touched.
+        reason = arrival or tie or alias or _clarification_hold_reason(row)
+        if reason:  # One skip per row; already queued drafts are never touched.
             counts["skipped_answer_unrecorded" if arrival else "skipped_tie_pending" if tie else "skipped_issue"] += 1
             if held is not None:
-                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"], "reason": arrival or tie or alias})
+                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"], "reason": reason})
             continue
         setting = _setting(settings, row["agency_key"])
         clocks = _clocks(row, setting, today)
@@ -356,7 +365,8 @@ def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset(
     for row in register.get("requests", []):
         setting = _setting(settings, row["agency_key"])
         closed = str(row.get("status", "")).strip().casefold() in CLOSED
-        hold_reason = _arrival_hold_reason(row) or _tie_hold_reason(row, waiting) or _alias_reason(row, ledger_refs)
+        hold_reason = (_arrival_hold_reason(row) or _tie_hold_reason(row, waiting) or _alias_reason(row, ledger_refs)
+                       or _clarification_hold_reason(row))
         for kind, clock_date, due in followup_due(dict(row, status="open"), setting):
             source = row.get("deadline" if kind == "determination" else "promised") or {}
             key = (row["agency_key"], row["request_id"], kind, clock_date)
