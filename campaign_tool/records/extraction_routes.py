@@ -23,6 +23,7 @@ from campaign_tool.records.intake import folder
 from campaign_tool.records import workbook_rows
 from campaign_tool.records.extract import ocr as page_ocr
 from campaign_tool.records.extract import vision as page_vision
+from campaign_tool.records.stage_timeout import StageTimeout
 
 VERSION = 'format-routes-1'
 SUPPORTED = {'pdf','eml','csv','tsv','docx','xlsx','zip','txt','md','json','jsonl','xml','html','htm','log','rst','yaml','yml'}
@@ -336,7 +337,7 @@ def run_bounded(args, timeout, *, workdir):
     )
     try:
         proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, StageTimeout):
         try:os.killpg(proc.pid,signal.SIGKILL)
         except ProcessLookupError:pass
         proc.wait()
@@ -643,6 +644,8 @@ def _run_page_ocr(result,run,raw,expected_sha,metadata,config,attempt_id,limits,
         results,done,pending=_ocr_pages(expected_sha,intake,config['root'],non_ok,config['tools'],
             config['tool_signature'],attempt_id,remaining=limits['remaining'],page_timeout=limits['page'],
             vision_timeout=limits['vision'],runner=runner,vision=config.get('vision'))
+    except StageTimeout:
+        raise
     except Exception as error:  # bounded batch failure: native results stay partial
         result['issues'].append({'code':'ocr_failed','owner':'runtime','error_type':type(error).__name__})
         return

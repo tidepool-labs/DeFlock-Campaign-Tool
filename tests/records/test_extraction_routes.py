@@ -366,14 +366,18 @@ class ExtractionRoutesTests(unittest.TestCase):
     def test_timeout_kills_entire_worker_group(self):
         import subprocess,signal
         from unittest.mock import Mock
-        proc=Mock(pid=12345);proc.wait.side_effect=[subprocess.TimeoutExpired('fixture',1),-9]
-        with patch.object(er.subprocess,'Popen',return_value=proc) as launch,patch.object(er.os,'killpg') as kill:
-            with self.assertRaises(subprocess.TimeoutExpired):er.run_bounded(['fixture'],1,workdir=self.root)
-        self.assertTrue(launch.call_args.kwargs['start_new_session'])
-        self.assertEqual(launch.call_args.kwargs['stdout'],subprocess.DEVNULL)
-        self.assertEqual(launch.call_args.kwargs['stderr'],subprocess.DEVNULL)
-        kill.assert_called_once_with(12345,signal.SIGKILL)
-        self.assertEqual(proc.wait.call_count,2)
+        from campaign_tool.records.stage_timeout import StageTimeout
+
+        for error in (subprocess.TimeoutExpired('fixture',1), StageTimeout()):
+            with self.subTest(error=type(error).__name__):
+                proc=Mock(pid=12345);proc.wait.side_effect=[error,-9]
+                with patch.object(er.subprocess,'Popen',return_value=proc) as launch,patch.object(er.os,'killpg') as kill:
+                    with self.assertRaises(type(error)):er.run_bounded(['fixture'],1,workdir=self.root)
+                self.assertTrue(launch.call_args.kwargs['start_new_session'])
+                self.assertEqual(launch.call_args.kwargs['stdout'],subprocess.DEVNULL)
+                self.assertEqual(launch.call_args.kwargs['stderr'],subprocess.DEVNULL)
+                kill.assert_called_once_with(12345,signal.SIGKILL)
+                self.assertEqual(proc.wait.call_count,2)
 
 
 class PerPageOCRTests(unittest.TestCase):

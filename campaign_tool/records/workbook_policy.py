@@ -14,6 +14,7 @@ from pathlib import Path
 from . import extraction_ledger as enrollment
 from . import workbook_rows
 from .intake import folder
+from .stage_timeout import StageTimeout
 
 POLICY = "plain-native-workbook-accounted-v1"
 COMPONENT_SHA256 = "f1ed143ba876758047fce2b8db689f6e9b64c74ba68c47ce0887406b9cc15778"  # pragma: allowlist secret - verified source-only component digest
@@ -66,7 +67,7 @@ class NativeWorkbookPolicy:
                                 "workbook_xml_declaration_unqualified")
                 inspected = self._module.inspect(package)
                 accounted = self._module.account(package)
-        except enrollment.ExtractionBindingError:
+        except (enrollment.ExtractionBindingError, StageTimeout):
             raise
         except Exception:
             raise enrollment.ExtractionBindingError("workbook_package_or_component_failed") from None
@@ -203,8 +204,10 @@ def load_native_workbook_policy(path):
         exec(compile(raw,str(path),'exec'),module.__dict__)
         require(callable(getattr(module,'inspect',None)) and callable(getattr(module,'account',None)),
                 "workbook_component_interface")
-    except Exception:
+    except Exception as error:
         if previous is None:sys.modules.pop(name,None)
         else:sys.modules[name]=previous
+        if isinstance(error, StageTimeout):
+            raise
         raise enrollment.ExtractionBindingError("workbook_component_load_failed") from None
     return NativeWorkbookPolicy(_TOKEN,path,module)

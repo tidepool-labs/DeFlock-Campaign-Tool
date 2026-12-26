@@ -98,6 +98,7 @@ import time
 import traceback
 
 from . import run_report
+from .stage_timeout import StageTimeout
 
 STAGES = ("sync", "adoption", "portal", "extract", "outputs")
 MAX_EML_BYTES = 64 * 1024 * 1024
@@ -112,10 +113,6 @@ SANDBOX_MARKER = ".t12-sandbox-v1"
 # (backup file name, source path relative to the processing root)
 BACKUP_SOURCES = (("ledger.sqlite", "ledger.sqlite"),
                   ("intake.sqlite", os.path.join("intake", "intake.sqlite")))
-
-
-class StageTimeout(Exception):
-    pass
 
 
 def result(status, counts, error_code=None, **extra):

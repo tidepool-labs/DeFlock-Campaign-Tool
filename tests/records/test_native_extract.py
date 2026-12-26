@@ -24,12 +24,14 @@ It is never the private AgentOrange component and grants no production approval.
 """
 import contextlib
 import csv
+from datetime import datetime, timedelta
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import sqlite3
 import stat
 import sys
@@ -800,6 +802,144 @@ class WorkbookPolicyStageTests(ExtractStageCase):
                 self.assertNotIn(self.temp.name, raw)
         self.assertEqual(self.query("SELECT COUNT(*) FROM stage_state WHERE stage='extract' AND status='done'"),
                          [(0,)], "nothing ran")
+
+
+@unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
+class StageAlarmTests(ExtractStageCase):
+    @property
+    def attachments(self):
+        return (("log.xlsx", tiny_xlsx()),)
+
+    def setUp(self):
+        super().setUp()
+        from campaign_tool.records import workbook_policy
+
+        self.subject = hashlib.sha256(self.payloads["log.xlsx"]).hexdigest()
+        self.component, digest = synthetic_workbook_component(self.temp.name)
+        self.enterContext(mock.patch.object(workbook_policy, "COMPONENT_SHA256", digest))
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.getsignal(signal.SIGALRM))
+
+    def ordinary_run(self):
+        pending = native_extract.pending_subjects
+
+        def workbook_last(pipeline):
+            # Mail and its attachment can tie on first_seen_at; exercise a prior acceptance every time.
+            return sorted(pending(pipeline), key=lambda item: item[0] == self.subject)
+
+        # Each production CLI invocation starts with fresh process-local registries.
+        with (mock.patch.object(stages, "_INSTALLED_VALIDATORS", {}),
+              mock.patch.object(stages, "_INSTALLED_PROFILES", {}),
+              mock.patch.object(native_extract, "pending_subjects", workbook_last)):
+            code, parsed, raw = self.stage("--workbook-policy", str(self.component))
+        self.assertContract(code, parsed, raw)
+        self.assertEqual(code, 0, parsed)
+        return parsed
+
+    def state(self):
+        return self.query("SELECT status,receipt_sha256 IS NOT NULL FROM stage_state "
+                          "WHERE original_sha256=? AND stage='extract'", (self.subject,))
+
+    def holds(self):
+        return self.query("SELECT key,count FROM alerts WHERE state='open' AND key LIKE ?",
+                          (f"extract:{self.subject}:%",))
+
+    def assert_deferral_and_retry(self, injection):
+        with injection:
+            self.assertEqual(self.outcomes(self.ordinary_run()), {"EXTRACTED": 1, "DEFERRED_RUN_BUDGET": 1})
+        self.assertEqual(self.holds(), [])
+        self.assertEqual(self.state(), [("pending", 0)])
+        for table in ("receipts", "stage_transitions", "stage_attempts"):
+            self.assertEqual(self.query(f"SELECT COUNT(*) FROM {table} WHERE subject_sha256=? AND stage='extract'",
+                                        (self.subject,)), [(0,)], table)
+        prior = self.query("SELECT receipt_sha256 FROM stage_state WHERE stage='extract' AND status='done'")
+        self.assertEqual(len(prior), 1)
+        self.assertIsNotNone(prior[0][0])
+        self.assertEqual(self.outcomes(self.ordinary_run()), {"EXTRACTED": 1})
+        self.assertEqual(self.holds(), [])
+        self.assertEqual(self.state(), [("done", 1)])
+        self.assertIn(prior[0], self.query("SELECT receipt_sha256 FROM stage_state WHERE stage='extract' AND status='done'"))
+
+    def test_alarm_during_parse_defers_without_consuming_a_failure_attempt(self):
+        from campaign_tool.records import extraction_routes
+
+        extract = extraction_routes.extract
+
+        def interrupted(path, subject, *args, **kwargs):
+            if subject == self.subject:
+                signal.raise_signal(signal.SIGALRM)
+            return extract(path, subject, *args, **kwargs)
+
+        self.assert_deferral_and_retry(mock.patch.object(extraction_routes, "extract", interrupted))
+
+    def test_alarm_during_workbook_qualification_is_not_a_policy_refusal(self):
+        from types import SimpleNamespace
+        from campaign_tool.records import workbook_policy
+
+        def interrupted(*args, **kwargs):
+            signal.raise_signal(signal.SIGALRM)
+
+        self.assert_deferral_and_retry(mock.patch.object(workbook_policy, "zipfile", SimpleNamespace(ZipFile=interrupted)))
+
+    def validator(self, validate):
+        from campaign_tool.records.extraction_validation import _InstalledExtractionValidator
+
+        original = _InstalledExtractionValidator.__call__
+        return mock.patch.object(_InstalledExtractionValidator, "__call__",
+                                 lambda instance, context: validate() if context["subject_sha256"] == self.subject
+                                 else original(instance, context))
+
+    def test_alarm_in_ledger_validator_is_not_a_refusal(self):
+        self.assert_deferral_and_retry(self.validator(lambda: signal.raise_signal(signal.SIGALRM)))
+
+    def test_alarm_rolls_back_open_promotion_and_returns_expired_claim_to_pending(self):
+        from campaign_tool.records import extraction_validation
+
+        change = stages._change
+        with mock.patch.object(stages, "datetime", wraps=datetime) as clock:
+            clock.now.side_effect = datetime.now
+
+            def interrupted(connection, writer, subject, stage, status, *args, **kwargs):
+                seq = change(connection, writer, subject, stage, status, *args, **kwargs)
+                if (subject, stage, status) == (self.subject, "extract", "done"):
+                    clock.now.side_effect = lambda tz: datetime.now(tz) + timedelta(minutes=6)
+                    signal.raise_signal(signal.SIGALRM)
+                return seq
+
+            with mock.patch.object(extraction_validation, "datetime", clock):
+                self.assert_deferral_and_retry(mock.patch.object(stages, "_change", interrupted))
+
+    def test_alarm_just_after_commit_keeps_the_new_acceptance(self):
+        extract = Pipeline.stage_extract
+
+        def interrupted(pipeline, subject, stage):
+            result = extract(pipeline, subject, stage)
+            if subject == self.subject:
+                signal.raise_signal(signal.SIGALRM)
+            return result
+
+        with mock.patch.object(Pipeline, "stage_extract", interrupted):
+            self.assertEqual(self.outcomes(self.ordinary_run()), {"EXTRACTED": 2})
+        self.assertEqual(self.state(), [("done", 1)])
+        self.assertEqual(self.holds(), [])
+
+    def assert_real_refusal_stays_held(self, validate):
+        with self.validator(validate):
+            parsed = self.ordinary_run()
+        self.assertEqual(self.outcomes(parsed), {"EXTRACTED": 1, "EXTRACT_NOT_ACCEPTED": 1})
+        expected = (f"extract:{self.subject}:extraction_check_refused:domain_validation_failed", 1)
+        self.assertEqual(self.holds(), [expected])
+        self.assertEqual(self.outcomes(self.ordinary_run()), {"EXTRACT_NOT_ACCEPTED": 1})
+        self.assertEqual(self.holds(), [expected])
+        self.assertEqual(self.state(), [("pending", 0)])
+
+    def test_real_validator_refusal_stays_held(self):
+        self.assert_real_refusal_stays_held(lambda: False)
+
+    def test_real_validator_exception_stays_held(self):
+        def fail():
+            raise RuntimeError("synthetic validator failure")
+
+        self.assert_real_refusal_stays_held(fail)
 
 
 @unittest.skipUnless(HAVE_PARSERS, "UNSUPPORTED_RUNTIME: pypdf/openpyxl not in this interpreter")
