@@ -119,6 +119,33 @@ class RuntimeUpgrade(unittest.TestCase):
         self.assertEqual(list(self.op.backups.iterdir()), [])
         self.assertEqual(self.call_trace, [])
 
+    def test_engine_preview_preserves_serving_undo_and_an_explicit_other_reader(self):
+        root = self.root / 'engines'
+        root.mkdir()
+        paths = {letter: root / ('source-' + letter * 40) for letter in 'abcde'}
+        for path in paths.values():
+            path.mkdir()
+        previous = self.op.backups / 'upgrade-20261201T000000000000Z'
+        previous.mkdir(mode=0o700)
+        (previous / 'manifest.json').write_text(json.dumps({'profile': 'f' * 64, 'state': {}}))
+        (previous / 'run-records.sh').write_bytes(b'prior fixture')
+        self.install()
+        heads = {self.old[files.NAMES[0]][0]: 'a', self.new[files.NAMES[0]][0]: 'b', b'prior fixture': 'c'}
+
+        def setting(wrapper, name):
+            head = heads[wrapper]
+            return str(paths[head]) if name == 'ENGINE_DIR' else head * 40
+
+        with patch.object(upgrade.host, 'setting', setting):
+            result = self.op.retention_preview([paths['d'].name])
+            self.assertEqual(result, dict(state='PREVIEW_ONLY', serving=paths['b'].name,
+                                         undo=[paths['a'].name, paths['c'].name],
+                                         kept=[paths[x].name for x in 'abcd'], possible=[paths['e'].name]))
+            self.assertTrue(paths['e'].is_dir())
+            (previous / 'manifest.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'RETENTION_UNDO_INVALID'):
+                self.op.retention_preview([paths['d'].name])
+
     def test_inventory_digest_binds_file_bytes_mode_and_path_in_both_slots(self):
         slots = [self.root / name for name in ('host', 'mounted')]
         head = self.op.new

@@ -19,9 +19,12 @@ From the reviewed installer checkout with the provisioned Python:
 python -I -B deploy/records-runtime/upgrade.py --profile PROFILE --profile-sha256 DIGEST check
 python -I -B deploy/records-runtime/upgrade.py --profile PROFILE --profile-sha256 DIGEST install --attended SESSION --rehearsal DRILL
 python -I -B deploy/records-runtime/upgrade.py --profile PROFILE --profile-sha256 DIGEST undo BACKUP_NAME MANIFEST_SHA256
+python -I -B deploy/records-runtime/upgrade.py --profile PROFILE --profile-sha256 DIGEST retention-preview ENGINE_KEEP_LIST
 ```
 
 `check` does not take the install fence, replace files or restart services. Both selected engine images, on both sides of the switch, must agree with their Git trees; extra files, even caches, refuse the switch. Do not delete unclassified entries or relax this check to make a release fit. Report the first differing scope to the release owner. The container's ordinary service user must see the same writer lease and pass its native plan inventory. An inactive scheduler alone is not writer exclusion.
+
+`retention-preview` uses the serving release's profile. It lists the installed host engine copy, the two newest saved undo sources, and possible older copies, excluding names in `ENGINE_KEEP_LIST` (one `source-<full commit>` per line). Include names used by units, processes and other readers in that list. Missing or malformed undo preimages refuse the preview. This command doesn't take out any files, prove that other readers are inactive, or authorize cleanup. The analogous console preview is `records console-import --out EXPORT_ROOT --retention-preview EXPORT_KEEP_LIST`; the console list takes one export directory name per line.
 
 For `install`, `DRILL` is the fresh original stage 15 `rehearse_engine_switch` receipt for the payload. `SESSION` is the actual release operator's private mode-0600 JSON record with `schema: deflock-attended-session-v1`, `role: release-operator`, timezone-aware ISO `at`, full `from` and `to` revisions and `console_invocation`. It must be less than ten minutes old. The operator attends and confirms its provenance; a file is not authentication. Admission checks S5 from those inputs and current disk/pair measurements, not from a previous GO. It writes no production gate evidence. Never schedule this tool.
 
