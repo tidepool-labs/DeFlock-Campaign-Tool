@@ -811,6 +811,12 @@ def _agency_draft(project, source, model, agency):
         return None
 
 
+def _request_number(views, reference):
+    matches = [n for n, view in enumerate(views, 1)
+               if reference and reference in (view["request_id"], view.get("ledger_request_id"))]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _agency_next(model, views):
     """The task and its request number, only when the ready draft has one exact match."""
     draft = model.get("agency_draft")
@@ -818,12 +824,9 @@ def _agency_next(model, views):
     link = ""
     if draft and "id" in draft:
         label = "Next for you"
-        matches = [n for n, view in enumerate(views, 1)
-                   if draft.get("request") and draft["request"] in (view["request_id"], view["ledger_request_id"])]
-        if len(matches) == 1:
-            number = matches[0]
-            if len(views) > 1:
-                label += " · Request %d" % number
+        number = _request_number(views, draft.get("request"))
+        if len(views) > 1 and number:
+            label += " · Request %d" % number
         action = draft["description"]
         link = '<a class="task-primary" href="/approve?id=%s">Review and approve</a>' % esc(draft["id"])
     elif draft is None:
@@ -1083,17 +1086,17 @@ def render_agency(model, agency, request=None, today=None):
                    % esc(", ".join(unavailable)))
     only = len(views) == 1
     # Keep the numbered anchors stable. An explicit link from Home wins over the draft.
-    focus = current if request is None else None
+    focus = current if request is None else _request_number(views, request)
     if views:
-        prompt = ("Check the dates and sources for this draft." if focus else
+        prompt = ("Check the dates and sources for this draft." if focus and focus == current else
+                  "Check the dates and sources for this request." if focus else
                   "Open it to check the dates and sources." if only else "Open a request to check the dates and sources.")
         out.append('<section class="task-list requests"><h2>%s</h2><p class="muted">%s</p>' % (
             "The request" if only else "Requests", prompt))
     for number, v in enumerate(views, 1):
         c = v["clocks"]
         reference = v["request_id"] or v.get("ledger_request_id")
-        chosen = number == focus or (request and request in (v["request_id"], v.get("ledger_request_id")))
-        out.append('<details id="request-%d"%s>' % (number, " open" if chosen else "")
+        out.append('<details id="request-%d"%s>' % (number, " open" if number == focus else "")
                    + _request_summary(v, number, today, only))
         # AGE-3184 live census 12-15: an open request read "Request 1 · Sent, date not known", then "Sent date not
         # known.", then "Where it stands: Sent, date not known". The title already says where it stands, so the box
@@ -1420,8 +1423,8 @@ def _source(src, docs_href):
 def serve(handler):
     """/board and /agency."""
     parts = urllib.parse.urlsplit(handler.path)
-    query = urllib.parse.parse_qs(parts.query)
-    which = query.get("filter", ["all"])[0]
+    query = urllib.parse.parse_qs(parts.query, keep_blank_values=True)
+    which = query.get("filter", ["all"])[0] or "all"
     agency = query.get("agency", [None])[0]
     # Agency keys are data (tracker names may hold spaces and slashes): bounded here, then matched exactly
     # against the timeline's own agencies below, so an unknown key is a 404 and never reaches a path or query.
@@ -1445,8 +1448,10 @@ def serve(handler):
         except Exception:
             model["followups"] = None
         model["facts_policy"] = facts_policy(options)
-    request = query.get("request", [None])[0] if parts.path == "/agency" else None
-    if request is not None and not (0 < len(request) <= 256 and request.isprintable()):
-        request = ""  # an odd value opens nothing, including the default draft history
+    request = None
+    if parts.path == "/agency" and "request" in query:
+        refs = query["request"]
+        # A blank or ambiguous link must not fall back to a different draft's history.
+        request = refs[0] if len(refs) == 1 and len(refs[0]) <= 256 and refs[0].isprintable() else ""
     handler._send(200, render_board(model, today, which) if parts.path == "/board"
                   else render_agency(model, agency, request, today))

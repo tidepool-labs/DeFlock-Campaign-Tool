@@ -652,6 +652,11 @@ class Boards(unittest.TestCase):
         self.assertEqual(re.findall(r'<details id="request-(\d+)"( open)?><summary>Request ', page),
                          [('1', ''), ('2', ' open')])
         self.assertNotIn("Request R-2", page.split("<details id=\"request-1\"><summary>Request ", 1)[0])
+        for query in ("&request=", "&request=R-2&request=R-1", "&request=R-1&request=R-2"):
+            with self.subTest(query=query):
+                status, page = served_agency(self.project, "alpha-pd", query)
+                self.assertEqual(status, 200)
+                self.assertNotRegex(page, r'<details id="request-\d+" open>')
 
     def test_automatic_history_requires_one_request_and_respects_an_explicit_link(self):
         model = self.model()
@@ -670,6 +675,7 @@ class Boards(unittest.TestCase):
         self.assertEqual(opened(), ["2"])
         rows[0]["ledger_request_id"] = "case-two"
         self.assertEqual(opened(), [])
+        self.assertEqual(opened("case-two"), [])
         self.assertNotIn("Next for you · Request", cb.render_agency(model, "alpha-pd"))
         model["agency_draft"]["request"] = None
         self.assertEqual(opened(), [])
@@ -1512,12 +1518,12 @@ class _FixedNow(cb.datetime):
         return cls(TODAY.year, TODAY.month, TODAY.day, 12, tzinfo=tz)
 
 
-def served_agency(project, agency):
+def served_agency(project, agency, query=""):
     server = serve_export(project, RUN, actor="op", system=False)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with closing(http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)) as conn:
-            conn.request("GET", "/agency?agency=" + urllib.parse.quote(agency, safe=""))
+            conn.request("GET", "/agency?agency=" + urllib.parse.quote(agency, safe="") + query)
             r = conn.getresponse()
             return r.status, r.read().decode()
     finally:
