@@ -218,8 +218,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             esc(text), esc(detail), tech)))
 
     def _stale(self, ident, kept=None):
-        """409 for an edit made from an older page: nothing was saved. Only a stale-token form (kept) echoes its text,
-        escaped and outside any form, so G can copy it into the newer draft by hand."""
+        """409 for an older page. Offer recovered edits outside any form, never on a newer revision."""
         copy = "" if kept is None else ("<p>Your text, not saved (copy it into the newer draft if you still want it):"
                                         "</p><pre>%s</pre>" % esc(kept))
         self._send(409, console_layout.shell("Draft changed", "<h1>Draft changed</h1><p>This draft changed after your "
@@ -441,8 +440,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(303, "", location="/review?id=" + ident)  # there it says when it goes, with Cancel right below
 
     def _post_edit_click(self):
-        """Journal one Access-verified click: "Approve this letter", which is for Drafts placement only and cannot be sent by
-        letter_send.py, or one of the two taps of the button."""
+        """One verified click. The Drafts editor can save new text or approve checked text.
+        Only the separate letter controls can request or cancel a send."""
         if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
             return self._fail(403, ACCESS_REFUSED)
         try:
@@ -456,6 +455,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if isinstance(fields, int):
             return self._fail(fields)
         seen = {name: fields.pop(name, None) for name in LETTER_TAPS.get(self.path, ())}
+        # The inline editor also offers the existing signed form under review notes.
+        # Only its empty signature field belongs on the click route. Older click
+        # forms and both send controls must still match their exact field sets.
+        editor = (self.path == "/approvals/edit-click-approve" and fields.get("return") == "review"
+                  and fields.get("signature") == "")
+        if editor:
+            del fields["return"], fields["signature"]
         if set(fields) != {"csrf_token", "id", "body", "expected_revision"}:
             return self._fail(400)
         if not hmac.compare_digest(fields["csrf_token"].encode("utf-8"), self.server.csrf_token.encode("ascii")):
@@ -463,30 +469,46 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self._stale_form(fields["id"], fields, ("body", fields["body"].replace("\r\n", "\n")))
             return self._fail(403)
         ident, body, revision = fields["id"], fields["body"].replace("\r\n", "\n"), fields["expected_revision"]
-        if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision) or not body.strip() or len(body.encode()) > approval_queue.MAX_BODY:
+        if not DRAFT_ID.fullmatch(ident) or not REVISION.fullmatch(revision):
+            return self._fail(400)
+        invalid = not body.strip() or len(body.encode()) > approval_queue.MAX_BODY
+        if invalid and not editor:
             return self._fail(400)
         if self.path in LETTER_TAPS:
             return self._post_letter(ident, int(revision), body, claims, seen)
         if self._old_page(ident):
             return
         try:
-            row = next((r for r in self.options["source"].queue_rows() if r["id"] == ident), None)
+            rows = {r["id"]: r for r in self.options["source"].queue_rows()}
+            row = rows.get(ident)
             if row is None:
                 return self._fail(404)
             if row["revision"] != int(revision) or row["status"] != "pending" or row.get("approval_unverified"):
-                return self._stale(ident)
+                return self._stale(ident, body if editor else None)
             if row["kind"] != approval_queue.CORRESPONDENCE:
                 return self._fail(400)
-            if body != row["body"]:
+            if invalid:
+                reason = "Enter the letter text" if not body.strip() else "Shorten the letter"
+                return console_review.refuse(self, ident, reason, ("body", body), rows=rows)
+            changed = body != row["body"]
+            if changed and not editor:
                 return self._approve_refused("approve_unsaved_text")
             if not ask_gate.eligible(self.options["source"].ask_history(), row):
+                if editor:
+                    return console_review.refuse(self, ident, "The letter needs a fresh check before approval",
+                                                 ("body", body), rows=rows, status=409)
                 return self._fail(409, "ask_review_required")
-            value = console_journal._canon({"body": body, "claims": claims})
-            console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, "edit_click_approve",
+            # A reader cleared the original wording only. Record exactly one
+            # decision under the existing lock, never an approval on old text.
+            action = "edit" if changed else "edit_click_approve"
+            value = body if changed else console_journal._canon({"body": body, "claims": claims})
+            console_journal.append(self.server.decisions_dir, self.pin, self.actor, self.path, action,
                                    ident, int(revision), value,
                                    check=lambda _: not console_journal.waits(self.server.decisions_dir, self.pin, ident))
         except console_journal.JournalError as error:
-            return self._stale(ident) if str(error) == "stale_revision" else self._fail(503, "journal_unavailable")
+            if str(error) == "stale_revision":
+                return self._stale(ident, body if editor else None)
+            return self._fail(503, "journal_unavailable")
         except (OSError, ValueError, KeyError, TypeError, approval_queue.ApprovalQueueError):
             return self._fail(503, "journal_unavailable")
         self._send(303, "", location=after_approve(row, ident))

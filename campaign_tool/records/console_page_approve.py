@@ -191,6 +191,9 @@ def receipt(source, row, office=None):
     if row.get('approval_unverified'):  # not verified at all: its origin is unknown
         return 'An approval is on record, but the system cannot check whether it came from you, so it is not used yet.'
     if row['status'] != 'approved':
+        if row.get('pending_apply') == 'pending apply: edit' and row.get('edit_pending'):
+            return ('Edit saved for review. Nothing was approved or sent. '
+                    'Come back to Approve after an independent reader checks your changes.')
         return ('Your approval is saved. The system has not checked it yet, and we do not know yet whether it is in '
                 'your mail Drafts.'
                 if row.get('pending_apply') in RECORDED else 'This letter is not approved yet.')
@@ -240,8 +243,9 @@ def serve(handler):
             _, office = model['mail_offices'].get(ident, (None, None))
             # The page below shows the next letter, so the guide's "this same letter" is not the one just approved.
             letter = rows[ident].get('letter')
+            approved = rows[ident]['status'] == 'approved' or _saved(rows[ident])
             note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter%s</a></p>' % (
-                esc(receipt(source, rows[ident], office)), esc(ident), '' if letter else ' you just approved'))
+                esc(receipt(source, rows[ident], office)), esc(ident), ' you just approved' if approved and not letter else ''))
         note += letters_note(rows.values(), model['mail_offices'], ident if field == 'done' else None)
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
         blocked = held_note(rows.values(), queue, model.get('held_mail'), model.get('mail_offices'))
@@ -264,8 +268,9 @@ def serve(handler):
         links += '<a href="/review?id=%s">Full review</a>' % esc(row['id'])
         # AGE-3184: the order sentence only when there is an order to explain (two letters or more).
         order = ' Most overdue first, then the oldest.' if len(ids) > 1 else ''
-        header = (note + blocked + '<p id="approve-queue">Letter %d of %d.%s</p>' % (index + 1, len(ids), order) +
+        header = (blocked + '<p id="approve-queue">Letter %d of %d.%s</p>' % (index + 1, len(ids), order) +
                   '<nav aria-label="Letters to approve">%s</nav>' % links + inbound(row, model, source=source))
     except ERRORS:
         return handler._fail(503)
-    return console_review._show(handler, row['id'], 200, None, queue_header=header, rows=rows)
+    return console_review._show(handler, row['id'], 200, None, queue_header=header, rows=rows,
+                                queue_note=note, remaining=len(ids))

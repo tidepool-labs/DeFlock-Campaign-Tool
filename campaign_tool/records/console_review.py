@@ -1,4 +1,5 @@
 """One draft's editor; decisions reuse the existing signed approval POSTs."""
+import re
 import urllib.parse
 
 from datetime import date, datetime, timezone
@@ -52,6 +53,25 @@ CORRESPONDENCE_STYLE = """
     width:.6rem;height:.6rem;border-radius:50%;background:var(--ink)}
 .correspondence-calendar li.today::before{background:var(--coral)}
 .correspondence-editor textarea{min-height:20rem;line-height:1.5}
+.letter-task .ask-pair{margin:.35rem 0 .75rem}
+.letter-task .envelope{display:grid;grid-template-columns:auto 1fr;gap:.2rem .65rem;margin:.45rem 0;
+    padding:.55rem .75rem;background:var(--card);border:1px solid var(--line);border-radius:.6rem;
+    font-size:1rem;line-height:1.3}
+.letter-task dt{color:var(--muted)}.letter-task dd{margin:0;font-weight:600}
+.letter-task label{font-weight:650}.letter-task #body{display:block;margin:.3rem 0 .5rem;line-height:1.5;
+    height:clamp(13rem,30vh,28rem);border-color:var(--muted);padding:.75rem}
+.letter-task .save-letter{width:100%;font-size:1.12rem;min-height:56px}
+.letter-task #draft-editor-help,.letter-task .correspondence-calendar h2{font-size:.92rem;color:var(--muted)}
+.letter-task .correspondence-calendar{margin:0;padding:.35rem 0;direction:rtl}
+.letter-task .correspondence-calendar>*{direction:ltr}
+.letter-task .correspondence-calendar ol{padding-top:.3rem}
+.letter-task .correspondence-calendar li{min-width:5.6rem;padding:.4rem .35rem 0 0;line-height:1.25}
+.letter-task .correspondence-calendar li:last-child{min-width:auto}
+@media(max-width:58rem){.letter-task #office-history{max-height:24rem;overflow:auto}}
+.letter-task .alternate{margin-top:.5rem}
+.letter-task .alternate button{background:transparent;color:var(--ink);border:1px solid var(--ink)}
+.left-count{display:inline-block;background:var(--mint);color:var(--ink);border-radius:1rem;
+    padding:.12rem .7rem;font-size:.9rem;font-weight:650;margin:0 0 .5rem}
 """
 
 
@@ -757,9 +777,44 @@ def copy_box(row):
             '<textarea id="approved-message" rows="12" readonly>\n%s</textarea></p>' % esc(row["body"]))
 
 
+def _letter_reason(row, review, model, messages, today):
+    """One sentence about this request, from the same clock and reading as the full notes."""
+    from .console_home import _overdue
+
+    days = _overdue(model, row['agency_id'], row['request_id'], today)[0] if messages is not None else None
+    if days is not None:
+        return 'This follows up on a request that is %d %s past due on our records.' % (
+            days, 'day' if days == 1 else 'days')
+    from .console_page_asks import _no_mail_codes
+
+    reason, _ = mail_preview.plain_note(_no_mail_codes((row.get("evidence") or {}).get("why") or ""))
+    if reason and len(reason) <= 160 and not re.search(r"[.?!]\s", reason):
+        return reason if reason.endswith((".", "?", "!")) else reason + "."
+    items = review["items"]
+    new = sum(item.get("verdict") == "NEW" for item in items)
+    earlier = sum(item.get("verdict") == "FOLLOW-UP" for item in items)
+    parts = ["%s %d %s" % (verb, n, one if n == 1 else many) for verb, n, one, many in (
+        ("follows up on", earlier, "earlier question", "earlier questions"),
+        ("asks", new, "new question", "new questions")) if n]
+    return ("This letter " + " and ".join(parts) + "." if parts
+            else "Check this request for records and edit the letter if needed.")
+
+
+def _signed_controls(payload, label, signature, note):
+    """Submit the very same body and revision through the existing signed route."""
+    return ('<h2>Approve</h2><details class="tech"><summary>Text to sign</summary><pre id="approval-payload">%s</pre>'
+            '<p>Sign these exact words with your approval key (<code>ssh-keygen -Y sign -n deflock-approval</code>) '
+            'and paste the signature below. The console holds no key and never signs.</p></details>'
+            '<p>%s</p><p>Approving does not send or publish anything.%s</p>'
+            '<label for="signature">Your signature over the words in "Text to sign"</label>'
+            '<textarea id="signature" name="signature">%s</textarea>'
+            '<button type="submit" formaction="/approvals/approve">%s</button>' % (
+                esc(payload.decode("utf-8")), esc(console_journal.NOTE), note, esc(signature), esc(label)))
+
+
 def render(project, row, history, preview, token, payload, *, run_id, source, refusal=None,
            journal=False, context=None, pending_rows=(), phone="", queue_header=None,
-           review_model=None, today=None, click_available=False):
+           review_model=None, today=None, click_available=False, queue_note="", remaining=None):
     from . import admin_panel as ap
     from . import console_page_asks
     from .console_page_approve import MAIL_KINDS, send_yourself
@@ -812,14 +867,26 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     # it. When that button is on the page, the status line says what to do.
     one_tap = (simple and decisions and journal and click_available and not row.get("edit_pending")
                and not str(row.get("pending_apply")).startswith("pending"))  # a saved choice comes first
+    inline = one_tap and not letter and not source.sending
+    in_queue = queue_header is not None
+    copy = row["kind"] in draft_templates.REVIEW_COPY_KINDS
+    signed = ""
+    if decisions and journal and not row.get("edit_pending"):
+        label = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row, source.sending)
+        note = " It decides this copy only." if copy else " Check Drafts after you approve." if in_queue else ""
+        signed = _signed_controls(payload, label, typed if field_name == "signature" else "", note)
     if one_tap and status == esc("Waiting for you."):
-        status = esc(READ_THEN_APPROVE)
+        status = esc(_letter_reason(timeline_row, prior["reviews"][row["id"]], review_model, messages, today)
+                     if inline else READ_THEN_APPROVE)
     revise = row["status"] == "approved" and unsent and free
     editable = journal and unsent and (pending or revise)  # a read-only export (no journal) renders no form
     edit_link = ('<a class="draft-editor-link" href="#draft-editor">%s</a>' % (
         "Revise draft" if revise else "Edit draft")) if editable else ""
-    out = ["<h1>%s</h1><p role=\"status\">%s</p>" % (
-        esc(title), status if letter.get("words") else saved_status(row, status)) + saved_tech(row)]
+    out = [queue_note]
+    if inline and remaining is not None:
+        out.append('<span class="left-count">%d left</span>' % remaining)
+    out.append("<h1>%s</h1><p role=\"status\">%s</p>" % (
+        esc(title), status if letter.get("words") else saved_status(row, status)) + saved_tech(row))
     if click_available and letter.get("cancel"):
         out.append(letter_form(token, row, "/review/cancel-send", "Cancel", seen=letter["cancel"]))
     # AGE-3184 one journey (G 12-14: "The email i need to read ... and a big save and approve button"; census 12-16:
@@ -828,8 +895,9 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     # they follow the letter and its check in the letter's column, otherwise they stay where they were.
     act = ""
     if simple:
-        act = '<p>To: %s<br>Subject: %s</p>' % (esc(preview.get('to') or 'Unknown'),
-                                                esc(preview.get('subject') or 'Unknown'))
+        envelope = (esc(preview.get('to') or 'Unknown'), esc(preview.get('subject') or 'Unknown'))
+        act = ('<dl class="envelope"><dt>To</dt><dd>%s</dd><dt>Subject</dt><dd>%s</dd></dl>'
+               if inline else '<p>To: %s<br>Subject: %s</p>') % envelope
         visible_warnings = [RESIDUE[code] for code in preview['residue']]
         if preview['body_header_lines']:
             visible_warnings.append('The body contains header lines; check the actual headers shown above.')
@@ -841,7 +909,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
                 ("Send this letter", "It goes out 30 minutes after you tap. You can cancel until then.")), letter["send"])
         if letter.get("copy"):  # after "we cannot tell" the box alone: the words above say when to use it
             act += ("" if letter["state"] == "unknown" else send_yourself()) + copy_box(row)
-        if one_tap:
+        if one_tap and not inline:
             # AGE-3184 census of main 6678b5a6 (12-18, throwaway copy, GET only): on the Approve page itself the line
             # under the button said "The Approve page then says whether it got there." The click comes back to Approve
             # (admin_panel.after_approve), so there it says "This page".
@@ -861,23 +929,53 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         # keeps its reason first, right under its status line: the reason is what G must read.
         if held:
             out.append(check)
-        pair = console_page_asks.beside(row, prior, edit_link, "" if held else check, said=check,
-                                        act="" if held else act, name=name)
-        out.append(pair)
-        if 'class="ask-pair"' in pair:
-            edit_link = ""  # AGE-3184: Edit sits on the letter itself; the page does not offer it twice
+        if inline:
+            # One form and one body, including for the alternate signed submit below.
+            # The phone script also guards the editor on a direct /review link.
+            out.append('<form class="letter-task" method="post" action="/approvals/edit-click-approve">'
+                       '<input type="hidden" name="csrf_token" value="%s">'
+                       '<input type="hidden" name="id" value="%s">'
+                       '<input type="hidden" name="return" value="review">%s' % (
+                           esc(token), esc(row["id"]), ap.revision_field(row)))
+            if message and field_name == "body":
+                out.append('<p role="alert" class="diag">%s. Nothing was saved or decided.</p>' % esc(message.rstrip(".")))
+                message = None
+                phone = ""  # The recovered text may differ from the passkey's saved text.
+            if messages is not None:
+                out.append(correspondence_calendar(messages, today))
+            out.append('<div class="ask-pair"><section%s>%s'
+                       '<label id="draft-editor" for="body">Draft letter</label>'
+                       '<textarea id="body" name="body" rows="12" required aria-describedby="draft-editor-help">\n%s</textarea>'
+                       '<p id="draft-editor-help">Edits need a new check before approval.</p>'
+                       '<button type="submit" class="save-letter">Save and approve</button>'
+                       '<p>For your mail Drafts only. Nothing is sent.</p>'
+                       '<details><summary>Check of the saved letter</summary>%s</details>'
+                       '<details class="alternate"%s><summary>Approve with a signature instead</summary>%s</details>'
+                       '</section>%s</div></form>' % (
+                           '' if in_queue else ' id="approve-queue"', act,
+                           esc(typed if field_name == "body" else row["body"]), check,
+                           ' open' if field_name == "signature" else '', signed,
+                           console_page_asks.panel(prior, office, said=check, name=name)))
+            edit_link = act = ""
             beside_shown = True
-            if not held:
-                act = ""  # said once, in the letter's column
+        else:
+            pair = console_page_asks.beside(row, prior, edit_link, "" if held else check, said=check,
+                                            act="" if held else act, name=name)
+            out.append(pair)
+            if 'class="ask-pair"' in pair:
+                edit_link = ""
+                beside_shown = True
+                if not held:
+                    act = ""
     if simple:
         try:  # the office's history as the draft check reads it (ask_gate.packet: no messages = first contact)
             first_letter = not prior["agencies"][office]["messages"]
         except (TypeError, KeyError):
             first_letter = False  # no history or no confirmed office: not known, so the past-due sentence stays
         subtitle = correspondence_subtitle(timeline_row, review_model, today, agency, first_letter)
-        if subtitle:
+        if subtitle and not inline:
             out.append('<p>%s</p>' % esc(subtitle))
-        if messages is not None:
+        if messages is not None and not inline:
             out.append(correspondence_calendar(messages, today))
         out.append(act)
         # AGE-3184 census 12-16: a held letter opened this box, so its page showed the whole letter a second time in
@@ -887,10 +985,11 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
         # A refused form always opens it (RETURN #2513): the reason and the typed text are inside it.
         out.append('<details%s><summary>Review notes and other actions</summary>' %
                    (" open" if message or (pending and not decisions and not beside_shown) else ""))
-    in_queue = queue_header is not None
+        if inline and subtitle:
+            out.append('<p>%s</p>' % esc(subtitle))
     if in_queue:
         out.append(queue_header)
-        if decisions and phone and not row.get("edit_pending"):
+        if decisions and phone and not row.get("edit_pending") and not inline:
             from .console_page_approve import GUIDE
             out.append(GUIDE)
     else:
@@ -954,7 +1053,6 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     if not in_queue:
         out.append(navigation(row, pending_rows))
     out.append("<dl>")
-    copy = row["kind"] in draft_templates.REVIEW_COPY_KINDS
     # AGE-3184: the envelope in words; the raw address and sender notes (codes such as "placement will be
     # unthreaded") follow in a closed Technical details box.
     mailbox = preview["from_note"] == "set by the Drafts mailbox config"
@@ -1008,7 +1106,7 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     field = '<label for="body">Draft text</label><textarea id="body" name="body" %s>\n%s</textarea>' % (
         'rows="12" required aria-describedby="draft-editor-help"' if editable else 'rows="28" readonly',
         esc(typed if field_name == "body" else row["body"]))
-    if editable:
+    if editable and not inline:
         # Keep the editor form open through the signing controls. Both buttons submit
         # this very textarea and revision; Save remains a separate action.
         out.append('<form method="post" action="/approvals/edit">'
@@ -1021,6 +1119,8 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
                    (esc(token), esc(row["id"]), ap.revision_field(row), warning_html,
                     "A changed draft needs a new approval." if revise else "Save your changes before you approve.",
                     field, "Revise; clears approval" if revise else "Save edit"))
+    elif inline:
+        out.append(warning_html)
     else:
         out.extend((warning_html, field))
     edits = history["edits"]
@@ -1074,11 +1174,9 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     if editable and not decisions:
         out.append("</form>")
     # AGE-3184: the exact words to sign stay whole and unchanged, folded in a "Text to sign" box (as on Next steps).
-    sign_box = '<details class="tech"><summary>Text to sign</summary><pre id="approval-payload">%s</pre>%s</details>'
-    command = ("<p>Sign these exact words with your approval key (<code>ssh-keygen -Y sign -n deflock-approval</code>) "
-               "and paste the signature below. The console holds no key and never signs.</p>")
     if decisions and not journal:
-        out.append('<h2>Approve</h2>%s<p>%s</p>' % (sign_box % (esc(payload.decode("utf-8")), ""), READ_ONLY))
+        out.append('<h2>Approve</h2><details class="tech"><summary>Text to sign</summary>'
+                   '<pre id="approval-payload">%s</pre></details><p>%s</p>' % (esc(payload.decode("utf-8")), READ_ONLY))
     elif decisions and row.get("edit_pending"):
         out.append('<h2>Approve</h2><p role="status">%s %s When the new text shows here, check it and '
                    'approve.</p></form>' % (EDIT_WAITING, LATER))
@@ -1086,16 +1184,8 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
             out.append('<p>Save or discard your edit first. If you already saved it, wait for the next records '
                        'update.</p>')
     elif decisions:
-        out.append('<h2>Approve</h2>' + sign_box % (esc(payload.decode("utf-8")), command))
-        if journal:
-            out.append("<p>%s</p>" % esc(console_journal.NOTE))
-        out.append("<p>Approving does not send or publish anything.%s</p>" % (
-            " It decides this copy only." if copy else " Check Drafts after you approve." if in_queue else ""))
-        approve = ("Approve with pasted signature" if phone else "Approve") if in_queue else approval_label(row, source.sending)
-        out.append('<label for="signature">Your signature over the words in "Text to sign"</label>'
-                   '<textarea id="signature" name="signature">%s</textarea>'
-                   '<button type="submit" formaction="/approvals/approve">%s</button></form>' %
-                   (esc(typed if field_name == "signature" else ""), esc(approve)))
+        if not inline:
+            out.append(signed + "</form>")
         out.append(phone)
         if in_queue:
             out.append('<p>Nothing is sent. After you approve, the next letter shows here.</p>')
@@ -1151,15 +1241,15 @@ def serve(handler):
     return _show(handler, ids[0], 200, None, choices[0] if choices else None)
 
 
-def refuse(handler, ident, message, typed, choice=None, *, rows=None):
-    """A refused review form: the review page again (400) with the reason; typed = (field, text) is echoed escaped.
+def refuse(handler, ident, message, typed, choice=None, *, rows=None, status=400):
+    """A refused review form: the review page again with the reason; typed = (field, text) is echoed escaped.
     rows, when given, is the queue read the caller already checked; the page renders that read, not a newer one."""
     if typed is None:
-        return _show(handler, ident, 400, (message, None, None), choice, rows=rows)
-    return _show(handler, ident, 400, (message,) + typed, choice, rows=rows)
+        return _show(handler, ident, status, (message, None, None), choice, rows=rows)
+    return _show(handler, ident, status, (message,) + typed, choice, rows=rows)
 
 
-def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, rows=None):
+def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, rows=None, queue_note="", remaining=None):
     from . import admin_panel as ap
 
     options = handler.options
@@ -1219,7 +1309,7 @@ def _show(handler, ident, status, refusal, choice=None, *, queue_header=None, ro
         page = render(project, row, history, preview, handler.csrf_token(), payload,
                       run_id=options["run_id"], refusal=refusal, source=source,
                       journal=journal, context=context, pending_rows=rows.values(), phone=phone, queue_header=queue_header,
-                      review_model=review_model, today=today,
+                      review_model=review_model, today=today, queue_note=queue_note, remaining=remaining,
                       click_available=journal and handler.server.access_keys is not None)
     except (approval_queue.ApprovalQueueError, mail_send.MailSendError, mail_drafts.MailDraftError,
             OSError, ValueError, KeyError, TypeError):

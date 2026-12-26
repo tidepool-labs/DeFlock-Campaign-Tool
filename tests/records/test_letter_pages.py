@@ -204,8 +204,8 @@ class Pages(Console):
     def test_ready_in_live_and_test_and_off(self):
         self.switch(None)
         off = self.page("/review?id=ID")
-        self.assertEqual(buttons(off), {"Approve this letter", "Approve. It is not sent. Sending is not set up on this console."}
-                         | TODAY - {APPROVE, "Approve. It is not sent."})
+        self.assertEqual(buttons(off), {"Save and approve", "Approve. It is not sent. Sending is not set up on this console."}
+                         | TODAY - {APPROVE, "Save edit", "Approve. It is not sent."})
         for word in ("", "on", "LIVE", "live test"):
             self.switch(word)
             self.assertEqual(self.page("/review?id=ID"), off)
@@ -283,7 +283,7 @@ class Pages(Console):
 
     def test_a_held_letter_has_no_button(self):
         self.make_export(RUN + "-3", lambda dest: (dest / "console-model" / "ask-ledger.json").unlink())
-        self.assertEqual(buttons(self.page("/review?id=ID")) & {SEND, APPROVE, "Approve this letter"}, set())
+        self.assertEqual(buttons(self.page("/review?id=ID")) & {SEND, APPROVE, "Approve this letter", "Save and approve"}, set())
 
     def test_an_older_choice_keeps_its_words_and_hides_both_buttons(self):
         for action, value, said in (
@@ -297,7 +297,7 @@ class Pages(Console):
                     self.write((0, action, value))
                     page = self.page("/review?id=ID", 1)
                     self.assertIn(said, self.status(page))
-                    self.assertEqual(buttons(page) & {SEND, APPROVE, "Approve this letter"}, set())
+                    self.assertEqual(buttons(page) & {SEND, APPROVE, "Approve this letter", "Save and approve"}, set())
         self.write(TAP, end(3, "cancelled"), (5, "reject", "not now"))  # also over what the button had to say
         self.assertTrue(self.status(self.page("/review?id=ID", 6)).startswith("You turned this letter down."))
 
