@@ -389,6 +389,10 @@ def _accepted_gaps(path, report):
         data = _read_json(path)
         if not data or data.get("schema") != ACCEPTED_GAPS_SCHEMA:
             return False
+        # Checked from the file's side: a count of zero has no item.
+        if any(data["accepted"][code] != sum(item["count"] for item in report["needs_g"] if item["code"] == code)
+               for code in EXACT_COUNTS if code in data["accepted"]):
+            return False
         counted = []
         for item in report["needs_g"]:
             gap = (item["stage"], item["code"])
@@ -396,8 +400,7 @@ def _accepted_gaps(path, report):
                 continue
             limit = data["accepted"].get(item["code"])
             if (item["severity"] == "blocking" or gap not in ACCEPTABLE_GAPS
-                    or type(limit) is not int or item["count"] > limit
-                    or (item["code"] in EXACT_COUNTS and item["count"] != limit)):
+                    or type(limit) is not int or item["count"] > limit):
                 return False
             counted.append(item)
         for stage in report["stages"]:

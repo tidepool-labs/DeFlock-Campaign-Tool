@@ -180,7 +180,7 @@ class SnapshotTests(Base):
                     ("extract", "EXTRACT_CORRUPT_DOCUMENT", "action", corrupt),
                     ("extract", "EXTRACT_PRESERVE_PENDING", "info", waiting),
                     ("adoption", "ADOPT_BACKUP_SKIPPED", "info", 1), *extra]
-            return [dict(zip(("stage", "code", "severity", "count"), row)) for row in rows]
+            return [dict(zip(("stage", "code", "severity", "count"), row)) for row in rows if row[3]]  # as the runner
 
         report["needs_g"] = needs()
         for target in (self.target_dir / "reports" / (report["run_id"] + ".json"), self.target_dir / "run-report.json"):
@@ -219,6 +219,7 @@ class SnapshotTests(Base):
                              ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:]),
                              # A backlog beside accepted failures is a document not yet read.
                              ("more waiting documents", needs(waiting=5)), ("fewer than accepted", needs(waiting=3)),
+                             ("none waiting any more", needs(waiting=0)),
                              ("deferred documents", needs(extra=[("extract", "EXTRACT_DEFERRED", "info", 1)])),
                              # A document waiting for a decoder is skipped, so it covers no failure.
                              ("a decoder wait covers no failure", needs(corrupt=2, extra=[
