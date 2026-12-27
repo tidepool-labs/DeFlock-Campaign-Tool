@@ -81,7 +81,9 @@ def _collect(db, processing, reviews):
     counts, rows, truncated, total = dict(pending=0, confirmed=0, rejected=0), [], False, 0
     waiting = 0  # waiting rows listed so far: the cap counts these only, never the pages already decided
     texts = {}
-    for page in flagged:
+    # Pages pinned for a model correction are listed first, so the cap never hides them from the model check.
+    pinned = frozenset().union(*map(ocr_review.correction_pages, ocr_review.MODEL_CHECK_SCOPES))
+    for page in sorted(flagged, key=lambda p: (p["original_sha256"], p["page_no"]) not in pinned):
         decision = decisions.get(ocr_review.binding(page))
         correction = None if decision else corrections.get(ocr_review.binding(page))
         state = {"confirmed": "confirmed", "rejected": "rejected"}.get(decision, "corrected" if correction else "pending")
@@ -110,6 +112,7 @@ def _collect(db, processing, reviews):
                 row["text"] = text[:MAX_PAGE_TEXT]
                 total += len(row["text"].encode("utf-8"))
         rows.append(row)
+    rows.sort(key=lambda r: (r["original_sha256"], r["page_no"]))
     return {"rows": rows, "counts": counts, "truncated": truncated}
 
 

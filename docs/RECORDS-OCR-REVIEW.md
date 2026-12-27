@@ -17,7 +17,10 @@ pinned in `ocr_review.MODEL_CHECK_SCOPES` by a reviewed change (scope
 `AGE-2698-PASO`: the 73 Paso Robles PD 26-310 pages, G 12-10: "Yes: the same
 model check for the 73 Paso Robles pages too"; scope `AGE-893-SCANS`: 347
 scanned pages of five released documents, G 12-21: "SCANS YES", check only, no
-model correction) may be model-checked; any other
+model correction; scope `AGE-893-PAGES`: 222 held pages of released documents
+from four agencies, G 12-26: "Yes, check the pages", with model correction of
+the doubtful ones; pages pinned for correction are listed first so the console
+list's cap never hides them) may be model-checked; any other
 OCR queue needs G's separate OK and its own pin.
 `python3 -m campaign_tool.records.ocr_model_check prepare` renders each waiting
 page (`pdftoppm`, 150 dpi) and writes its exported OCR text and `checks.json`
