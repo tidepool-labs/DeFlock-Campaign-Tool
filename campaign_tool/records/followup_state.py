@@ -3,12 +3,14 @@ import argparse
 import json
 import re
 import sys
+from collections import Counter
 from operator import call
 
 from . import item_tiers, playbook
 from .outcomes import received_items, response_items, timeline
 
 SCHEMA = "records-followup-state-v1"
+IDENTITY_HOLD = "request_identity_ambiguous"
 _BOOK = playbook.load()  # Immutable shipped rules; classify itself performs no IO.
 _AGENCY = frozenset({"acknowledged", "extension notice", "determination", "production",
                      "denial", "no records", "fee estimate", "clarification requested", "received"})
@@ -123,14 +125,28 @@ def _read(path):
     return response_items._read_json(path)
 
 
-def _index(rows):
+def _request_key(row):
+    key = (row.get("agency_key"), row.get("request_id"))
+    if not all(isinstance(k, str) and k for k in key):
+        raise ValueError("followup_state_duplicate_or_invalid_request")
+    return key
+
+
+def _index(rows, *, omit=()):
+    """Strict join for unique requests; callers may omit already-verified identity holds."""
     result = {}
     for row in rows:
-        key = (row.get("agency_key"), row.get("request_id"))
-        if not all(isinstance(k, str) and k for k in key) or key in result:
+        key = _request_key(row)
+        if key in omit:
+            continue
+        if key in result:
             raise ValueError("followup_state_duplicate_or_invalid_request")
         result[key] = row
     return result
+
+
+def _held_keys(states):
+    return {_request_key(row) for row in states["requests"] if IDENTITY_HOLD in row.get("flags", ())}
 
 
 def classify_run(project, run_id, ask=call):
@@ -151,23 +167,40 @@ def classify_run(project, run_id, ask=call):
         ratings = {"schema": response_items.SCHEMA, "run_id": run_id, "requests": []}
     if ratings.get("schema") != response_items.SCHEMA or ratings.get("run_id") != run_id:
         raise ValueError("followup_state_ratings")
-    by_items = _index(ratings["requests"])
     # The timeline omits asked/status; only join a supplied register that matches its binding.
+    bound = False
     try:
         register = response_items._parse(ask(response_items._read_bytes, root / "CURRENT-REQUEST-REGISTER.json"))
     except FileNotFoundError:
         register = {"requests": []}
     else:
-        if "register_sha256" in report and report["register_sha256"] != timeline.register_sha256(register):
-            raise ValueError("followup_state_invalid_input")
+        if "register_sha256" in report:
+            if report["register_sha256"] != timeline.register_sha256(register):
+                raise ValueError("followup_state_invalid_input")
+            bound = True
     # Dated registers must declare the same canonical ISO day; legacy ones may omit it.
     if "as_of" in register and register["as_of"] != report_day.isoformat():
         raise ValueError("followup_state_invalid_input")
-    by_register = _index(register["requests"])
-    _index(report["requests"])
+    register_rows, timeline_rows = register["requests"], report["requests"]
+    register_counts = Counter(map(_request_key, register_rows))
+    timeline_counts = Counter(map(_request_key, timeline_rows))
+    # A duplicate can only be projected as a hold when it comes from the bound register itself.
+    if any(n > 1 for counts in (register_counts, timeline_counts) for n in counts.values()):
+        if not bound or register_counts != timeline_counts:
+            raise ValueError("followup_state_duplicate_or_invalid_request")
+    ambiguous = timeline.ambiguous_request_aliases(register_rows)
+    holds = {_request_key(row) for row in register_rows if not ambiguous.isdisjoint(timeline.request_aliases(row))}
+    by_register = _index(register_rows, omit=holds)
+    by_items = _index(ratings["requests"], omit=holds)
     rows = []
-    for req in report["requests"]:
-        key = (req["agency_key"], req["request_id"])
+    for req in timeline_rows:
+        key = _request_key(req)
+        if key in holds:
+            # Retain every timeline row, but do not guess which evidence or scope belongs to which owner.
+            rows.append(dict(agency_key=key[0], request_id=key[1], state="unknown",
+                             flags=["register_issues", IDENTITY_HOLD], open_items=[],
+                             item_needs={name: [] for name in _NEEDS}, evidence={"events": [], "item_numbers": []}))
+            continue
         original = by_register.get(key, {})
         merged = dict(req, asked=original.get("asked"), status=original.get("status"))
         row = by_items.get(key)

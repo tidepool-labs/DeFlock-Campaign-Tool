@@ -65,6 +65,14 @@ class Base(unittest.TestCase):
 
 
 class SettingsAndStates(Base):
+    def test_identical_register_rows_hold_before_queue_write(self):
+        self.enable()
+        entries = [row(), row(), row(request="unrelated")]
+        self.put_register(entries)
+        result = fc.queue_followups(self.root, "run-1")
+        self.assertEqual((result["created"], result["skipped_issue"],
+                          [r["request_id"] for r in self.queued()]), (1, 2, ["unrelated"]))
+
     def test_off_by_default(self):
         self.put_register([row(), row("ag2", "req-2")])
         self.assertEqual(fc.queue_followups(self.root, "run-1")["skipped_off"], 2)
@@ -337,9 +345,9 @@ class LetterText(Base):
         before = self.queued()
         self.configure("Changed project signature")
         for run in ("run-1", "run-2"):
-            self.put_register([row(), row()], run=run)  # duplicate source rows remain idempotent
+            self.put_register([row()], run=run)  # Replay a uniquely identified request, not two register rows.
             result = fc.queue_followups(self.root, run)
-            self.assertEqual((result["created"], result["existing"]), (0, 2))
+            self.assertEqual((result["created"], result["existing"]), (0, 1))
             self.assertEqual(self.queued(), before)
         self.assertNotEqual(body, old_body)
 
@@ -797,7 +805,10 @@ class ReminderStatus(Base):
         status = lambda rows, queue: fc.reminder_status(doc(rows), settings, queue, as_of=AS_OF)
         ready = status([request], [q])
         self.assertEqual(ready[0]["state"], "drafted")
-        self.assertEqual(status([request, request], [q, q]), ready)
+        self.assertEqual(status([request], [q, q]), ready)
+        held, = status([request, request.copy()], [q])
+        self.assertEqual((held["state"], held["reason"]), (None, tl.AMBIGUOUS_IDENTITY))
+        self.assertNotIn("queue_id", held)
         for state in ("cancelled", "expired"):
             result = status([request], [q | {"status": state}])[0]
             self.assertIsNone(result["state"])

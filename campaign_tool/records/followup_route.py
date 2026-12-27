@@ -214,7 +214,7 @@ def route(state_row, clock_row, queue_rows, as_of, *, items=None, coverage_rows=
     if identity_hold:
         # An unplaced draft cannot cover any request, even with a coverage-table override.
         return dict(out, handled_by="manual", unreconciled=sorted(unresolved),
-                    reason="coverage_unreconciled" if unresolved else "request_identity_ambiguous")
+                    reason="coverage_unreconciled" if unresolved else followup_state.IDENTITY_HOLD)
     if (number in (5, 6, 7, 8, 9) or (number == 10 and "register_issues" not in state_row.get("flags", []))) \
             and _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entries, as_of, opened, needs,
                                     unresolved):
@@ -306,10 +306,10 @@ def same_run_denials(project, run_id, ask):
 def _register_identities(register):
     """Index both exact references so an alias cannot hide another request's public ID."""
     identities = {}
-    for key, row in followup_state._index(register["requests"]).items():
-        for ref in (key[1], row.get("ledger_request_id")):
-            if isinstance(ref, str) and ref:
-                identities.setdefault((key[0], ref), set()).add(key)
+    for row in register["requests"]:
+        key = followup_state._request_key(row)
+        for alias in timeline.request_aliases(row):
+            identities.setdefault(alias, []).append(key)  # Two rows can have the same public key.
     return identities
 
 
@@ -319,7 +319,7 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
     ask = ask or cache(call)
     if findings is None and analysis_root is not None:
         findings = followup_findings.load_reviewed_contradictions(project, run_id, analysis_root, ask)
-    states = ask(followup_state.classify_run, project, run_id, ask)
+    states = cast(dict, ask(followup_state.classify_run, project, run_id, ask))
     project = followup_state.received_items._safe_dir(project)
     root = project / "run-outputs" / run_id
     register = followup_clock.read_register(project, run_id, partial(ask, followup_state.response_items._read_bytes))
@@ -329,13 +329,15 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
     identity_holds = {key for owners in identities.values() if len(owners) > 1 for key in owners}
     queue = cast(list[dict], ask(approval_queue.load_queue, project))
     report = ask(followup_state._read, root / "outcomes" / "timeline.json")
+    unique = dict(register, requests=[row for row in register["requests"]
+                                      if followup_state._request_key(row) not in identity_holds])
     clocks = followup_state._index(followup_clock.clock_table(
-        register, ask(followup_clock.load_settings, project), queue, report, as_of=states["as_of"]))
+        unique, ask(followup_clock.load_settings, project), queue, report, as_of=states["as_of"]))
     try:
-        ratings = ask(followup_state._read, root / "outcomes" / "response-items.json")
+        ratings = cast(dict, ask(followup_state._read, root / "outcomes" / "response-items.json"))
     except FileNotFoundError:
         ratings = {"requests": []}
-    by_items = followup_state._index(ratings["requests"])
+    by_items = followup_state._index(ratings["requests"], omit=identity_holds)
     tables = {r["agency_key"]: _table(project, r["agency_key"]) if _file_safe(r["agency_key"]) else []
               for r in states["requests"]}
     denials = same_run_denials(project, run_id, ask)
@@ -348,7 +350,7 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
                 continue
             ref = q["request_id"]
             owners = identities.get((key[0], ref), ())
-            if owners == {key}:
+            if owners == [key] and key not in identity_holds:
                 matching.append(q)
             elif key in owners or ref == key[1]:
                 if q.get("kind") in COVERERS and q.get("status") in ("pending", "approved"):

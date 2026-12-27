@@ -376,6 +376,10 @@ class RunTests(unittest.TestCase):
             for r in run(coverage=coverage, other_ref="ledger1"):
                 self.assertEqual((r["handled_by"], r["reason"], r["unreconciled"], r["asks_for"], r["covered"]),
                                  ("manual", "coverage_unreconciled", [qid], [], []))
+            for ref in ("FB-17", "ledger1"):
+                for r in run(dict(pending, request_id=ref), coverage, other_ref="FB-17"):
+                    self.assertEqual((r["handled_by"], r["reason"], r["unreconciled"], r["asks_for"], r["covered"]),
+                                     ("manual", "coverage_unreconciled", [qid], [], []))
             for r in run(dict(pending, status="cancelled"), other_ref="ledger1"):
                 self.assertEqual((r["handled_by"], r["reason"], r["unreconciled"], r["asks_for"], r["covered"]),
                                  ("manual", "request_identity_ambiguous", [], [], []))

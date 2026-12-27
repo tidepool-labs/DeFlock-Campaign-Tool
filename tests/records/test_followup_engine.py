@@ -105,6 +105,45 @@ class EngineTests(Base):
         self.assertEqual(msg["Subject"], "Re: Records")
         self.assertTrue(md.placements(self.project)[0]["threaded"])
 
+    def test_bound_duplicate_public_reference_routes_both_to_review_and_queues_unrelated(self):
+        self.build_ledger()
+        self.settings()
+        out = self.fixture()
+        source = out.parent / fc.REGISTER_NAME
+        register = json.loads(source.read_text())
+        good, = register["requests"]
+        duplicates = [dict(good, request_id="shared", ledger_request_id=ref, asked=f"Scope {ref}")
+                      for ref in ("ledger-a", "ledger-b")]
+        register["requests"] = [duplicates[0], good, duplicates[1]]
+        source.write_text(json.dumps(register))
+        report = timeline.build_timeline(register, None, [], [], [], run_id="r1")
+        (out / "timeline.json").write_text(json.dumps(report))
+        ratings = json.loads((out / "response-items.json").read_text())
+        rated, = ratings["requests"]
+        ratings["requests"] += [dict(rated, request_id="shared", ledger_request_id=r["ledger_request_id"])
+                               for r in duplicates]
+        (out / "response-items.json").write_text(json.dumps(ratings))
+
+        routes = fr.route_run(self.project, "r1")
+        self.assertEqual([(r["request_id"], r["handled_by"], r["asks_for"]) for r in routes],
+                         [("shared", "manual", []), (good["request_id"], "engine", [1]), ("shared", "manual", [])])
+        states = fe.fs.classify_run(self.project, "r1")["requests"]
+        for i in (0, 2):
+            self.assertEqual((routes[i]["reason"], routes[i]["covered"]), ("request_identity_ambiguous", []))
+            self.assertEqual((states[i]["state"], states[i]["open_items"], states[i]["evidence"]),
+                             ("unknown", [], {"events": [], "item_numbers": []}))
+        result = fe.run(self.project, "r1", apply=True)
+        self.assertEqual((result["queued"], result["manual_reasons"]), (1, {"request_identity_ambiguous": 2}))
+        self.assertEqual([r["request_id"] for r in self.queued()], [good["request_id"]])
+
+        bad_reports = [{k: v for k, v in report.items() if k != "register_sha256"},
+                       dict(report, requests=report["requests"][:-1]),
+                       dict(report, requests=report["requests"] + report["requests"][:1])]
+        for bad in bad_reports:
+            (out / "timeline.json").write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "followup_state_duplicate_or_invalid_request"):
+                fr.route_run(self.project, "r1")
+
     def test_reply_source_excludes_explicitly_sent_filings(self):
         self.settings()
         incoming = self.source(received_at="2030-01-12T18:00:00Z")

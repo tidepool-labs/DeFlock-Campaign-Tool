@@ -8,6 +8,7 @@ import re
 import sys
 from functools import cache
 from operator import call
+from typing import cast
 
 from . import approval_queue as aq, campaign_config, case_builder, followup_advisories, followup_clock, followup_drafter
 from . import ask_gate, followup_findings
@@ -90,16 +91,19 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
     if analysis_root is not None:
         findings = followup_findings.load_reviewed_contradictions(project, run_id, analysis_root, ask)
     routes = followup_route.route_run(project, run_id, findings=findings, ask=ask)
-    states = ask(fs.classify_run, project, run_id, ask)
+    states = cast(dict, ask(fs.classify_run, project, run_id, ask))
     if as_of is not None and as_of != states["as_of"]:
         raise ValueError("followup_engine_as_of_stale")
     project = received_items._safe_dir(project)
     root = project / "run-outputs" / run_id / "outcomes"
-    requests = fs._index(ask(fs._read, root / "timeline.json")["requests"])
-    ratings = ask(fs._read, root / "response-items.json")
+    holds = fs._held_keys(states)
+    report = cast(dict, ask(fs._read, root / "timeline.json"))
+    requests = fs._index(report["requests"], omit=holds)
+    ratings = cast(dict, ask(fs._read, root / "response-items.json"))
     if ratings.get("schema") != fs.response_items.SCHEMA or ratings.get("run_id") != run_id:
         raise ValueError("followup_engine_ratings_stale")
-    by_items, by_state = fs._index(ratings["requests"]), fs._index(states["requests"])
+    by_items = fs._index(ratings["requests"], omit=holds)
+    by_state = fs._index(states["requests"], omit=holds)
     try:
         received = ask(fs._read, root / "received-items.json")
     except FileNotFoundError:

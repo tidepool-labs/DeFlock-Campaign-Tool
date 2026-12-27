@@ -322,7 +322,7 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
               "skipped_tie_pending": 0}
     ledger_refs = _ledger_refs(register)
     rows = register.get("requests", [])
-    ambiguous = timeline.ambiguous_request_aliases(rows, allow_exact_replay=True)
+    ambiguous = timeline.ambiguous_request_aliases(rows)
     found = []
     for row in rows:
         alias = _alias_reason(row, ledger_refs)
@@ -382,10 +382,13 @@ def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset(
     queued = {(r["item_id"], r["kind"]): r for r in queue_rows}
     out, seen = [], set()
     ledger_refs = _ledger_refs(register)
-    for row in register.get("requests", []):
+    rows = register.get("requests", [])
+    ambiguous = timeline.ambiguous_request_aliases(rows)
+    for row in rows:
         setting = _setting(settings, row["agency_key"])
         closed = str(row.get("status", "")).strip().casefold() in CLOSED
-        hold_reason = (_arrival_hold_reason(row) or _tie_hold_reason(row, waiting) or _alias_reason(row, ledger_refs)
+        identity = timeline.AMBIGUOUS_IDENTITY if not ambiguous.isdisjoint(timeline.request_aliases(row)) else None
+        hold_reason = (_arrival_hold_reason(row) or _tie_hold_reason(row, waiting) or identity or _alias_reason(row, ledger_refs)
                        or _clarification_hold_reason(row))
         for kind, clock_date, due in followup_due(dict(row, status="open"), setting):
             source = row.get("deadline" if kind == "determination" else "promised") or {}
