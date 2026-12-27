@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from . import approval_queue, campaign_config, draft_templates, followup_advisories
 from .intake.folder import secure_open
 from .ledger.store import checked_path
+from .outcomes import timeline
 from .outcomes.register import production_admission
 
 SETTINGS_FILE = "followup-settings.json"
@@ -320,13 +321,16 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
     counts = {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 0,
               "skipped_tie_pending": 0}
     ledger_refs = _ledger_refs(register)
+    rows = register.get("requests", [])
+    ambiguous = timeline.ambiguous_request_aliases(rows)
     found = []
-    for row in register.get("requests", []):
+    for row in rows:
         alias = _alias_reason(row, ledger_refs)
+        identity = timeline.AMBIGUOUS_IDENTITY if not ambiguous.isdisjoint(timeline.request_aliases(row)) else None
         arrival, tie = _arrival_hold_reason(row), None
         if not arrival:
             tie = _tie_hold_reason(row, waiting)  # Do not chase an agency whose reply may be waiting to be tied.
-        reason = arrival or tie or alias or _clarification_hold_reason(row)
+        reason = arrival or tie or identity or alias or _clarification_hold_reason(row)
         if reason:  # One skip per row; already queued drafts are never touched.
             counts["skipped_answer_unrecorded" if arrival else "skipped_tie_pending" if tie else "skipped_issue"] += 1
             if held is not None:

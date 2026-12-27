@@ -108,11 +108,27 @@ def _event(day, kind, summary, source, **extra):
 
 
 AGENCY_WIDE = "agency-wide"  # next_steps.AGENCY_WIDE: the queue label for a draft tied to no single request
+AMBIGUOUS_IDENTITY = "Resolve the ambiguous request identity before following up"
 
 
 def _matches(row, agency, request):
     return (agency == row.get("agency_key") and request is not None
             and request in (row.get("ledger_request_id"), row.get("request_id")))
+
+
+def request_aliases(row):
+    """Same-agency exact aliases; equal internal and external IDs count once per row."""
+    return {(row.get("agency_key"), ref) for ref in (row.get("ledger_request_id"), row.get("request_id"))
+            if isinstance(ref, str) and ref}
+
+
+def ambiguous_request_aliases(rows):
+    seen, ambiguous = set(), set()
+    for row in rows:
+        aliases = request_aliases(row)
+        ambiguous.update(seen.intersection(aliases))
+        seen.update(aliases)
+    return ambiguous
 
 
 def _extension_chain(clock, events):
@@ -194,12 +210,17 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
     today = _day(register.get("as_of"))
     _need(today is not None, "timeline_register_as_of")
     requests, matched = [], set()
+    rows = register.get("requests", [])
+    ambiguous = ambiguous_request_aliases(rows)
     items = list((received or {}).get("items", []))
     from . import mail_views
     mailed = {(i["filing"]["draft_id"], i["filing"]["revision"]): (i["agency_id"], i["request_id"])
               for i in items if i.get("filing", {}).get("kind") == "sent"}
 
-    for row in register.get("requests", []):
+    def binds(row, agency, request):
+        return _matches(row, agency, request) and (agency, request) not in ambiguous
+
+    for row in rows:
         agency, request = row.get("agency_key"), row.get("ledger_request_id")
         events, draft_rows = [], []
         clock = row.get("deadline") or {}
@@ -207,6 +228,9 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
             events.append(_event(_day(clock["determination_at"]), "determination",
                                  "determination recorded in the register", {"kind": "register", "request": row.get("request_id")}))
         issues = list(row.get("issues", []))
+        identity_hold = not ambiguous.isdisjoint(request_aliases(row))
+        if identity_hold:
+            issues.append(AMBIGUOUS_IDENTITY)
         produced, issue = production_admission(row.get("production_at"), today, _day(row.get("request_date")))
         if issue and issue not in issues:
             issues.append(issue)
@@ -224,7 +248,7 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                  {"kind": "register", "request": row.get("request_id")},
                                  new_dates=[_iso(_day(promise["date"]))]))
         for it in items:
-            if not _matches(row, *mail_views.identity(it)):
+            if not binds(row, *mail_views.identity(it)):
                 continue
             matched.add(("item", it.get("item_id")))
             label = it.get("filing", {}).get("kind")
@@ -250,14 +274,14 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
         for d in drafts:
             placed = mailed.get((d.get("id"), d.get("revision")))
             if placed:
-                if _matches(row, *placed):
+                if binds(row, *placed):
                     matched.add(("draft", d["id"]))
                     events.append(_event(_day(_correspondence_date(d.get("created_at"))), "draft",
                                          "draft sent from mail", {"kind": "approval_journal", "draft_id": d["id"]},
                                          draft_kind=d["kind"], draft_status="sent"))
                 continue
             # An agency-wide next-step draft (queue label for "no request") belongs to every request of that agency.
-            if not (_matches(row, d.get("agency_id"), d.get("request_id"))
+            if not (binds(row, d.get("agency_id"), d.get("request_id"))
                     or (d.get("agency_id") == agency and d.get("request_id") == AGENCY_WIDE)):
                 continue
             matched.add(("draft", d.get("id")))
@@ -267,7 +291,7 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                  {"kind": "approval_journal", "draft_id": d.get("id")},
                                  draft_kind=d.get("kind"), draft_status=d.get("status")))
         for o in outbox:
-            if not _matches(row, o.get("agency_id"), o.get("request_id")) or o.get("state") != "sent":
+            if not binds(row, o.get("agency_id"), o.get("request_id")) or o.get("state") != "sent":
                 continue
             matched.add(("outbox", o.get("idempotency_key")))
             followup = o.get("kind") == "send_followup"
@@ -278,7 +302,7 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                  correspondence_date=_correspondence_date(o.get("sent_at"))))
         manual_by_id = {}
         for m in manual:
-            if not _matches(row, m.get("agency_id"), m.get("request_id")):
+            if not binds(row, m.get("agency_id"), m.get("request_id")):
                 continue
             event_id, corrects = m.get("event_id"), m.get("corrects")
             matched.add(("manual", event_id))
@@ -320,7 +344,8 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                                   "recorded_due", "determination_at")},
             "extension_chain": chain,
             "overdue_marks": marks,
-            "next_action": mail_views.action(row, live, _next_action(row, stage, draft_rows, closed, marks)),
+            "next_action": ({"owner": "coordinator", "action": AMBIGUOUS_IDENTITY} if identity_hold else
+                            mail_views.action(row, live, _next_action(row, stage, draft_rows, closed, marks))),
             "issues": issues,
             "events": [{k: v for k, v in e.items() if k not in ("analysed", "undated")} for e in events]})
     unmatched = {kind: sum(1 for t, key in (

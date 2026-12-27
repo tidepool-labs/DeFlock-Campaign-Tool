@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from campaign_tool.records import events_import as ei
-from campaign_tool.records import cli
+from campaign_tool.records import approval_queue, cli, console_board, followup_clock, followup_state
 from campaign_tool.records import console_manual_events as cm
 from campaign_tool.records.outcomes import timeline as tl
 
@@ -60,6 +60,77 @@ class EventsImport(unittest.TestCase):
                                         "--agency-key", agency_key, *args]), contextlib.redirect_stdout(output):
             code = cli.main()
         return code, output.getvalue()
+
+    def test_closure_requires_unique_request(self):
+        from tests.records.test_timeline import clock, make_project, row as request
+
+        self.stage_rows([row("close", "closed")])
+        code, output = self.command("--apply")
+        self.assertEqual((code, json.loads(output)["added"]), (0, 1))
+        original = self.journal.read_bytes()
+        late = clock(state="past_due_reminder", due="2026-10-20")
+        for case, canonical, other_ref, closed, overdue, held in (
+                ("overlap", "req-1", "req-1", [], ["REF-1", "REF-2", "req-1"], ["REF-1", "req-1"]),
+                ("canonical", "req-1", "REF-3", ["REF-1"], ["REF-2", "REF-3"], []),
+                ("external", "req-4", "REF-3", ["req-1"], ["REF-2", "REF-3"], []),
+                ("same ID on one row", "req-1", "REF-3", ["req-1"], ["REF-2", "REF-3"], [])):
+            with self.subTest(case=case):
+                first_ref = "req-1" if case in ("external", "same ID on one row") else "REF-1"
+                first = request(first_ref, "alpha-pd", canonical, late)
+                second = dict(request(other_ref, "alpha-pd", deadline=late), ledger_request_id=None)
+                other_office = request("REF-2", "beta-pd", "req-1", late)
+                doc = {"schema": followup_clock.REGISTER_SCHEMA, "as_of": "2026-11-06",
+                       "requests": [first, second, other_office]}
+                project = make_project(self.project / case, doc)
+                journal = project / self.journal.name
+                journal.write_bytes(original)
+                tl.write_run_timeline(project, "run1")
+                timeline_file = project / "run-outputs" / "run1" / "outcomes" / "timeline.json"
+                report = json.loads(timeline_file.read_text())
+                self.assertEqual(sorted(r["request_id"] for r in report["requests"] if r["closed"]), closed)
+                self.assertEqual(report["unmatched"]["manual"], int(bool(held)))
+                model = {"timeline": {"state": "ok", "doc": report}, "tiers": {"state": "absent"}}
+                board = console_board.board_rows(model, tl._day(doc["as_of"]))
+                self.assertEqual(sorted(r["request_id"] for r in board if console_board.keep(r, "overdue")), overdue)
+                self.assertEqual(sorted(r["request_id"] for r in board if r["owner"] == "coordinator"
+                                        and "identity" in r["next_action"]), held)
+                states = followup_state.classify_run(project, "run1")["requests"]
+                self.assertEqual(sorted(r["request_id"] for r in states if r["state"] == "closed"), closed)
+                if held:
+                    self.assertEqual(sorted(r["request_id"] for r in states if r["state"] == "unknown"), held)
+                self.assertEqual(journal.read_bytes(), original)
+
+    def test_ambiguous_clocks_held_before_queue_write(self):
+        from tests.records.test_timeline import clock, make_project, row as request
+
+        late = clock(state="past_due_reminder", due="2026-10-20")
+        first = request("REF-1", "alpha-pd", "req-1", late)
+        second = dict(request("req-1", "alpha-pd", deadline=late), ledger_request_id=None)
+        other_office = request("REF-2", "beta-pd", "req-1", late)
+        project = make_project(self.project, {"schema": followup_clock.REGISTER_SCHEMA, "as_of": "2026-11-06",
+                                              "requests": [first, second, other_office]})
+        settings_file = project / followup_clock.SETTINGS_FILE
+        settings_file.write_text(json.dumps({"schema": followup_clock.SETTINGS_SCHEMA,
+                                             "default": {"autonomy": "draft"}}))
+        settings_file.chmod(0o600)
+        queued = followup_clock.queue_followups(project, "run1")
+        self.assertEqual([(r["agency_id"], r["request_id"]) for r in approval_queue.load_queue(project)],
+                         [("beta-pd", "REF-2")])
+        self.assertEqual((queued["created"], queued["skipped_issue"]), (1, 2))
+
+    def test_other_timeline_evidence_uses_same_unique_binding(self):
+        from tests.records.test_timeline import build, reg, row as request
+
+        scope = {"agency_id": "ag1", "request_id": "L-1"}
+        approved = {**scope, "id": "draft-1", "kind": "followup", "status": "approved", "created_at": "2026-11-04"}
+        sent = {**scope, "state": "sent", "sent_at": "2026-11-04", "idempotency_key": "sent-1"}
+        received = {"items": [{**scope, "item_id": "in-1", "kind": "records", "received_at": "2026-11-05"}]}
+        unresolved = build(reg(request(), request("L-1", ledger="L-2")), received, drafts=[approved], outbox=[sent])
+        self.assertEqual(unresolved["unmatched"], {"item": 1, "draft": 1, "outbox": 1, "manual": 0})
+        self.assertTrue(all(not r["events"] for r in unresolved["requests"]))
+        resolved = build(reg(request(), request("R-2", ledger="L-2")), received, drafts=[approved], outbox=[sent])
+        self.assertEqual(resolved["unmatched"], {"item": 0, "draft": 0, "outbox": 0, "manual": 0})
+        self.assertEqual([len(r["events"]) for r in resolved["requests"]], [3, 0])
 
     def test_dry_run_refusal_allow_apply_timeline_and_repeat(self):
         code, output = self.command()
