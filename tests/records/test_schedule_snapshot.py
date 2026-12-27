@@ -8,7 +8,8 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from campaign_tool.records import pipeline_health as ph, run_report, schedule, schedule_snapshot as ss
+from campaign_tool.records import native_extract, pipeline_health as ph, run_report, run_stages, schedule
+from campaign_tool.records import schedule_snapshot as ss
 from tests.records.test_pipeline_health import Base, NOW, REPO, report_for
 from tests import test_records_runtime as rt
 
@@ -174,10 +175,11 @@ class SnapshotTests(Base):
         stages["extract"].update(status="warn", error_code="EXTRACT_DOCUMENT_FAILURES",
                                  counts={"input": 9, "output": 0, "skipped": 6, "failed": 3})
 
-        def needs(adoption=5, corrupt=3, extra=()):
+        def needs(adoption=5, corrupt=3, waiting=4, extra=()):
             rows = [("adoption", "ADOPTION_CODED_GAPS", "info", adoption),
                     ("extract", "EXTRACT_CORRUPT_DOCUMENT", "action", corrupt),
-                    ("extract", "EXTRACT_PRESERVE_PENDING", "info", 400), *extra]
+                    ("extract", "EXTRACT_PRESERVE_PENDING", "info", waiting),
+                    ("adoption", "ADOPT_BACKUP_SKIPPED", "info", 1), *extra]
             return [dict(zip(("stage", "code", "severity", "count"), row)) for row in rows]
 
         report["needs_g"] = needs()
@@ -186,7 +188,8 @@ class SnapshotTests(Base):
         snapshot = self.snapshot()
         accepted = self.target_dir / ph.ACCEPTED_GAPS_NAME
         good = {"schema": ph.ACCEPTED_GAPS_SCHEMA,
-                "accepted": {"ADOPTION_CODED_GAPS": 5, "EXTRACT_CORRUPT_DOCUMENT": 3}}
+                "accepted": {"ADOPTION_CODED_GAPS": 5, "EXTRACT_CORRUPT_DOCUMENT": 3,
+                             "EXTRACT_PRESERVE_PENDING": 4}}
 
         def check(body=good, latest=report):
             accepted.write_text(body if isinstance(body, str) else json.dumps(body))
@@ -214,6 +217,9 @@ class SnapshotTests(Base):
         for name, needed in (("more mail gaps", needs(adoption=6)), ("more bad documents", needs(corrupt=4)),
                              ("a new code", needs(extra=[("extract", "EXTRACT_DECODER_NEEDED", "action", 1)])),
                              ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:]),
+                             # A backlog beside accepted failures is a document not yet read.
+                             ("more waiting documents", needs(waiting=5)),
+                             ("deferred documents", needs(extra=[("extract", "EXTRACT_DEFERRED", "info", 1)])),
                              # A document waiting for a decoder is skipped, so it covers no failure.
                              ("a decoder wait covers no failure", needs(corrupt=2, extra=[
                                  ("extract", "EXTRACT_DECODER_NEEDED", "action", 1)]))):
@@ -224,6 +230,15 @@ class SnapshotTests(Base):
                                good, accepted=dict(good["accepted"], EXTRACT_CORRUPT_DOCUMENT="3")))):
             with self.subTest(name):
                 self.assertEqual(check(body), warn)
+        outcomes = dict.fromkeys(native_extract.OUTCOMES, 0)
+        outcomes.update({native_extract.CORRUPT: 3, native_extract.PRESERVE_PENDING: 4, native_extract.DEFERRED: 1})
+        real = run_stages.extract_result(dict(outcomes=outcomes, new_units=0, new_pages=0, attempted=3,
+                                              unexpected_failures=0))[0]
+        self.assertEqual(real["error_code"], "EXTRACT_DOCUMENT_FAILURES")
+        rows = [r for r in needs() if r["stage"] != "extract"]
+        rows += [dict(item, stage="extract") for item in real["needs_g"]]
+        listed = dict(good, accepted=dict(good["accepted"], EXTRACT_DEFERRED=9))
+        self.assertEqual(check(listed, dict(report, needs_g=rows)), warn)
         accepted.unlink()
         self.assertEqual(ph._schedule(self.root, NOW, spec, snapshot, report, accepted)["state"], "warn")
         stages["adoption"].update(error_code="SYNTHETIC_GAP")  # an unknown gap stops, whatever is accepted

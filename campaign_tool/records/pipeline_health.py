@@ -71,9 +71,14 @@ ACCEPTED_GAPS_NAME = "accepted-gaps.json"
 ACCEPTED_GAPS_SCHEMA = "records-accepted-gaps-v1"
 # The only needs_g items an operator may accept: named gaps of single messages and documents.
 ACCEPTABLE_GAPS = frozenset({
-    ("adoption", "ADOPTION_CODED_GAPS"), *(("portal", code) for code in PORTAL_DOCUMENT_GAPS),
+    ("adoption", "ADOPTION_CODED_GAPS"), ("delta", "ADOPTION_CODED_GAPS"), ("extract", "EXTRACT_PRESERVE_PENDING"),
+    *(("portal", code) for code in PORTAL_DOCUMENT_GAPS),
     *(("extract", "EXTRACT_" + code)
       for code in ("CORRUPT_DOCUMENT", "NOT_ACCEPTED", "ERROR", "INCOMPLETE", "TIMEOUT", "DECODER_NEEDED"))})
+# Skipped or waiting, not failed: these cover no failure.
+NOT_FAILURES = ("EXTRACT_DECODER_NEEDED", "EXTRACT_PRESERVE_PENDING")
+# Info items that record finished work. Every other item, info or not, is a gap: unlisted, it keeps the warning.
+DONE_NOTES = frozenset({("adoption", "ADOPT_BACKUP_SKIPPED"), ("adoption", "MAIL_MARKED_READ")})
 
 
 class HealthError(Exception):
@@ -375,9 +380,9 @@ def _coded_document_gaps(result, report, *, snapshot):
 
 
 def _accepted_gaps(path, report):
-    """True when a coded-gap report holds nothing beyond what was counted and accepted before. Every ``action`` or
-    ``blocking`` item, and the adoption gaps, must be a named document gap, listed and no larger; the counts of
-    each warning stage must cover its failures."""
+    """True when a coded-gap report holds nothing beyond what was counted and accepted before. Every item except
+    ``DONE_NOTES`` must be a named gap, not blocking, listed and no larger; the counts of each warning stage must
+    cover its failures."""
     try:
         data = _read_json(path)
         if not data or data.get("schema") != ACCEPTED_GAPS_SCHEMA:
@@ -385,7 +390,7 @@ def _accepted_gaps(path, report):
         counted = []
         for item in report["needs_g"]:
             gap = (item["stage"], item["code"])
-            if item["severity"] == "info" and gap != ("adoption", "ADOPTION_CODED_GAPS"):
+            if item["severity"] == "info" and gap in DONE_NOTES:
                 continue
             limit = data["accepted"].get(item["code"])
             if (item["severity"] == "blocking" or gap not in ACCEPTABLE_GAPS
@@ -394,10 +399,9 @@ def _accepted_gaps(path, report):
             counted.append(item)
         for stage in report["stages"]:
             if stage["status"] != "ok":
-                # A document waiting for a decoder is skipped, not failed: it covers no failure.
-                own = [item["count"] for item in counted
-                       if item["stage"] == stage["name"] and item["code"] != "EXTRACT_DECODER_NEEDED"]
-                if not own or stage["counts"]["failed"] > sum(own):
+                own = [item for item in counted if item["stage"] == stage["name"]]
+                covered = sum(item["count"] for item in own if item["code"] not in NOT_FAILURES)
+                if not own or stage["counts"]["failed"] > covered:
                     return False
     except (ValueError, OSError, KeyError, TypeError, AttributeError):  # damaged or wrong shape: keep the warning
         return False
