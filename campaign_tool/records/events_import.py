@@ -98,6 +98,11 @@ def _read(root, name):
     return raw
 
 
+def _event_facts(event):
+    # Source summary edits have always been no-op replays; never replace stored text.
+    return {key: value for key, value in event.items() if key != "summary"}
+
+
 def run(project, agency_key, *, apply=False, allow_unmapped=False):
     """Read only staged inputs; default dry run never creates a journal or lock."""
     _need(isinstance(agency_key, str) and ID.fullmatch(agency_key))
@@ -113,12 +118,24 @@ def run(project, agency_key, *, apply=False, allow_unmapped=False):
         result = plan(_read(root, agency_key + ".tsv"), mapping, agency_key)
     finally:
         os.close(root)
-    events = result.pop("events")
-    known = {e["event_id"] for e in tl.read_manual_events(project / "manual-events.jsonl")}
-    result.update(added=0, already_present=sum(e["event_id"] in known for e in events))
+    known = {e["event_id"]: e for e in tl.read_manual_events(project / "manual-events.jsonl")}
+    events, present = [], 0
+    for event in result.pop("events"):
+        ident = event["event_id"]
+        stored = known.get(ident)
+        if stored is None:
+            events.append(event)
+        elif _event_facts(stored) == _event_facts(event):
+            events.append(stored)
+            present += 1
+        else:
+            result["refused"].append(ident.removeprefix(f"tsv-{agency_key}-"))
+    result.update(added=0, already_present=present)
     result["blocked"] = bool(result["refused"] or (result["unmapped"] and not allow_unmapped))
     if apply and not result["blocked"] and events:
-        result.update(append_events(project, events))
+        # Preview is advisory. Recheck the full batch against the real journal
+        # under its existing lock, including replays normalized to stored bytes.
+        result.update(append_events(project, events, reject_conflicts=True))
     return result
 
 

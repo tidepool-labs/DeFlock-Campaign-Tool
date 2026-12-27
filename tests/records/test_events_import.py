@@ -54,10 +54,10 @@ class EventsImport(unittest.TestCase):
     def stage_rows(self, rows):
         (self.stage / "alpha-pd.tsv").write_bytes(tsv(rows))
 
-    def command(self, *args):
+    def command(self, *args, agency_key="alpha-pd", project=None):
         output = io.StringIO()
-        with patch.object(sys, "argv", ["records", "events-import", "--project", str(self.project),
-                                        "--agency-key", "alpha-pd", *args]), contextlib.redirect_stdout(output):
+        with patch.object(sys, "argv", ["records", "events-import", "--project", str(project or self.project),
+                                        "--agency-key", agency_key, *args]), contextlib.redirect_stdout(output):
             code = cli.main()
         return code, output.getvalue()
 
@@ -98,6 +98,93 @@ class EventsImport(unittest.TestCase):
         self.assertEqual((result["added"], result["already_present"]), (0, 17))
         self.assertEqual(self.journal.read_bytes(), original)
         self.assertEqual(self.journal.stat().st_mode & 0o777, 0o600)
+
+    def collision_stage(self, stage, first, second):
+        (stage / "request-map.csv").write_text(
+            "request_ref,agency_key,request_id\nREF-1,a-b,req-long\nREF-1,a,req-short\n")
+        ids = {"a-b": "c", "a": "b-c"}
+        (stage / (first + ".tsv")).write_bytes(tsv([row(ids[first], "call")]))
+        (stage / (second + ".tsv")).write_bytes(tsv([
+            row("new", "portal_check"), row(ids[second], "closed", what_happened="Do not print this summary")]))
+        return ids[second]
+
+    def test_conflicting_import_refuses_both_orders_without_partial_append(self):
+        for first, second in (("a-b", "a"), ("a", "a-b")):
+            with self.subTest(first=first), tempfile.TemporaryDirectory(dir=self.project) as directory:
+                project = Path(directory)
+                stage = project / "agency-events"
+                stage.mkdir()
+                journal = project / "manual-events.jsonl"
+                source_id = self.collision_stage(stage, first, second)
+                self.assertEqual(self.command("--apply", agency_key=first, project=project)[0], 0)
+                before = journal.read_bytes()
+                for flags in ((), ("--apply", "--allow-unmapped")):
+                    with self.subTest(flags=flags):
+                        code, output = self.command(*flags, agency_key=second, project=project)
+                        result = json.loads(output)
+                        self.assertEqual((code, result["blocked"], result["refused"], result["already_present"]),
+                                         (1, True, [source_id], 0))
+                        self.assertNotIn("Do not print", output)
+                        self.assertEqual(journal.read_bytes(), before)
+                (stage / (second + ".tsv")).write_bytes(tsv([row("unique-close", "closed")]))
+                code, output = self.command("--apply", agency_key=second, project=project)
+                self.assertEqual((code, json.loads(output)["added"]), (0, 1))
+                register = {"as_of": "2026-11-06", "requests": [
+                    {"agency_key": "a-b", "ledger_request_id": "req-long"},
+                    {"agency_key": "a", "ledger_request_id": "req-short"}]}
+                timeline = tl.build_timeline(register, {}, [], [], tl.read_manual_events(journal), run_id="synthetic")
+                self.assertEqual({r["agency_key"]: r["closed"] for r in timeline["requests"]},
+                                 {first: False, second: True})
+
+    def test_distinct_closures_close_both_requests_in_one_journal(self):
+        closures = [("alpha-pd", "req-1", "close-alpha"), ("beta-pd", "req-2", "close-beta")]
+        for agency, _, ident in closures:
+            (self.stage / (agency + ".tsv")).write_bytes(tsv([row(ident, "closed")]))
+            code, output = self.command("--apply", agency_key=agency)
+            self.assertEqual((code, json.loads(output)["added"]), (0, 1))
+
+        events = tl.read_manual_events(self.journal)
+        self.assertEqual([(e["agency_id"], e["request_id"], e["event_id"], e["type"]) for e in events],
+                         [(agency, request, f"tsv-{agency}-{ident}", "closed")
+                          for agency, request, ident in closures])
+        register = {"as_of": "2026-11-06", "requests": [
+            {"agency_key": agency, "ledger_request_id": request} for agency, request, _ in closures]}
+        timeline = tl.build_timeline(register, {}, [], [], events, run_id="synthetic")
+        self.assertEqual({r["agency_key"]: r["closed"] for r in timeline["requests"]},
+                         {"alpha-pd": True, "beta-pd": True})
+
+    def test_conflict_after_preflight_is_refused_by_locked_writer(self):
+        self.collision_stage(self.stage, "a-b", "a")
+        seed = ei.plan((self.stage / "a-b.tsv").read_bytes(), {("REF-1", "a-b"): "req-long"}, "a-b")["events"]
+        self.assertEqual(self.command(agency_key="a")[0], 0)
+        self.assertFalse(self.journal.exists())
+
+        def race(project, events, **kwargs):
+            cm.append_events(project, seed, reject_conflicts=True)
+            before = self.journal.read_bytes()
+            try:
+                return cm.append_events(project, events, **kwargs)
+            finally:
+                self.assertEqual(self.journal.read_bytes(), before)
+
+        with patch.object(ei, "append_events", side_effect=race):
+            self.assertEqual(self.command("--apply", agency_key="a"), (1, "events_import_invalid_input\n"))
+        self.assertEqual(tl.read_manual_events(self.journal), seed)
+
+    def test_same_agency_changed_type_date_or_request_is_not_a_replay(self):
+        self.stage_rows([row("old", "call")])
+        self.assertEqual(self.command("--apply")[0], 0)
+        before = self.journal.read_bytes()
+        for changes in ({"event_type": "closed"}, {"date": "2026-11-06"}):
+            with self.subTest(changes=changes):
+                self.stage_rows([row("old", "call") | changes])
+                code, output = self.command("--apply")
+                self.assertEqual((code, json.loads(output)["refused"]), (1, ["old"]))
+        self.stage_rows([row("old", "call")])
+        (self.stage / "request-map.csv").write_text("request_ref,agency_key,request_id\nREF-1,alpha-pd,req-other\n")
+        code, output = self.command("--apply")
+        self.assertEqual((code, json.loads(output)["refused"]), (1, ["old"]))
+        self.assertEqual(self.journal.read_bytes(), before)
 
     def test_skips_all_fixed_types_and_clips_summary(self):
         rows = [row(str(i), kind, "not-mapped") for i, kind in enumerate(ei.SKIP)]
