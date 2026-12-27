@@ -209,30 +209,22 @@ class ConsoleExportTests(unittest.TestCase):
         before = tree_state(self.dest)
         self.assertEqual(self.do_import(b'not an export').returncode, 1)
         self.assertEqual(tree_state(self.dest), before)
-        late = exports / names[4] / console_export.MANIFEST
-        readers = []
-
-        def scan(_root):
-            if scans.call_count == 2:
-                # Open directly after the final snapshot, without taking the directory lease.
-                reader = late.open('rb')
-                readers.append(reader)
-                self.addCleanup(reader.close)
-            return {names[3]}
+        def scan(_inodes):
+            (parked,) = exports.glob('.retention-*.copy')
+            with self.assertRaises(PermissionError):
+                (parked / console_export.MANIFEST).read_bytes()
+            return False
 
         with copy_retention.directory(None, exports / names[2]) as busy:
             fcntl.flock(busy, fcntl.LOCK_SH)
-            with mock.patch.object(copy_retention, 'process_readers', return_value={names[3]}):
+            with mock.patch.object(copy_retention, 'process_readers', return_value={names[3]}), \
+                    mock.patch.object(copy_retention, 'directory_held', side_effect=scan) as scans:
                 with self.assertRaisesRegex(console_export.ExportError, 'RETENTION_CURRENT_MOVED'):
                     console_export.retain_exports(str(self.dest), names[0], policy)
-            policy.write_text(json.dumps({'keep': names[:2], 'copies': dict.fromkeys(names, digest)}))
-            with mock.patch.object(copy_retention, 'process_readers', side_effect=scan) as scans:
-                with self.assertRaisesRegex(copy_retention.RetentionError, 'RETENTION_READER_EXCLUSION_UNAVAILABLE'):
-                    console_export.retain_exports(str(self.dest), current, policy)
-            self.assertEqual(scans.call_count, 2)
-        self.assertEqual(len(readers), 1)
-        self.assertEqual(readers[0].read(), late.read_bytes())
-        self.assertEqual(tree_state(self.dest), before)
+                result = console_export.retain_exports(str(self.dest), current, policy)
+        self.assertEqual(scans.call_count, 3)
+        self.assertEqual(result['removed'], [names[0], names[4], names[5]])
+        self.assertEqual(set(os.listdir(exports)), {current, *names[1:4], *names[6:]})
 
     def test_retention_preview_keeps_current_newest_referenced_and_busy(self):
         exports = self.dest / "exports"

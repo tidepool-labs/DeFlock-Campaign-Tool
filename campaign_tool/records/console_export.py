@@ -644,6 +644,8 @@ def _retention(out, retained, apply=None):
         if apply is not None:
             fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
         exports = directory(root, "exports")
+        if apply is not None:
+            retention.recover(exports, NAME)
         target = os.readlink("current", dir_fd=root)
         prefix, _, current = target.partition("/")
         _need(prefix == "exports" and NAME.fullmatch(current), "RETENTION_CURRENT_INVALID")
@@ -661,7 +663,7 @@ def _retention(out, retained, apply=None):
                     entries[name] = info
         _need(current in entries, "RETENTION_CURRENT_INVALID")
         keep = set(sorted(entries, reverse=True)[:30]) | retained | {current}
-        possible, busy = [], []
+        possible, busy, removed = [], [], []
 
         def unchanged():
             _need(os.readlink("current", dir_fd=root) == target, "RETENTION_CURRENT_MOVED")
@@ -708,16 +710,16 @@ def _retention(out, retained, apply=None):
                     _need(retention.identity(os.fstat(fd)) == retention.identity(entries[name]),
                           "RETENTION_EXPORT_MOVED")
                     unchanged()
-                    if name in retention.process_readers(Path(out) / 'exports'):
+                    if retention.retire(exports, name, fd, rows, mount_id):
+                        removed.append(name)
+                    else:
                         busy.append(name)
-                        continue
-                    # Neither this scan nor the advisory lease prevents a new direct reader.
-                    raise retention.RetentionError('RETENTION_READER_EXCLUSION_UNAVAILABLE')
             finally:
                 os.close(fd)
         unchanged()
         if apply is not None:
-            return dict(state="RETENTION_NO_ELIGIBLE_COPIES", removed=[], busy=busy)
+            return dict(state="RETENTION_APPLIED" if removed else "RETENTION_NO_ELIGIBLE_COPIES",
+                        removed=removed, busy=busy)
         return dict(state="PREVIEW_ONLY", current=current, kept=sorted(keep & entries.keys()),
                     busy=busy, possible=possible)
 

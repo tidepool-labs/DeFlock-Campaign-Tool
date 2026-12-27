@@ -140,8 +140,12 @@ class Upgrade:
         kept, copies = retention.policy(policy_path, ENGINE_NAME)
         serving = engine_source(self.pair.capture(self.pair.live, 'candidate')[NAMES[0]][0])
         root = serving.parent
-        rows = self.retention_preview(kept | retention.process_readers(root))
+        removed = []
         with retention.directory(None, root) as parent:
+            fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            need(os.path.samestat(os.fstat(parent), root.lstat()), 'RETENTION_ENGINE_MOVED')
+            retention.recover(parent, ENGINE_NAME)
+            rows = self.retention_preview(kept | retention.process_readers(root))
             mount_id = retention.mount(parent)
             for name in rows['possible']:
                 if name not in copies:
@@ -163,10 +167,9 @@ class Upgrade:
                     fresh = self.retention_preview(kept | retention.process_readers(root))
                     need((fresh['serving'], fresh['undo']) == (rows['serving'], rows['undo'])
                          and os.path.samestat(os.fstat(parent), root.lstat()), 'RETENTION_ENGINE_MOVED')
-                    if name in fresh['possible']:
-                        # The installer fence does not exclude arbitrary readers of old engines.
-                        raise retention.RetentionError('RETENTION_READER_EXCLUSION_UNAVAILABLE')
-        return {'state': 'RETENTION_NO_ELIGIBLE_COPIES', 'removed': []}
+                    if name in fresh['possible'] and retention.retire(parent, name, fd, tree, mount_id):
+                        removed.append(name)
+        return {'state': 'RETENTION_APPLIED' if removed else 'RETENTION_NO_ELIGIBLE_COPIES', 'removed': removed}
 
     def install(self, attended, rehearsal, retention_policy=None):
         # Expensive image qualification before and again inside the quiet window;

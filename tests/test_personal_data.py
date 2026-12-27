@@ -94,6 +94,7 @@ _MODULES = {
     "synthetic stage-6 OCR rehearsal files only (stdlib-built message and two-page PDF, a real local OCR receipt of fictional words, page methods, no-send counts) under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_ocr",
     "generated drafts, exports and public content, no catalog store": """
         outbox outbox_batch social_instagram""",
+    "approved generated console and engine copies only, with private crash-recovery journals; no original records": "records.copy_retention",
     "other local files with no catalog store": """
         approval cli
         law records.ask_parity records.asks_propose records.coverage_propose""",
@@ -212,6 +213,7 @@ MODULE_FUNCTIONS = {
     'records.portal.store': ('Queue.__init__', 'Queue.lock', 'Queue.promote',),
     'records.finding_review_apply': ('_receipt',),  # DF2007-06: one 0600 O_APPEND receipt line (entry id, UTC time, outcome; no signature, claim or reason) per final finding-decision outcome in .analysis/finding-decisions-applied.jsonl; the review writer it calls is the classified finding_review one; sends and publishes nothing
     'records.console_apply': ('_receipt',),  # DFGL-16C: one 0600 O_APPEND receipt line per final decisions-apply outcome under the approval store lock; the writers it calls are the existing classified ones; no send
+    'records.copy_retention': ('_restore', 'retire'),  # AGE-6708: approved generated copies and their private recovery journals only.
     'records.console_journal': ('append', '_new_form_token',),  # DFGL-16B decision journal outside the export: one 0600 O_APPEND line per validated console decision under flock; no live-project or export write, no signature check; sends nothing. _new_form_token (G card 54): one 0600 J/form-token holding the console's random CSRF form token, made once without the journal lock (private temp + hard link, temp removed); no personal data
     'records.console_manual_events': ('append_events',),  # actor-bearing manual events of the console: append-only journal line; nothing sent or published
     'records.console_phone': ('serve',),  # A6 PHONE-SIGN-2: serve writes only the static tap script bytes to the HTTP response on GET; the POST journals via the classified console_journal.append; no file write, no signature check, sends nothing

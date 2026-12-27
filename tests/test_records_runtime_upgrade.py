@@ -158,7 +158,7 @@ class RuntimeUpgrade(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'RETENTION_UNDO_INVALID'):
                 self.op.retention_preview([paths['d'].name])
 
-    def test_install_retention_preserves_undo_unit_and_process_copies_including_late_reader(self):
+    def test_install_retention_preserves_undo_unit_and_process_copies(self):
         root = self.root / 'engines'
         root.mkdir()
         paths = {c: root / ('source-' + c * 40) for c in 'abcdefg'}
@@ -170,10 +170,7 @@ class RuntimeUpgrade(unittest.TestCase):
         (prior / 'run-records.sh').write_bytes(b'prior fixture')
         heads = {self.old[files.NAMES[0]][0]: 'a', self.new[files.NAMES[0]][0]: 'b', b'prior fixture': 'c'}
         policy = self.root / 'retention.json'
-        digest = upgrade.retention.fingerprint({})
-        policy.write_text(json.dumps({'keep': [paths['d'].name],
-                                      'copies': {p.name: digest for c, p in paths.items() if c != 'g'}}))
-        policy.chmod(0o600)
+        empty_digest = upgrade.retention.fingerprint({})
 
         def setting(wrapper, name):
             if name == 'RUNTIME_DIR':
@@ -188,26 +185,21 @@ class RuntimeUpgrade(unittest.TestCase):
             self.assertEqual(self.call_trace, ['candidate'])
             self.assertEqual((head, slots), ('f' * 40, [paths['f']]))
 
-        readers = []
-
-        def scan(_root):
-            if scans.call_count == 2:
-                # Open directly after the final snapshot, without taking the directory lease.
-                fd = os.open(paths['f'], os.O_RDONLY | os.O_DIRECTORY)
-                readers.append(fd)
-                self.addCleanup(os.close, fd)
-            return {paths['e'].name}
+        (paths['f'] / 'member').write_bytes(b'generated')
+        with upgrade.retention.directory(None, paths['f']) as fd:
+            digest = upgrade.retention.fingerprint(upgrade.retention.tree(fd, upgrade.retention.mount(fd)))
+        copies = {p.name: empty_digest for c, p in paths.items() if c != 'g'}
+        copies[paths['f'].name] = digest
+        policy.write_text(json.dumps({'keep': [paths['d'].name], 'copies': copies}))
+        policy.chmod(0o600)
 
         with patch.object(upgrade.host, 'setting', setting), patch.object(upgrade.host, 'git_inventory', inventory), \
-                patch.object(upgrade.retention, 'process_readers', side_effect=scan) as scans:
+                patch.object(upgrade.retention, 'process_readers', return_value={paths['e'].name}) as scans:
             result = self.install(policy)
         self.assertEqual(scans.call_count, 2)
         self.assertEqual(result['state'], 'INSTALLED')
-        self.assertEqual(result['retention'], {'state': 'RETENTION_STOPPED',
-                                               'code': 'RETENTION_READER_EXCLUSION_UNAVAILABLE'})
-        self.assertEqual(len(readers), 1)
-        self.assertTrue(os.path.samestat(os.fstat(readers[0]), paths['f'].stat()))
-        self.assertEqual(set(root.iterdir()), set(paths.values()))
+        self.assertEqual(result['retention'], {'state': 'RETENTION_APPLIED', 'removed': [paths['f'].name]})
+        self.assertEqual(set(root.iterdir()), set(paths.values()) - {paths['f']})
 
     def test_inventory_digest_binds_file_bytes_mode_and_path_in_both_slots(self):
         slots = [self.root / name for name in ('host', 'mounted')]
