@@ -354,6 +354,20 @@ class ConsoleExportStepTests(RuntimeHarness):
         self.assertIn("previous export kept", log)
         self.assertTrue(any(call.startswith("exec ") and "console-export" in call for call in self.calls()))
 
+    # #2754 release review: a status file that cannot be created must not skip the export without saying so.
+    def test_status_file_that_cannot_be_created_is_logged_and_keeps_the_previous_export(self):
+        base = self.run_script("--target", "TEST")
+        self.render(CONSOLE_EXPORT_DIR=str(self.tmp / "export"), **self.CE)
+        text = self.script.read_text()
+        self.assertEqual(text.count("/.export-status."), 1)
+        self.script.write_text(text.replace("/.export-status.", "/absent/.export-status."))
+        (self.state / "calls").unlink(missing_ok=True)
+        result = self.run_script("--target", "TEST")
+        self.assertEqual(result.returncode, base.returncode, result.stderr)
+        log = (self.target_dir / "run-records.log").read_text()
+        self.assertIn("console export FAILED cannot create the producer status file; previous export kept", log)
+        self.assertFalse(any("console-export" in call for call in self.calls()))
+
     # Near-deadline regression (codex-reviewer RETURN t_b99b1f24): the post-step spends only time
     # inside RUN_BUDGET_SECONDS, never the notify/backstop reserve that check_budget keeps inside
     # the unchanged 47-minute unit timeout, so systemd can never kill the unit during the export.
