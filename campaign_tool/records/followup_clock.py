@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 from . import approval_queue, campaign_config, draft_templates, followup_advisories
 from .intake.folder import secure_open
 from .ledger.store import checked_path
+from .outcomes.register import production_admission
 
 SETTINGS_FILE = "followup-settings.json"
 SETTINGS_SCHEMA = "records-followup-settings-v1"
@@ -213,6 +214,15 @@ TIE_EVIDENCE_UNAVAILABLE = "Pending message ties could not be checked"
 
 TRACKER_ALIAS = "Tracker request reference also appears in the ledger; reconcile it before drafting"
 CLARIFICATION_PENDING = "The agency asked for clarification; reply to its question first"
+PRODUCTION_RECORDED = "Production is recorded; check the response before drafting a no-response reminder"
+
+
+def _production_hold(row, today):
+    # Receipt is evidence against silence, not proof of a determination or fulfillment.
+    if today is None:
+        return False
+    produced, _ = production_admission(row.get("production_at"), today, _day(row.get("request_date")))
+    return produced is not None
 
 
 def _normalized_ref(ref):
@@ -333,6 +343,12 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
         if row.get("issues"):
             counts["skipped_issue"] += 1
             continue
+        if any(kind == "determination" for kind, _, _ in clocks) and _production_hold(row, today):
+            clocks = [clock for clock in clocks if clock[0] != "determination"]
+            counts["skipped_issue"] += 1
+            if held is not None:
+                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"],
+                             "reason": PRODUCTION_RECORDED})
         for clock_kind, clock_date, reminder in clocks:
             ident = item_id(row["agency_key"], row["request_id"], clock_kind, clock_date)
             kinds = [reminder]
@@ -387,6 +403,8 @@ def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset(
                 state, reason = "not_yet", "Reminder due " + due
             elif row.get("issues"):
                 reason = "Request needs checking before a reminder can be drafted"
+            elif kind == "determination" and _production_hold(row, today):
+                reason = PRODUCTION_RECORDED
             elif match:
                 state = {"pending": "drafted", "approved": "approved", "rejected": "rejected"}.get(match["status"])
                 reason = {"drafted": "Draft ready", "approved": "Approved", "rejected": "Rejected"}.get(

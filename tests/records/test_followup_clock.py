@@ -121,6 +121,23 @@ class SettingsAndStates(Base):
         self.assertEqual([(r["request_id"], r["kind"], r["status"]) for r in self.queued()],
                          [("past", "reminder-no-response", "pending")])
 
+    def test_recorded_production_holds_only_no_response_drafts(self):
+        self.enable()
+        rows = [row(request="silent"),
+                dict(row(request="produced"), production_at=AS_OF),
+                dict(row(request="earlier", promised={"state": "passed", "date": "2030-01-25"}),
+                     production_at="2030-01-20")]
+        self.put_register(rows)
+        out = fc.queue_followups(self.root, "run-1")
+        queued = self.queued()
+        self.assertEqual(sorted((r["request_id"], r["kind"]) for r in queued),
+                         [("earlier", "reminder-promised-date"), ("silent", "reminder-no-response")])
+        self.assertEqual(out["created"], 2)
+        status = fc.reminder_status(doc(rows), fc.load_settings(self.root), queued, as_of=AS_OF)
+        held = next(r for r in status if r["request_id"] == "produced")
+        self.assertEqual(held["reason"], fc.PRODUCTION_RECORDED)
+        self.assertNotIn("queue_id", held)
+
     def test_promised_date(self):
         self.enable()
         past = {"state": "passed", "date": "2030-01-20"}
@@ -184,6 +201,8 @@ class Queueing(Base):
         kinds = lambda queue, as_of: [c["kind"] for c in fc.plan(doc([row()]), settings, queue, as_of=as_of)]
         self.assertEqual(kinds(reminder("approved"), "2030-01-31"), ["reminder-no-response"])
         self.assertEqual(kinds(reminder("approved"), "2030-02-01"), ["reminder-no-response", fc.NOTICE])
+        produced = doc([dict(row(), production_at="2030-01-31")])
+        self.assertEqual([c["kind"] for c in fc.plan(produced, settings, reminder("approved"), as_of=AS_OF)], [])
         for status in ("pending", "rejected", "cancelled", "expired"):
             self.assertEqual(kinds(reminder(status), "2030-03-01"), ["reminder-no-response"])
         # the clock moved on (extension recorded): the old reminder does not escalate the new clock
@@ -199,10 +218,21 @@ class Queueing(Base):
         self.addCleanup(signer.close)
         with signer.trust():
             aq.approve(self.root, ident, {"kind": "ssh", "signature": signer.sign(aq.approval_payload(self.root, ident))})
-            self.put_register([row()], run="run-2", as_of="2031-01-01")
-            out = fc.queue_followups(self.root, "run-2")
+            approved = self.queued()
+            self.assertEqual([(r["id"], r["status"]) for r in approved], [(ident, "approved")])
+            as_of = "2031-01-01"
+            self.put_register([dict(row(), production_at="2030-12-31")], run="run-2", as_of=as_of)
+            held = fc.queue_followups(self.root, "run-2")
+            after_hold = self.queued()
+            self.assertEqual([r["kind"] for r in after_hold], ["reminder-no-response"])
+            self.assertEqual(after_hold, approved)
+            self.assertEqual((held["created"], held["existing"]), (0, 0))
+
+            # With the same approved reminder and as-of date, silence still escalates.
+            self.put_register([row()], run="run-3", as_of=as_of)
+            out = fc.queue_followups(self.root, "run-3")
             self.assertEqual((out["created"], out["existing"]), (1, 1))
-            twice = fc.queue_followups(self.root, "run-2")
+            twice = fc.queue_followups(self.root, "run-3")
             self.assertEqual((twice["created"], twice["existing"]), (0, 2))
             kinds = sorted(r["kind"] for r in self.queued())
         self.assertEqual(kinds, ["formal-notice-no-response", "reminder-no-response"])
