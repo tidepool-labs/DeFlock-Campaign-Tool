@@ -583,6 +583,14 @@ class WaitingCap(OcrBase):
         self.post("confirm", max(self.id_a, self.id_b))
         self.assertIn("<h2>Nothing to check</h2><p>2 choices saved but not used yet.", self.get("/ocr-review"))
 
+    def test_a_page_pinned_for_a_model_correction_is_listed_within_the_cap(self):
+        first, second = sorted((self.id_a, self.id_b))
+        pin = {"TEST": frozenset({(second.rsplit("-", 1)[0], 1)})}
+        with mock.patch.object(console_ocr, "MAX_ROWS", 1), mock.patch.dict(ocr_review.MODEL_CHECK_SCOPES, pin):
+            self.make_export()
+            self.assertEqual([r["id"] for r in self.model()["rows"]], [second])
+            self.assertTrue(self.model()["truncated"])
+
     def test_decided_pages_do_not_count_against_the_cap_at_scale(self):
         flagged = [{"original_sha256": "%064x" % n, "page_no": 1, "confidence": 91.0, "derivative_sha256": "%064x" % (n + 7)}
                    for n in range(console_ocr.MAX_ROWS + 3)]

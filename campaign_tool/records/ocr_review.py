@@ -66,6 +66,67 @@ MODEL_CHECK_SCOPES = {
         '8e7a1b9303e9a37e30c5c252872d1f58b37a6601610529692fb490c9ca7141c0': 66,  # pragma: allowlist secret
         'c26d2d6c25fe36ea689d7ef922a0f3333469ebd4f02257ae94a31cba4aec2b29': 9,  # pragma: allowlist secret
     }.items() for p in range(1, pages + 1)),
+    # G 12-26 (AGE-893), "Yes, check the pages": the scanned pages of released documents still held for four
+    # agencies (SLO City Parking 52, Cal Poly 47, Grover Beach 60, Morro Bay 63); a second model corrects the
+    # doubtful ones, as on 12-10. Pinned page by page.
+    'AGE-893-PAGES': frozenset((sha, p) for sha, pages in {
+        '0151b7ac129213efe0c216ff815bae874d1f2380ee16ec01a5e0671be3ca203f': (2, 3, 5, 7, 8, 10, 11, 13, 15, 17, 18, 20),  # pragma: allowlist secret
+        '0498d7705c64299fbeab5741a5e6e066987c940f69d9d881f996c1127770b44c': (3, 4),  # pragma: allowlist secret
+        '0adcce596f74021546d09aa164282ebfb3f0f4de9211e6a5f9738c9a559f24c3': (1, 2, 3),  # pragma: allowlist secret
+        '0e4345e3b91e11102509d1e7f8d769306197718656e80fdfe7167a92ac973c80': (1, 2, 3, 4),  # pragma: allowlist secret
+        '176c11d1f31da0ea94940b2e7b57ef521f58bba36f685d7a1c4da7a30a3f3f00': (25,),  # pragma: allowlist secret
+        '19d8cc81796d1de9902853f883ae54711555b9f825ff243291eda187e48626db': (97, 111, 118, 125, 127, 128, 129, 133, 143, 151, 180),  # pragma: allowlist secret
+        '1d019dd230806692e54f78d5b4986d91448e15ca725436abbaaad723e5920416': (1,),  # pragma: allowlist secret
+        '1ee46d18d7910b59cbe8836c8a1c017f50e34822804ea8466bf2275d28d6e86b': (2,),  # pragma: allowlist secret
+        '233d7e0fdad98754d23ae3cf6ebb61d2c1ef25e82db809c9e91210ea12424f46': (2,),  # pragma: allowlist secret
+        '23e459a66d9b8523ad3346020dfbc91ff09d6ab24f1f58a406777453495f6d0e': (1, 2, 3, 4, 5),  # pragma: allowlist secret
+        '25704d048933df63ab9f1f35aa156eee4b633b754b673baaca28822485ca434f': (2,),  # pragma: allowlist secret
+        '32eb86674cd58db7e60f4e96dfde265d60220dfa12b1ac75067dd08b39ef1bb7': (1, 2, 3),  # pragma: allowlist secret
+        '3993ffea97737d2482e4558d45775fd31b97cc13bbb2db323cdb80686151ba84': (3, 4, 6),  # pragma: allowlist secret
+        '430c713f43f4bebce0e40c67c8235a1dc38558db2c7e3decfbd5216aca63df43': (1,),  # pragma: allowlist secret
+        '4fdcc4ea2a8daca7edefda0130b21d15b9da62a2be9ff319990582434fa6231f': (1,),  # pragma: allowlist secret
+        '50383238ff57b84a440134111ecfbdee8155320a58b98a13d4c24ed5cc8f8fc4': (3, 4, 7),  # pragma: allowlist secret
+        '566968742083bd150b703e2c655b8fc3153dc461b819d73d04122310676b5e36': (3, 4, 6),  # pragma: allowlist secret
+        '5a00fcb5eca6fcb011d2a90e05a5cdcb1a80fa369ab5f2115c46ebeb417f5f2d': (29, 56, 77, 94),  # pragma: allowlist secret
+        '5e9700f1359bf03898ef6ba284b758b1de74cff640483da10c7b75a86c610b6f': (1, 2, 3, 4),  # pragma: allowlist secret
+        '63bbaa09c9952ee67acc089cd4eb3fd1e54b6e2e378f40448c66a2fcd29e90c2': (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25),  # pragma: allowlist secret
+        '64a290d07b8448c54410bab167fb04e446ca4a6f55878978cf67a5ef91b3a6cd': (2,),  # pragma: allowlist secret
+        '6db05d91607ebfd7fd951aadba1be795026cfb815dd51220ed314afc7a268c64': (1,),  # pragma: allowlist secret
+        '6f5b1a533aea40c625936a7a5d7a3906c31f544aa261e82d50e9282cbfcc7213': (1,),  # pragma: allowlist secret
+        '7388d41e95e72d191e92a7d8cd73e04ce18c0f231b7327d989ebb10a8c511e08': (2,),  # pragma: allowlist secret
+        '78b5e263af32a471206603fad48d6efae7bfa3affa5893f711d7932a1fba59dc': (1, 2, 3),  # pragma: allowlist secret
+        '7c66a8a1c7d890a75731844b83a2f6bfc5a7ad241ba2074ad4357cc10db5f537': (1,),  # pragma: allowlist secret
+        '81a87feffcb0e7bc3bc6f3ac0df0d8c954e9fb904ebfde9141b7d4e81419a2d8': (1, 2, 3),  # pragma: allowlist secret
+        '82d9819e3f128c7e732abb8007b36a6fa451e8d24b26fd045663e7c319ea8842': (36, 37, 46, 51, 53, 54, 55, 57, 58, 59, 60, 70, 71, 72, 74, 75, 78, 80, 86, 87, 92, 94),  # pragma: allowlist secret
+        '8359de4bf2f0ca632a7e564ed4e5f1c2d2c1367d492bf39016a722bf8e2a8430': (1,),  # pragma: allowlist secret
+        '8e7a1b9303e9a37e30c5c252872d1f58b37a6601610529692fb490c9ca7141c0': (6, 22, 23, 24, 25, 27, 28, 37, 39, 41, 43, 44, 45, 47, 48, 49, 55, 56, 57),  # pragma: allowlist secret
+        '8ec991d63e0689a9377ab998bbf9db3ed96a20c1cf518ed76170d56e97b3a429': (1, 2, 3),  # pragma: allowlist secret
+        '901d6e40272bcc1a7e0f9439313ffb772a5c4801ad817e65b4ba19f75d9a7d77': (3, 4, 6),  # pragma: allowlist secret
+        '9397337087b5c51590d13e435290d4e85d8f75474b71707cdac94670432562fb': (1, 2, 3, 4, 5, 6),  # pragma: allowlist secret
+        '9744b8bfd18300fe088f21c5b9956ab46f96b3600c09818a4295bf62e4cea160': (3, 4, 6),  # pragma: allowlist secret
+        '9ac67b1ec9930b6c771d8e179017bb3f90f07a678a5d133f0245696f4e5d1098': (1,),  # pragma: allowlist secret
+        '9dd0893230cd6e77bfa6f84e26a2ca6af8a4e8846b7f3ba721d66cac2515bb5a': (2, 3, 4, 5, 6, 7),  # pragma: allowlist secret
+        '9fe0b1a0e80a2d5ff0d86ba39eaa255aecc775f54d16ce4bbd37fc5928b6fe41': (1,),  # pragma: allowlist secret
+        'a0e258fd4cf7bdf81c2a3b906af26bb637b2e4199db19079864b584e6e944a9c': (1, 2),  # pragma: allowlist secret
+        'a2e8b54288d65b11c2cb42edeccea4a9d70c0ea2a00b51bc2c0df11bdef7e577': (3, 4, 6),  # pragma: allowlist secret
+        'a637dc5c48dca66add42d3e310c33f39b248f34137713ecd765f494f0c9650cf': (1, 2, 3),  # pragma: allowlist secret
+        'a8cc4ad7f8bae45d59babe205d944da5796e1cfa61dae433ddedf8768d1a5f6c': (1, 2, 3, 4),  # pragma: allowlist secret
+        'a941a9ff7caa832b86793e3e48b6e6003ebbaefde8e92068a4c11f7f939fcbed': (1, 2, 3),  # pragma: allowlist secret
+        'af9e2b058e90d6b65d022700bd8d93c98844438f40ef10a28c54900a89881902': (1, 2),  # pragma: allowlist secret
+        'b447130fca2ef73ead6ebb4afaab534c7e5890afad2aa9eb6363b41f57ad47b6': (3, 4, 6),  # pragma: allowlist secret
+        'ba001c9b53760235d7eb34cf10b262ddc8e253120d2545fbd38065ec89b811c1': (2,),  # pragma: allowlist secret
+        'bb2753d4a3e5f2c523a4dc23b45401525e6fa0489f605172693fdcd1ff82122b': (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 25, 26, 28, 59, 62, 73, 137, 145, 159),  # pragma: allowlist secret
+        'c26d2d6c25fe36ea689d7ef922a0f3333469ebd4f02257ae94a31cba4aec2b29': (10,),  # pragma: allowlist secret
+        'c2ad208711ba62afeb236e58bc052cf33aac16e331d4ecb81f8b7c349e27cdf6': (3, 4, 6),  # pragma: allowlist secret
+        'c6382b37d24d1a6dfb8bc68147ae515af6ac9a8384205fa01884a19d543186ad': (1,),  # pragma: allowlist secret
+        'd5a69a092d75049485d98dd7cf8b5b1bb2ced23098bcefe00b0000c1cd426da1': (1,),  # pragma: allowlist secret
+        'd6bc700b3f11937bb8c69741be8512ae22de6349feb5c04130bc7f563f4bdfe4': (5,),  # pragma: allowlist secret
+        'dae4068df72221b8a7f8649cf45a5d0cfc2c784d31c2f7b62df0a1a627434b70': (1,),  # pragma: allowlist secret
+        'e47a5778ff16bd0ddde476e5fb19657b374755fbf389dd953609993cc28598c5': (1,),  # pragma: allowlist secret
+        'e8e4113d6c0b28815847098f8c35f0afebbe27cfc887aa2af4c1148c6fbd2b25': (1, 2, 3, 4, 5),  # pragma: allowlist secret
+        'eeab686de80bbb7dbf22607d18f5c3b41704984635fb47d29dffdde3f43152b2': (2, 3),  # pragma: allowlist secret
+        'f1899c69f30ec963e20e0fae218d5ee6b5675cf93f3e1266a3487595acbca0e0': (2,),  # pragma: allowlist secret
+    }.items() for p in pages),
 }
 # G said yes to a check of these pages, not to a model correction of their text (AGE-2758 covers the 12-10 pages only).
 CHECK_ONLY_SCOPES = frozenset({'AGE-893-SCANS'})
