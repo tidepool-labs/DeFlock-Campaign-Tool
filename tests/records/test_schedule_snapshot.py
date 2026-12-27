@@ -218,7 +218,7 @@ class SnapshotTests(Base):
                              ("a new code", needs(extra=[("extract", "EXTRACT_DECODER_NEEDED", "action", 1)])),
                              ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:]),
                              # A backlog beside accepted failures is a document not yet read.
-                             ("more waiting documents", needs(waiting=5)),
+                             ("more waiting documents", needs(waiting=5)), ("fewer than accepted", needs(waiting=3)),
                              ("deferred documents", needs(extra=[("extract", "EXTRACT_DEFERRED", "info", 1)])),
                              # A document waiting for a decoder is skipped, so it covers no failure.
                              ("a decoder wait covers no failure", needs(corrupt=2, extra=[
@@ -239,6 +239,11 @@ class SnapshotTests(Base):
         rows += [dict(item, stage="extract") for item in real["needs_g"]]
         listed = dict(good, accepted=dict(good["accepted"], EXTRACT_DEFERRED=9))
         self.assertEqual(check(listed, dict(report, needs_g=rows)), warn)
+        # The standing backlog alone reads ok only when it was accepted, at exactly this count.
+        rows = [r for r in rows if r["code"] != "EXTRACT_DEFERRED"]
+        self.assertEqual(check(good, dict(report, needs_g=rows)), ("ok", "schedule_gaps_accepted"))
+        unlisted = dict(good, accepted={k: v for k, v in good["accepted"].items() if k != "EXTRACT_PRESERVE_PENDING"})
+        self.assertEqual(check(unlisted, dict(report, needs_g=rows)), warn)
         accepted.unlink()
         self.assertEqual(ph._schedule(self.root, NOW, spec, snapshot, report, accepted)["state"], "warn")
         stages["adoption"].update(error_code="SYNTHETIC_GAP")  # an unknown gap stops, whatever is accepted

@@ -77,6 +77,8 @@ ACCEPTABLE_GAPS = frozenset({
       for code in ("CORRUPT_DOCUMENT", "NOT_ACCEPTED", "ERROR", "INCOMPLETE", "TIMEOUT", "DECODER_NEEDED"))})
 # Skipped or waiting, not failed: these cover no failure.
 NOT_FAILURES = ("EXTRACT_DECODER_NEEDED", "EXTRACT_PRESERVE_PENDING")
+# A backlog that moves: accepted only at exactly its count, so a smaller one cannot make room for new documents.
+EXACT_COUNTS = ("EXTRACT_PRESERVE_PENDING",)
 # Info items that record finished work. Every other item, info or not, is a gap: unlisted, it keeps the warning.
 DONE_NOTES = frozenset({("adoption", "ADOPT_BACKUP_SKIPPED"), ("adoption", "MAIL_MARKED_READ")})
 
@@ -381,8 +383,8 @@ def _coded_document_gaps(result, report, *, snapshot):
 
 def _accepted_gaps(path, report):
     """True when a coded-gap report holds nothing beyond what was counted and accepted before. Every item except
-    ``DONE_NOTES`` must be a named gap, not blocking, listed and no larger; the counts of each warning stage must
-    cover its failures."""
+    ``DONE_NOTES`` must be a named gap, not blocking, listed and no larger (``EXACT_COUNTS``: the same); the counts
+    of each warning stage must cover its failures."""
     try:
         data = _read_json(path)
         if not data or data.get("schema") != ACCEPTED_GAPS_SCHEMA:
@@ -394,7 +396,8 @@ def _accepted_gaps(path, report):
                 continue
             limit = data["accepted"].get(item["code"])
             if (item["severity"] == "blocking" or gap not in ACCEPTABLE_GAPS
-                    or type(limit) is not int or item["count"] > limit):
+                    or type(limit) is not int or item["count"] > limit
+                    or (item["code"] in EXACT_COUNTS and item["count"] != limit)):
                 return False
             counted.append(item)
         for stage in report["stages"]:
