@@ -608,7 +608,10 @@ console_export_step() {
     return 0
   fi
 # DECISIONS-APPLY-END
-  producer_status=$(mktemp "$RUNTIME_DIR/.export-status.XXXXXXXX") || return 0
+  producer_status=$(mktemp "$RUNTIME_DIR/.export-status.XXXXXXXX") || {
+    log "console export FAILED cannot create the producer status file; previous export kept; run status unchanged"
+    return 0
+  }
   set +e
   err=$( ("$TIMEOUT" -k "$KILL_AFTER" "$ce_secs" "$DOCKER" exec -u @CONTAINER_USER@ "$CONTAINER" \
     env ${WRITER_LEASE_CONTAINER:+"RECORDS_WRITER_LEASE=$WRITER_LEASE_CONTAINER"} \
