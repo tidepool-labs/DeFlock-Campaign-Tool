@@ -121,6 +121,23 @@ class SettingsAndStates(Base):
         self.assertEqual([(r["request_id"], r["kind"], r["status"]) for r in self.queued()],
                          [("past", "reminder-no-response", "pending")])
 
+    def test_recorded_production_holds_only_no_response_drafts(self):
+        self.enable()
+        rows = [row(request="silent"),
+                dict(row(request="produced"), production_at=AS_OF),
+                dict(row(request="earlier", promised={"state": "passed", "date": "2030-01-25"}),
+                     production_at="2030-01-20")]
+        self.put_register(rows)
+        out = fc.queue_followups(self.root, "run-1")
+        queued = self.queued()
+        self.assertEqual(sorted((r["request_id"], r["kind"]) for r in queued),
+                         [("earlier", "reminder-promised-date"), ("silent", "reminder-no-response")])
+        self.assertEqual(out["created"], 2)
+        status = fc.reminder_status(doc(rows), fc.load_settings(self.root), queued, as_of=AS_OF)
+        held = next(r for r in status if r["request_id"] == "produced")
+        self.assertEqual(held["reason"], fc.PRODUCTION_RECORDED)
+        self.assertNotIn("queue_id", held)
+
     def test_promised_date(self):
         self.enable()
         past = {"state": "passed", "date": "2030-01-20"}
