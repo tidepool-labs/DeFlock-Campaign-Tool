@@ -75,16 +75,19 @@ def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZON
     """
     if states["run_id"] != response_items_doc["run_id"]:
         raise ValueError("denial_log_stale_response_items")
-    items = followup_state._index(response_items_doc["requests"])
+    holds = followup_state._held_keys(states)
+    items = followup_state._index(response_items_doc["requests"], omit=holds)
     sources = {s["item_id"]: s for s in response_items_doc.get("sources", [])}
     if len(sources) != len(response_items_doc.get("sources", [])):
         raise ValueError("denial_log_duplicate_source")
-    followup_state._index(states["requests"])
+    followup_state._index(states["requests"], omit=holds)
     if len({q["id"] for q in queue_rows}) != len(queue_rows):
         raise ValueError("denial_log_duplicate_queue")
     out = []
     for state in sorted(states["requests"], key=lambda s: (s["agency_key"], s["request_id"])):
         key = (state["agency_key"], state["request_id"])
+        if key in holds:
+            continue
         req = items.get(key, {})
         asks = req.get("asks", [])
         numbers = [followup_state._number(a) for a in asks]
