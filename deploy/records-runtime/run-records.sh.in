@@ -608,18 +608,37 @@ console_export_step() {
     return 0
   fi
 # DECISIONS-APPLY-END
+  producer_status=$(mktemp "$RUNTIME_DIR/.export-status.XXXXXXXX") || return 0
   set +e
-  err=$("$TIMEOUT" -k "$KILL_AFTER" "$ce_secs" "$DOCKER" exec -u @CONTAINER_USER@ "$CONTAINER" \
+  err=$( ("$TIMEOUT" -k "$KILL_AFTER" "$ce_secs" "$DOCKER" exec -u @CONTAINER_USER@ "$CONTAINER" \
     env ${WRITER_LEASE_CONTAINER:+"RECORDS_WRITER_LEASE=$WRITER_LEASE_CONTAINER"} \
     PYTHONPATH=@CONTAINER_ENGINE_DIR@ @CONTAINER_PYTHON@ -B -m campaign_tool.records \
-    console-export --project @CONTAINER_PROJECT_DIR@ --latest --stdout </dev/null 9>&- |
+    console-export --project @CONTAINER_PROJECT_DIR@ --latest --stdout </dev/null 9>&- && printf ok > "$producer_status") |
     PYTHONPATH="$ENGINE_DIR" "$TIMEOUT" -k "$KILL_AFTER" "$ce_secs" "$HOST_PYTHON" -B -m campaign_tool.records \
-      console-import --out "$CONSOLE_EXPORT_DIR" --from-tar - 2>&1 >/dev/null 9>&-)
+      console-import --out "$CONSOLE_EXPORT_DIR" --from-tar - 2>&1 9>&-)
   crc=$?
-  if [ "$crc" -eq 0 ]; then
+  produced=$(cat "$producer_status")
+  rm -f -- "$producer_status"
+  if [ "$crc" -eq 0 ] && [ "$produced" = ok ]; then
     log "console export installed"
+    policy="$RUNTIME_DIR/console-retention.json"
+    ce_secs=$((INVOCATION_DEADLINE_USE - $(date +%s) - KILL_AFTER))
+    [ "$ce_secs" -le "$CONSOLE_EXPORT_TIMEOUT" ] || ce_secs=$CONSOLE_EXPORT_TIMEOUT
+    case "$err" in
+      'console-import: installed exports/'*)
+        if [ -f "$policy" ] && [ "$ce_secs" -ge "$CONSOLE_EXPORT_MIN_SECONDS" ]; then
+          current=${err#console-import: installed exports/}
+          retained=$(PYTHONPATH="$ENGINE_DIR" "$TIMEOUT" -k "$KILL_AFTER" "$ce_secs" "$HOST_PYTHON" -B \
+            -m campaign_tool.records console-import --out "$CONSOLE_EXPORT_DIR" \
+            --retention-after-import "$current" "$policy" 2>&1 9>&-)
+          keep_rc=$?
+          log "console retention rc=$keep_rc ${retained:-no-result}"
+        fi ;;
+    esac
+  elif [ "$crc" -ne 0 ]; then
+    log "console export FAILED rc=$crc ${err:-no-code}; previous export kept; no retention; run status unchanged"
   else
-    log "console export FAILED rc=$crc ${err:-no-code}; previous export kept; run status unchanged"
+    log "console export FAILED producer did not exit successfully; import completed; no retention; run status unchanged"
   fi
   set -e
   return 0

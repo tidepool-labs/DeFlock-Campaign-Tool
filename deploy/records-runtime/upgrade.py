@@ -2,6 +2,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import fcntl
 
 import json
 import os
@@ -16,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1])]
 from upgrade_files import NAMES, Pair, exclusion, identity, need, plain_dir, put, read, stamp, verified_json
 import upgrade_host as host
-from campaign_tool.records import writer_lease
+from campaign_tool.records import copy_retention as retention, writer_lease
 
 
 ENGINE_NAME = re.compile(r'source-[0-9a-f]{40}')
@@ -135,7 +136,40 @@ class Upgrade:
         return {'state': 'PREVIEW_ONLY', 'serving': serving.name, 'undo': undo,
                 'kept': sorted(keep & entries), 'possible': sorted(entries - keep)}
 
-    def install(self, attended, rehearsal):
+    def _retain_engines(self, policy_path):
+        kept, copies = retention.policy(policy_path, ENGINE_NAME)
+        serving = engine_source(self.pair.capture(self.pair.live, 'candidate')[NAMES[0]][0])
+        root = serving.parent
+        rows = self.retention_preview(kept | retention.process_readers(root))
+        removed = []
+        with retention.directory(None, root) as parent:
+            mount_id = retention.mount(parent)
+            for name in rows['possible']:
+                if name not in copies:
+                    continue
+                head = name.removeprefix('source-')
+                with retention.directory(parent, name) as fd:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        continue
+                    before = retention.identity(os.fstat(fd))
+                    need(retention.mount(fd) == mount_id, 'RETENTION_MOUNT_CHANGED')
+                    checkout = Path(self.profile['checkouts']) / ('main-' + head[:7])
+                    # Refuse unknown files and confirm the copy can be rebuilt before pruning it.
+                    host.git_inventory(checkout, head, [root / name])
+                    tree = retention.tree(fd, mount_id)
+                    need(retention.fingerprint(tree) == copies[name] and before == retention.identity(os.fstat(fd)),
+                         'RETENTION_COPY_UNPROVEN')
+                    fresh = self.retention_preview(kept | retention.process_readers(root))
+                    need((fresh['serving'], fresh['undo']) == (rows['serving'], rows['undo'])
+                         and os.path.samestat(os.fstat(parent), root.lstat()), 'RETENTION_ENGINE_MOVED')
+                    if name in fresh['possible']:
+                        retention.remove(parent, name, fd, tree, mount_id)
+                        removed.append(name)
+        return {'state': 'RETENTION_APPLIED', 'removed': removed}
+
+    def install(self, attended, rehearsal, retention_policy=None):
         # Expensive image qualification before and again inside the quiet window;
         # do not consume time in a live window if a known prerequisite is absent.
         previous = self.check()
@@ -165,8 +199,16 @@ class Upgrade:
                 safe[0] = True
                 raise ValueError('INSTALL_FAILED_RESTORE_VERIFIED') from None
             safe[0] = True
-            return {'state': 'INSTALLED', 'head': self.new, 'backup': folder.name, 'manifest_sha256': pin,
-                    'engine_sha256': engine_sha256, 'installed_at': datetime.now(timezone.utc).isoformat()}
+            result = {'state': 'INSTALLED', 'head': self.new, 'backup': folder.name, 'manifest_sha256': pin,
+                      'engine_sha256': engine_sha256, 'installed_at': datetime.now(timezone.utc).isoformat()}
+            if retention_policy is not None:
+                try:
+                    result['retention'] = self._retain_engines(retention_policy)
+                except (OSError, ValueError, TypeError, KeyError) as exc:
+                    # Deployment already passed its readback. Report cleanup separately, not as a switch failure.
+                    code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(r'[A-Z_0-9]+', str(exc)) else type(exc).__name__
+                    result['retention'] = {'state': 'RETENTION_STOPPED', 'code': code}
+            return result
 
     def undo(self, name, digest):
         need(re.fullmatch(r'upgrade-\d{8}T\d{12}Z', name) and re.fullmatch(r'[0-9a-f]{64}', digest), 'UNDO_ARGUMENTS')
@@ -202,6 +244,7 @@ def main(argv=None):
     sub.add_parser('check')
     i = sub.add_parser('install'); i.add_argument('--attended', type=Path, required=True)
     i.add_argument('--rehearsal', type=Path, required=True)
+    i.add_argument('--retention-policy', type=Path)
     u = sub.add_parser('undo'); u.add_argument('backup_name'); u.add_argument('manifest_sha256')
     r = sub.add_parser('retention-preview'); r.add_argument('keep_list', type=Path)
     args = p.parse_args(argv)
@@ -216,7 +259,7 @@ def main(argv=None):
         if args.command == 'check':
             op.check(); result = {'state': 'PRECHECK_ONLY', 'head': op.new}
         elif args.command == 'install':
-            result = op.install(args.attended, args.rehearsal)
+            result = op.install(args.attended, args.rehearsal, args.retention_policy)
         elif args.command == 'retention-preview':
             result = op.retention_preview(args.keep_list.read_text(encoding='utf-8').splitlines())
         else:

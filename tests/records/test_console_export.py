@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from campaign_tool.records import approval_queue, cli, console_export, public_packets
+from campaign_tool.records import approval_queue, cli, console_export, copy_retention, public_packets
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN = "run_20261110T150000Z_ab12cd34"
@@ -193,6 +193,30 @@ class ConsoleExportTests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertTrue(second.endswith("-second_run"))
         self.assertTrue((self.dest / first / "EXPORT.json").is_file())
+
+    def test_retention_after_success_keeps_protected_and_failed_export_prunes_nothing(self):
+        self.assertEqual(self.do_import(self.tar()).returncode, 0)
+        exports = self.dest / 'exports'
+        current = Path(os.readlink(self.dest / 'current')).name
+        names = [f'20251225T2000{i:02d}Z-{RUN}' for i in range(35)]
+        for name in names:
+            shutil.copytree(exports / current, exports / name)
+        with copy_retention.directory(None, exports / names[0]) as fd:
+            digest = copy_retention.fingerprint(copy_retention.tree(fd, copy_retention.mount(fd)))
+        policy = self.tmp / 'policy'
+        policy.write_text(json.dumps({'keep': [names[1]], 'copies': dict.fromkeys([*names, current], digest)}))
+        policy.chmod(0o600)
+        before = tree_state(self.dest)
+        self.assertEqual(self.do_import(b'not an export').returncode, 1)
+        self.assertEqual(tree_state(self.dest), before)
+        with copy_retention.directory(None, exports / names[2]) as busy:
+            fcntl.flock(busy, fcntl.LOCK_SH)
+            with mock.patch.object(copy_retention, 'process_readers', return_value={names[3]}):
+                with self.assertRaisesRegex(console_export.ExportError, 'RETENTION_CURRENT_MOVED'):
+                    console_export.retain_exports(str(self.dest), names[0], policy)
+                result = console_export.retain_exports(str(self.dest), current, policy)
+        self.assertEqual(result['removed'], [names[0], names[4], names[5]])
+        self.assertEqual(set(os.listdir(exports)), {current, names[1], names[2], names[3], *names[6:]})
 
     def test_retention_preview_keeps_current_newest_referenced_and_busy(self):
         exports = self.dest / "exports"
