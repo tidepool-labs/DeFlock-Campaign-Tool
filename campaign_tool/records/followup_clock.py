@@ -322,7 +322,7 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
               "skipped_tie_pending": 0}
     ledger_refs = _ledger_refs(register)
     rows = register.get("requests", [])
-    ambiguous = timeline.ambiguous_request_aliases(rows)
+    ambiguous = timeline.ambiguous_request_aliases(rows, allow_exact_replay=True)
     found = []
     for row in rows:
         alias = _alias_reason(row, ledger_refs)

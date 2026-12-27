@@ -374,7 +374,11 @@ class RunTests(unittest.TestCase):
                 self.assertEqual((r["handled_by"], r["reason"], r["unreconciled"], r["asks_for"], r["covered"]),
                                  ("manual", "coverage_unreconciled", [qid], [], []))
             for r in run(coverage=coverage, other_ref="ledger1"):
-                self.assertEqual((r["handled_by"], r["covered"]), ("manual", []))
+                self.assertEqual((r["handled_by"], r["reason"], r["unreconciled"], r["asks_for"], r["covered"]),
+                                 ("manual", "coverage_unreconciled", [qid], [], []))
+            for r in run(dict(pending, status="cancelled"), other_ref="ledger1"):
+                self.assertEqual((r["handled_by"], r["reason"], r["unreconciled"], r["asks_for"], r["covered"]),
+                                 ("manual", "request_identity_ambiguous", [], [], []))
             for r in (run(coverage=coverage, ledger=None)[0], run(coverage=[table(qid="unknown")])[0]):
                 self.assertEqual((r["handled_by"], r["reason"]), ("manual", "coverage_table_invalid"))
             self.assertEqual(run(dict(pending, request_id="FB-17"), ledger=None)[0]["covered"], expected)

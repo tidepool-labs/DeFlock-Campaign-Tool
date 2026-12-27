@@ -197,7 +197,7 @@ def _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entr
 
 
 def route(state_row, clock_row, queue_rows, as_of, *, items=None, coverage_rows=(), reviewed_findings=(),
-          denial_entries=(), unresolved=()):
+          denial_entries=(), unresolved=(), identity_hold=False):
     """Pure first-match routing. Inputs and private evidence text are never modified."""
     if timeline._day(as_of) is None:
         raise ValueError("followup_route_as_of")
@@ -211,6 +211,10 @@ def route(state_row, clock_row, queue_rows, as_of, *, items=None, coverage_rows=
     out = dict(pattern=None, extra_patterns=[], asks_for=[], covered=[], unreconciled=[],
                vehicle=None, handled_by="none", planned_date=None, date_basis=None,
                reason=f"rule {number}; records_contradict_policy and vague_answer require a reviewed finding")
+    if identity_hold:
+        # An unplaced draft cannot cover any request, even with a coverage-table override.
+        return dict(out, handled_by="manual", unreconciled=sorted(unresolved),
+                    reason="coverage_unreconciled" if unresolved else "request_identity_ambiguous")
     if (number in (5, 6, 7, 8, 9) or (number == 10 and "register_issues" not in state_row.get("flags", []))) \
             and _route_vague_answer(out, state_row, queue, items, coverage_rows, denial_entries, as_of, opened, needs,
                                     unresolved):
@@ -322,6 +326,7 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
     if register is None or register["as_of"] != states["as_of"]:
         raise ValueError("followup_route_register")
     identities = _register_identities(register)
+    identity_holds = {key for owners in identities.values() if len(owners) > 1 for key in owners}
     queue = cast(list[dict], ask(approval_queue.load_queue, project))
     report = ask(followup_state._read, root / "outcomes" / "timeline.json")
     clocks = followup_state._index(followup_clock.clock_table(
@@ -355,7 +360,7 @@ def route_run(project, run_id, *, analysis_root=None, findings=None, ask=None):
         routed = route(state, clocks.get(key, {}), matching, states["as_of"],
                        items=by_items.get(key), coverage_rows=table,
                        reviewed_findings=followup_findings.for_request(findings, *key),
-                       denial_entries=denials.get(key, ()), unresolved=unresolved)
+                       denial_entries=denials.get(key, ()), unresolved=unresolved, identity_hold=key in identity_holds)
         if routed["handled_by"] == "engine" and not _file_safe(key[0]):
             routed.update(handled_by="manual", reason=AGENCY_KEY_NOT_FILE_SAFE, asks_for=[], covered=[])
         rows.append({"agency_key": key[0], "request_id": key[1], "review_required": True, **routed})

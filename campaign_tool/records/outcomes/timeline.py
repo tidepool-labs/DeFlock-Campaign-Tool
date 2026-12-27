@@ -122,12 +122,15 @@ def request_aliases(row):
             if isinstance(ref, str) and ref}
 
 
-def ambiguous_request_aliases(rows):
-    seen, ambiguous = set(), set()
+def ambiguous_request_aliases(rows, *, allow_exact_replay=False):
+    """The timeline requires one row; the idempotent clock queue may replay an identical row."""
+    seen, ambiguous = {}, set()
     for row in rows:
-        aliases = request_aliases(row)
-        ambiguous.update(seen.intersection(aliases))
-        seen.update(aliases)
+        for alias in request_aliases(row):
+            if alias not in seen:
+                seen[alias] = row
+            elif not allow_exact_replay or seen[alias] != row:
+                ambiguous.add(alias)
     return ambiguous
 
 
