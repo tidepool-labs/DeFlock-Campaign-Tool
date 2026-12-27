@@ -661,7 +661,7 @@ def _retention(out, retained, apply=None):
                     entries[name] = info
         _need(current in entries, "RETENTION_CURRENT_INVALID")
         keep = set(sorted(entries, reverse=True)[:30]) | retained | {current}
-        possible, busy, removed = [], [], []
+        possible, busy = [], []
 
         def unchanged():
             _need(os.readlink("current", dir_fd=root) == target, "RETENTION_CURRENT_MOVED")
@@ -711,13 +711,13 @@ def _retention(out, retained, apply=None):
                     if name in retention.process_readers(Path(out) / 'exports'):
                         busy.append(name)
                         continue
-                    retention.remove(exports, name, fd, rows, mount_id)
-                    removed.append(name)
+                    # Neither this scan nor the advisory lease prevents a new direct reader.
+                    raise retention.RetentionError('RETENTION_READER_EXCLUSION_UNAVAILABLE')
             finally:
                 os.close(fd)
         unchanged()
         if apply is not None:
-            return dict(state="RETENTION_APPLIED", removed=removed, busy=busy)
+            return dict(state="RETENTION_NO_ELIGIBLE_COPIES", removed=[], busy=busy)
         return dict(state="PREVIEW_ONLY", current=current, kept=sorted(keep & entries.keys()),
                     busy=busy, possible=possible)
 

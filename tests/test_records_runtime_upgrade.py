@@ -158,7 +158,7 @@ class RuntimeUpgrade(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'RETENTION_UNDO_INVALID'):
                 self.op.retention_preview([paths['d'].name])
 
-    def test_install_retention_preserves_undo_unit_and_process_copies(self):
+    def test_install_retention_preserves_undo_unit_and_process_copies_including_late_reader(self):
         root = self.root / 'engines'
         root.mkdir()
         paths = {c: root / ('source-' + c * 40) for c in 'abcdefg'}
@@ -188,11 +188,26 @@ class RuntimeUpgrade(unittest.TestCase):
             self.assertEqual(self.call_trace, ['candidate'])
             self.assertEqual((head, slots), ('f' * 40, [paths['f']]))
 
+        readers = []
+
+        def scan(_root):
+            if scans.call_count == 2:
+                # Open directly after the final snapshot, without taking the directory lease.
+                fd = os.open(paths['f'], os.O_RDONLY | os.O_DIRECTORY)
+                readers.append(fd)
+                self.addCleanup(os.close, fd)
+            return {paths['e'].name}
+
         with patch.object(upgrade.host, 'setting', setting), patch.object(upgrade.host, 'git_inventory', inventory), \
-                patch.object(upgrade.retention, 'process_readers', return_value={paths['e'].name}):
+                patch.object(upgrade.retention, 'process_readers', side_effect=scan) as scans:
             result = self.install(policy)
-        self.assertEqual(result['retention'], {'state': 'RETENTION_APPLIED', 'removed': [paths['f'].name]})
-        self.assertEqual(set(root.iterdir()), {p for c, p in paths.items() if c != 'f'})
+        self.assertEqual(scans.call_count, 2)
+        self.assertEqual(result['state'], 'INSTALLED')
+        self.assertEqual(result['retention'], {'state': 'RETENTION_STOPPED',
+                                               'code': 'RETENTION_READER_EXCLUSION_UNAVAILABLE'})
+        self.assertEqual(len(readers), 1)
+        self.assertTrue(os.path.samestat(os.fstat(readers[0]), paths['f'].stat()))
+        self.assertEqual(set(root.iterdir()), set(paths.values()))
 
     def test_inventory_digest_binds_file_bytes_mode_and_path_in_both_slots(self):
         slots = [self.root / name for name in ('host', 'mounted')]

@@ -1,4 +1,4 @@
-"""Fail-closed helpers for pruning explicitly approved, generated host copies."""
+"""Read-only validation of explicitly approved, generated host copies."""
 
 import hashlib
 import json
@@ -111,30 +111,3 @@ def tree(fd, mount_id, prefix='', expected=None):
 def fingerprint(rows):
     payload = sorted((name, stat.S_IMODE(info.st_mode), digest) for name, (info, digest) in rows.items())
     return hashlib.sha256(json.dumps(payload, separators=(',', ':')).encode()).hexdigest()
-
-
-def remove(parent, name, fd, rows, mount_id, prefix=''):
-    """Remove a verified tree by directory descriptor, keeping its reader lock pinned."""
-    before = os.fstat(fd)
-    require(identity(before) == identity(os.stat(name, dir_fd=parent, follow_symlinks=False))
-            and mount(fd) == mount_id, 'RETENTION_COPY_MOVED')
-    require(set(os.listdir(fd)) == {n[len(prefix):] for n in rows if n.startswith(prefix)
-                                    and '/' not in n[len(prefix):]}, 'RETENTION_COPY_MOVED')
-    os.fchmod(fd, stat.S_IMODE(before.st_mode) | stat.S_IWUSR)
-    try:
-        for child in os.listdir(fd):
-            rel = prefix + child
-            info, digest = rows[rel]
-            require(identity(info) == identity(os.stat(child, dir_fd=fd, follow_symlinks=False)),
-                    'RETENTION_COPY_MOVED')
-            if digest is None:
-                with directory(fd, child) as sub:
-                    require(identity(info) == identity(os.fstat(sub)), 'RETENTION_COPY_MOVED')
-                    remove(fd, child, sub, rows, mount_id, rel + '/')
-            else:
-                os.unlink(child, dir_fd=fd)
-        require(os.path.samestat(before, os.stat(name, dir_fd=parent, follow_symlinks=False)),
-                'RETENTION_COPY_MOVED')
-        os.rmdir(name, dir_fd=parent)
-    finally:
-        os.fchmod(fd, stat.S_IMODE(before.st_mode))
