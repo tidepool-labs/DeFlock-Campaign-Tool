@@ -66,6 +66,21 @@ WORD = {"ok": "ok", "warn": "WARNING", "unknown": "UNKNOWN", "stop": "STOPPED"}
 SCHEDULE_STATE = {"ok": "ok", "late": "ok", "degraded": "warn", "missed": "stop", "failed": "stop",
                   "stalled": "stop", "gaps": "warn", "held": "stop", "never": "unknown"}
 PORTAL_DOCUMENT_GAPS = ("PORTAL_FETCH_BLOCKED", "PORTAL_HTTP_404")
+# Written by the operator in the target folder (docs/RECORDS-RUNTIME.md). Health only reads it.
+ACCEPTED_GAPS_NAME = "accepted-gaps.json"
+ACCEPTED_GAPS_SCHEMA = "records-accepted-gaps-v1"
+# The only needs_g items an operator may accept: named gaps of single messages and documents.
+ACCEPTABLE_GAPS = frozenset({
+    ("adoption", "ADOPTION_CODED_GAPS"), ("delta", "ADOPTION_CODED_GAPS"), ("extract", "EXTRACT_PRESERVE_PENDING"),
+    *(("portal", code) for code in PORTAL_DOCUMENT_GAPS),
+    *(("extract", "EXTRACT_" + code)
+      for code in ("CORRUPT_DOCUMENT", "NOT_ACCEPTED", "ERROR", "INCOMPLETE", "TIMEOUT", "DECODER_NEEDED"))})
+# Skipped or waiting, not failed: these cover no failure.
+NOT_FAILURES = ("EXTRACT_DECODER_NEEDED", "EXTRACT_PRESERVE_PENDING")
+# A backlog that moves: accepted only at exactly its count, so a smaller one cannot make room for new documents.
+EXACT_COUNTS = ("EXTRACT_PRESERVE_PENDING",)
+# Info items that record finished work. Every other item, info or not, is a gap: unlisted, it keeps the warning.
+DONE_NOTES = frozenset({("adoption", "ADOPT_BACKUP_SKIPPED"), ("adoption", "MAIL_MARKED_READ")})
 
 
 class HealthError(Exception):
@@ -366,17 +381,53 @@ def _coded_document_gaps(result, report, *, snapshot):
         *(("portal", "warn", code) for code in PORTAL_DOCUMENT_GAPS)}
 
 
-def _schedule(records_root, now, spec, snapshot=None, latest=None):
+def _accepted_gaps(path, report):
+    """True when a coded-gap report holds nothing beyond what was counted and accepted before. Every item except
+    ``DONE_NOTES`` must be a named gap, not blocking, listed and no larger (``EXACT_COUNTS``: the same); the counts
+    of each warning stage must cover its failures."""
+    try:
+        data = _read_json(path)
+        if not data or data.get("schema") != ACCEPTED_GAPS_SCHEMA:
+            return False
+        # Checked from the file's side: a count of zero has no item.
+        if any(data["accepted"][code] != sum(item["count"] for item in report["needs_g"] if item["code"] == code)
+               for code in EXACT_COUNTS if code in data["accepted"]):
+            return False
+        counted = []
+        for item in report["needs_g"]:
+            gap = (item["stage"], item["code"])
+            if item["severity"] == "info" and gap in DONE_NOTES:
+                continue
+            limit = data["accepted"].get(item["code"])
+            if (item["severity"] == "blocking" or gap not in ACCEPTABLE_GAPS
+                    or type(limit) is not int or item["count"] > limit):
+                return False
+            counted.append(item)
+        for stage in report["stages"]:
+            if stage["status"] != "ok":
+                own = [item for item in counted if item["stage"] == stage["name"]]
+                covered = sum(item["count"] for item in own if item["code"] not in NOT_FAILURES)
+                if not own or stage["counts"]["failed"] > covered:
+                    return False
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):  # damaged or wrong shape: keep the warning
+        return False
+    return True
+
+
+def _schedule(records_root, now, spec, snapshot=None, latest=None, accepted=None):
     try:
         result = (schedule_snapshot.health(_read_json(snapshot), now, spec) if snapshot is not None
                   else schedule.health(records_root, now=now, spec=spec))
-        state = SCHEDULE_STATE[result["status"]]
-        if result["status"] == "gaps" and not _coded_document_gaps(result, latest, snapshot=snapshot is not None):
-            state = "stop"
+        state, reason = SCHEDULE_STATE[result["status"]], "schedule_" + result["status"]
+        if result["status"] == "gaps":
+            if not _coded_document_gaps(result, latest, snapshot=snapshot is not None):
+                state = "stop"
+            elif accepted is not None and _accepted_gaps(accepted, latest):
+                state, reason = "ok", "schedule_gaps_accepted"
     except Exception:  # fail closed: an unreadable ledger is never ok
         return _check("schedule", "unknown", "schedule_unreadable")
     return _check("schedule", state, "missed_slot" if snapshot is not None and result["status"] == "missed"
-                  else "schedule_" + result["status"])
+                  else reason)
 
 
 def _ledger_error(path):
@@ -589,7 +640,8 @@ def assess(*, runtime_dir, target, records_root, mail_store=None, now=None, limi
     last_run, latest = _last_run(target_dir, now, limits, spec)
     poll = _daily_poll(runtime_dir, now) if console_daily_poll else _mail_poll(mail_store, now, limits)
     checks = [backlog, poll, last_run, _run_failures(target_dir, latest, limits, now),
-              _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest), _analysis(analysis_root, now, limits),
+              _outputs(target_dir, limits, now), _notify(target_dir, limits, now), _schedule(records_root, now, spec, schedule_snapshot_path, latest, target_dir / ACCEPTED_GAPS_NAME),
+              _analysis(analysis_root, now, limits),
               _console_export(console_export_root, latest, now, limits, pinned_run_id=pinned_export_run_id),
               _release_links(records_root, latest, now, console_export_root)]
     from . import mail_coverage

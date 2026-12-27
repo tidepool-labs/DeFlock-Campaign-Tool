@@ -8,7 +8,8 @@ import subprocess
 import sys
 from unittest.mock import patch
 
-from campaign_tool.records import pipeline_health as ph, schedule, schedule_snapshot as ss
+from campaign_tool.records import native_extract, pipeline_health as ph, run_report, run_stages, schedule
+from campaign_tool.records import schedule_snapshot as ss
 from tests.records.test_pipeline_health import Base, NOW, REPO, report_for
 from tests import test_records_runtime as rt
 
@@ -163,6 +164,99 @@ class SnapshotTests(Base):
         self.assertEqual(state("arrival", 2, "SYNTHETIC_GAP"), ("stop", "schedule_gaps"))
         self.assertEqual(state("manual", 3), ("stop", "schedule_gaps"))
         self.assertEqual(state("arrival", 4, refresh=False), ("stop", "schedule_gaps"))  # snapshot names another run
+
+    def test_counted_and_accepted_gaps_read_ok_but_anything_new_still_warns(self):
+        # A standing warning hides a newly missed record. Only counts the operator accepted may read ok.
+        spec = schedule.Schedule("daily", "07:00,13:00,20:30")
+        report = report_for(NOW - timedelta(minutes=10), "ok")
+        report.update(mode="scheduled", overall_status="warn")
+        stages = {s["name"]: s for s in report["stages"]}
+        stages["adoption"].update(status="warn", error_code="ADOPTION_CODED_GAPS")
+        stages["extract"].update(status="warn", error_code="EXTRACT_DOCUMENT_FAILURES",
+                                 counts={"input": 9, "output": 0, "skipped": 6, "failed": 3})
+
+        def needs(adoption=5, corrupt=3, waiting=4, extra=()):
+            rows = [("adoption", "ADOPTION_CODED_GAPS", "info", adoption),
+                    ("extract", "EXTRACT_CORRUPT_DOCUMENT", "action", corrupt),
+                    ("extract", "EXTRACT_PRESERVE_PENDING", "info", waiting),
+                    ("adoption", "ADOPT_BACKUP_SKIPPED", "info", 1), *extra]
+            return [dict(zip(("stage", "code", "severity", "count"), row)) for row in rows if row[3]]  # as the runner
+
+        report["needs_g"] = needs()
+        for target in (self.target_dir / "reports" / (report["run_id"] + ".json"), self.target_dir / "run-report.json"):
+            target.write_text(json.dumps(report))
+        snapshot = self.snapshot()
+        accepted = self.target_dir / ph.ACCEPTED_GAPS_NAME
+        good = {"schema": ph.ACCEPTED_GAPS_SCHEMA,
+                "accepted": {"ADOPTION_CODED_GAPS": 5, "EXTRACT_CORRUPT_DOCUMENT": 3,
+                             "EXTRACT_PRESERVE_PENDING": 4}}
+
+        def check(body=good, latest=report):
+            accepted.write_text(body if isinstance(body, str) else json.dumps(body))
+            item = ph._schedule(self.root, NOW, spec, snapshot, latest, accepted)
+            return item["state"], item["reason_code"]
+
+        warn = ("warn", "schedule_gaps")
+        self.assertEqual(check(), ("ok", "schedule_gaps_accepted"))
+        item = self.check(self.assess(schedule_snapshot_path=snapshot, spec=spec), "schedule")
+        self.assertEqual(item["reason_code"], "schedule_gaps_accepted")  # assess reads the file in the target folder
+        # Only the named document gaps can be accepted. The report schema allows an action or a blocking item on a
+        # stage that is ok; neither may read ok, even when someone listed its code.
+        listed = dict(good, accepted=dict(good["accepted"], OUTPUTS_SYNTHETIC=9, EXTRACT_SYNTHETIC=9))
+        for stage, code, severity in (("outputs", "OUTPUTS_SYNTHETIC", "action"),
+                                      ("outputs", "OUTPUTS_SYNTHETIC", "blocking"),
+                                      ("extract", "EXTRACT_SYNTHETIC", "action"),
+                                      ("outputs", "EXTRACT_CORRUPT_DOCUMENT", "action"),
+                                      ("adoption", "ADOPTION_CODED_GAPS", "blocking")):
+            rows = [r for r in needs() if (r["stage"], r["code"]) != (stage, code)]
+            aside = dict(report, needs_g=rows + [dict(stage=stage, code=code, severity=severity, count=1)])
+            run_report.validate_run_report(aside)
+            for body in (good, listed):
+                with self.subTest(stage=stage, code=code, severity=severity, listed=body is listed):
+                    self.assertEqual(check(body, aside), warn)
+        for name, needed in (("more mail gaps", needs(adoption=6)), ("more bad documents", needs(corrupt=4)),
+                             ("a new code", needs(extra=[("extract", "EXTRACT_DECODER_NEEDED", "action", 1)])),
+                             ("failures nothing counts", needs(corrupt=2)), ("no counted item", needs()[1:]),
+                             # A backlog beside accepted failures is a document not yet read.
+                             ("more waiting documents", needs(waiting=5)), ("fewer than accepted", needs(waiting=3)),
+                             ("none waiting any more", needs(waiting=0)),
+                             ("deferred documents", needs(extra=[("extract", "EXTRACT_DEFERRED", "info", 1)])),
+                             # A document waiting for a decoder is skipped, so it covers no failure.
+                             ("a decoder wait covers no failure", needs(corrupt=2, extra=[
+                                 ("extract", "EXTRACT_DECODER_NEEDED", "action", 1)]))):
+            with self.subTest(name):
+                self.assertEqual(check(latest=dict(report, needs_g=needed)), warn)
+        for name, body in (("damaged", "{"), ("other schema", dict(good, schema="x")),
+                           ("no table", {"schema": ph.ACCEPTED_GAPS_SCHEMA}), ("text count", dict(
+                               good, accepted=dict(good["accepted"], EXTRACT_CORRUPT_DOCUMENT="3")))):
+            with self.subTest(name):
+                self.assertEqual(check(body), warn)
+        outcomes = dict.fromkeys(native_extract.OUTCOMES, 0)
+        outcomes.update({native_extract.CORRUPT: 3, native_extract.PRESERVE_PENDING: 4, native_extract.DEFERRED: 1})
+        real = run_stages.extract_result(dict(outcomes=outcomes, new_units=0, new_pages=0, attempted=3,
+                                              unexpected_failures=0))[0]
+        self.assertEqual(real["error_code"], "EXTRACT_DOCUMENT_FAILURES")
+        rows = [r for r in needs() if r["stage"] != "extract"]
+        rows += [dict(item, stage="extract") for item in real["needs_g"]]
+        listed = dict(good, accepted=dict(good["accepted"], EXTRACT_DEFERRED=9))
+        self.assertEqual(check(listed, dict(report, needs_g=rows)), warn)
+        # The standing backlog alone reads ok only when it was accepted, at exactly this count.
+        rows = [r for r in rows if r["code"] != "EXTRACT_DEFERRED"]
+        self.assertEqual(check(good, dict(report, needs_g=rows)), ("ok", "schedule_gaps_accepted"))
+        unlisted = dict(good, accepted={k: v for k, v in good["accepted"].items() if k != "EXTRACT_PRESERVE_PENDING"})
+        self.assertEqual(check(unlisted, dict(report, needs_g=rows)), warn)
+        # The runner's own report of an emptied backlog carries no item for it; the accepted 4 must still notice.
+        outcomes.update({native_extract.PRESERVE_PENDING: 0, native_extract.DEFERRED: 0})
+        emptied = run_stages.extract_result(dict(outcomes=outcomes, new_units=0, new_pages=0, attempted=3,
+                                                 unexpected_failures=0))[0]
+        rows = [r for r in needs() if r["stage"] != "extract"]
+        rows += [dict(item, stage="extract") for item in emptied["needs_g"]]
+        self.assertEqual([r["code"] for r in rows if r["stage"] == "extract"], ["EXTRACT_CORRUPT_DOCUMENT"])
+        self.assertEqual(check(good, dict(report, needs_g=rows)), warn)
+        accepted.unlink()
+        self.assertEqual(ph._schedule(self.root, NOW, spec, snapshot, report, accepted)["state"], "warn")
+        stages["adoption"].update(error_code="SYNTHETIC_GAP")  # an unknown gap stops, whatever is accepted
+        self.assertEqual(check(), ("stop", "schedule_gaps"))
 
     def test_export_and_atomic_import_cli_allow_only_metadata_and_reject_bad_input(self):
         exported = subprocess.run([sys.executable, "-B", "-m", "campaign_tool.records.schedule_snapshot", "--reports",
