@@ -245,6 +245,14 @@ class SnapshotTests(Base):
         self.assertEqual(check(good, dict(report, needs_g=rows)), ("ok", "schedule_gaps_accepted"))
         unlisted = dict(good, accepted={k: v for k, v in good["accepted"].items() if k != "EXTRACT_PRESERVE_PENDING"})
         self.assertEqual(check(unlisted, dict(report, needs_g=rows)), warn)
+        # The runner's own report of an emptied backlog carries no item for it; the accepted 4 must still notice.
+        outcomes.update({native_extract.PRESERVE_PENDING: 0, native_extract.DEFERRED: 0})
+        emptied = run_stages.extract_result(dict(outcomes=outcomes, new_units=0, new_pages=0, attempted=3,
+                                                 unexpected_failures=0))[0]
+        rows = [r for r in needs() if r["stage"] != "extract"]
+        rows += [dict(item, stage="extract") for item in emptied["needs_g"]]
+        self.assertEqual([r["code"] for r in rows if r["stage"] == "extract"], ["EXTRACT_CORRUPT_DOCUMENT"])
+        self.assertEqual(check(good, dict(report, needs_g=rows)), warn)
         accepted.unlink()
         self.assertEqual(ph._schedule(self.root, NOW, spec, snapshot, report, accepted)["state"], "warn")
         stages["adoption"].update(error_code="SYNTHETIC_GAP")  # an unknown gap stops, whatever is accepted
