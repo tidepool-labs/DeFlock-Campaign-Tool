@@ -318,6 +318,13 @@ writes and exit 1 unless `--allow-unmapped` explicitly permits only mapped rows.
 Malformed input or refused rows always block writes, even with that option.
 Row text is never printed; invalid event ids are reported by row number.
 
+An existing event is counted as already present only if its stored facts match.
+Changing only the summary does not replace the original text. An ID used for a
+different event or request is refused by source event ID; nothing in that batch
+is appended. If the journal changed after preview, apply checks again under the
+journal lock. On a refusal, preview again and review the event identity before
+trying another import; no stored event is renamed or rewritten.
+
 Computed clocks, fetched-link/system/contract events, request-received events,
 context references and references ending `(third party)` are skipped.
 Fixed type mappings include clarification/reconsideration sent as our follow-up
