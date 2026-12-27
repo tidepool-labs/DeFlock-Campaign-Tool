@@ -3,7 +3,7 @@
 ``records console-export`` (container side) copies only the console's plain input files for one run and
 streams them as a deterministic tar. ``records console-import`` (host side) verifies the stream against
 EXPORT.json, installs it as ``DIR/exports/<UTC>-<run_id>/`` (dirs 0500, files 0400) and repoints the
-relative symlink ``DIR/current``. Earlier exports are never deleted. The approval, mail, packet and
+relative symlink ``DIR/current``. Pruning requires a reviewed copy inventory. The approval, mail, packet and
 public-update journals, blobs and credentials are never copied: the existing journal readers cannot read a
 copy, and their writers must keep failing closed on it. Instead ``console-model/`` (DFGL-16R) holds plain JSON
 views those readers computed on the live project inside the container.
@@ -29,6 +29,7 @@ from pathlib import Path
 from .. import approval
 from . import approval_queue, ask_ledger, console_holds, console_ocr, draft_templates, mail_drafts, mail_send, public_packets, public_updates
 from .outcomes import unmatched
+from . import copy_retention as retention
 
 SCHEMA = "records-console-export-v1"
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # same grammar as admin_panel.check_run_id
@@ -587,6 +588,13 @@ def _seal(top):
 
 def install(out, handle):
     _check_dir(out)
+    with retention.directory(None, out) as root:
+        fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return _install(out, handle)
+
+
+def _install(out, handle):
+    _check_dir(out)
     exports = os.path.join(out, "exports")
     os.makedirs(exports, mode=0o700, exist_ok=True)
     _need(os.path.realpath(exports) == exports and not os.path.islink(exports), "EXPORT_DIR_INVALID")
@@ -612,7 +620,15 @@ def install(out, handle):
 
 
 def retention_preview(out, retained):
-    """List possible old exports; never mutate the tree or authorize deletion."""
+    return _retention(out, retained)
+
+
+def retain_exports(out, current, policy_path):
+    retained, copies = retention.policy(policy_path, NAME)
+    return _retention(out, retained, (current, copies))
+
+
+def _retention(out, retained, apply=None):
     _check_dir(out)
     retained = set(retained)
     _need(all(NAME.fullmatch(name) for name in retained), "RETENTION_KEEP_LIST_INVALID")
@@ -625,10 +641,15 @@ def retention_preview(out, retained):
             return fd
 
         root = directory(None, out)
+        if apply is not None:
+            fcntl.flock(root, fcntl.LOCK_EX | fcntl.LOCK_NB)
         exports = directory(root, "exports")
+        if apply is not None:
+            retention.recover(exports, NAME)
         target = os.readlink("current", dir_fd=root)
         prefix, _, current = target.partition("/")
         _need(prefix == "exports" and NAME.fullmatch(current), "RETENTION_CURRENT_INVALID")
+        _need(apply is None or current == apply[0], "RETENTION_CURRENT_MOVED")
 
         def sealed(info):
             return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
@@ -642,8 +663,21 @@ def retention_preview(out, retained):
                     entries[name] = info
         _need(current in entries, "RETENTION_CURRENT_INVALID")
         keep = set(sorted(entries, reverse=True)[:30]) | retained | {current}
-        possible, busy = [], []
+        possible, busy, removed = [], [], []
+
+        def unchanged():
+            _need(os.readlink("current", dir_fd=root) == target, "RETENTION_CURRENT_MOVED")
+            _need(all(os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False))
+                      for fd, name, parent in ((root, out, None), (exports, "exports", root))),
+                  "RETENTION_DIRECTORY_MOVED")
+
+        readers = retention.process_readers(Path(out) / 'exports') if apply else set()
         for name in sorted(entries.keys() - keep):
+            if apply is not None and name not in apply[1]:
+                continue
+            if name in readers:
+                busy.append(name)
+                continue
             fd = _open_dir(exports, name)
             if fd is None:
                 raise ExportError("RETENTION_EXPORT_MOVED")
@@ -659,12 +693,33 @@ def retention_preview(out, retained):
                 _need(stat.S_ISREG(manifest.st_mode) and manifest.st_uid == os.geteuid()
                       and stat.S_IMODE(manifest.st_mode) == 0o400, "RETENTION_MANIFEST_INVALID")
                 possible.append(name)
+                if apply is not None:
+                    mount_id = retention.mount(exports)
+                    with os.fdopen(os.open(MANIFEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                           dir_fd=fd), 'rb') as handle:
+                        info = os.fstat(handle.fileno())
+                        _need(retention.identity(info) == retention.identity(manifest)
+                              and retention.mount(handle.fileno()) == mount_id and info.st_size <= 1024 * 1024,
+                              "RETENTION_MANIFEST_INVALID")
+                        names = json.load(handle)['files']
+                    _need(isinstance(names, dict), "RETENTION_MANIFEST_INVALID")
+                    rows = retention.tree(fd, mount_id, expected={MANIFEST, *names})
+                    seen = {path: digest for path, (_, digest) in rows.items() if digest is not None}
+                    _need(_verify(Path(f'/proc/self/fd/{fd}'), seen) == name[17:]
+                          and retention.fingerprint(rows) == apply[1][name], "RETENTION_COPY_UNPROVEN")
+                    _need(retention.identity(os.fstat(fd)) == retention.identity(entries[name]),
+                          "RETENTION_EXPORT_MOVED")
+                    unchanged()
+                    if retention.retire(exports, name, fd, rows, mount_id):
+                        removed.append(name)
+                    else:
+                        busy.append(name)
             finally:
                 os.close(fd)
-        _need(os.readlink("current", dir_fd=root) == target, "RETENTION_CURRENT_MOVED")
-        _need(all(os.path.samestat(os.fstat(fd), os.stat(name, dir_fd=parent, follow_symlinks=False))
-                  for fd, name, parent in ((root, out, None), (exports, "exports", root))),
-              "RETENTION_DIRECTORY_MOVED")
+        unchanged()
+        if apply is not None:
+            return dict(state="RETENTION_APPLIED" if removed else "RETENTION_NO_ELIGIBLE_COPIES",
+                        removed=removed, busy=busy)
         return dict(state="PREVIEW_ONLY", current=current, kept=sorted(keep & entries.keys()),
                     busy=busy, possible=possible)
 
@@ -676,8 +731,12 @@ def import_main(argv=None):
     mode.add_argument("--from-tar", metavar="FILE|-")
     mode.add_argument("--retention-preview", metavar="KEEP_LIST",
                       help="list possible old exports; KEEP_LIST names explicitly referenced exports, one per line")
+    mode.add_argument("--retention-after-import", nargs=2, metavar=("CURRENT", "POLICY"))
     args = parser.parse_args(argv)
     try:
+        if args.retention_after_import is not None:
+            print(json.dumps(retain_exports(args.out, *args.retention_after_import), sort_keys=True))
+            return 0
         if args.retention_preview is not None:
             with open(args.retention_preview, encoding="utf-8") as keep:
                 result = retention_preview(args.out, keep.read().splitlines())
@@ -688,8 +747,9 @@ def import_main(argv=None):
         else:
             with open(args.from_tar, "rb") as handle:
                 name = install(args.out, handle)
-    except (ExportError, OSError, tarfile.TarError, EOFError) as error:
-        print(f"console-import: refused ({error if isinstance(error, ExportError) else type(error).__name__})",
+    except (ExportError, OSError, tarfile.TarError, EOFError, ValueError, KeyError, TypeError) as error:
+        code = error if isinstance(error, (ExportError, retention.RetentionError)) else type(error).__name__
+        print(f"console-import: refused ({code})",
               file=sys.stderr)
         return 1
     print(f"console-import: installed exports/{name}")
