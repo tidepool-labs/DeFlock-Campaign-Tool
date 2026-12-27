@@ -44,14 +44,17 @@ def policy(path, name_pattern):
     return set(data['keep']), data['copies']
 
 
-def reader_links():
+def reader_links(*, retirement_fd=None):
     """Inspect available process links; regular-file leases cover opaque file readers."""
     for proc in Path('/proc').iterdir():
-        if proc.name.isdecimal() and proc.name != str(os.getpid()):
+        local = proc.name == str(os.getpid())
+        if proc.name.isdecimal() and (not local or retirement_fd is not None):
             for name in ('cwd', 'exe', 'root'):
                 yield proc / name
             try:
-                yield from (proc / 'fd').iterdir()
+                for link in (proc / 'fd').iterdir():
+                    if not local or link.name != str(retirement_fd):
+                        yield link
             except (FileNotFoundError, ProcessLookupError, PermissionError):
                 pass
 
@@ -70,8 +73,10 @@ def process_readers(root):
     return names
 
 
-def directory_held(inodes):
-    for link in reader_links():
+def directory_held(inodes, *, retirement_fd):
+    # This exact descriptor pins the candidate and its flock. Separate handles,
+    # even to the same inode in this process, still count as readers.
+    for link in reader_links(retirement_fd=retirement_fd):
         try:
             info = link.stat()
         except (FileNotFoundError, ProcessLookupError, PermissionError):
@@ -260,7 +265,7 @@ def retire(parent, name, fd, rows, mount_id):
                     fcntl.fcntl(entry, fcntl.F_SETLEASE, fcntl.F_UNLCK)
                 finally:
                     os.close(entry)
-            if not busy and not directory_held({tuple(pins[p][:2]) for p in dirs}):
+            if not busy and not directory_held({tuple(pins[p][:2]) for p in dirs}, retirement_fd=fd):
                 # A directory-only handle acquired after this snapshot cannot read the files.
                 marker = os.open('deleting', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                  0o600, dir_fd=stash)

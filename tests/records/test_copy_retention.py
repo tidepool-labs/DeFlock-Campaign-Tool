@@ -45,10 +45,20 @@ class CopyRetentionTests(unittest.TestCase):
             self.assertEqual(mapping[:], b'generated')
         self.restored()
 
-    def test_inspectable_directory_at_snapshot_keeps_copy(self):
+    def test_same_process_directory_at_snapshot_keeps_copy(self):
         with retention.directory(None, self.copy) as reader:
-            with mock.patch.object(retention, 'reader_links', return_value=[Path(f'/proc/self/fd/{reader}')]):
+            self.assertFalse(self.retire())
+            self.assertTrue(os.path.samestat(os.fstat(reader), self.copy.stat()))
+        self.restored()
+
+    def test_same_process_cwd_at_snapshot_keeps_copy(self):
+        with retention.directory(None, '.') as previous:
+            os.chdir(self.copy)
+            try:
                 self.assertFalse(self.retire())
+                self.assertTrue(os.path.samestat(os.stat('.'), self.copy.stat()))
+            finally:
+                os.fchdir(previous)
         self.restored()
 
     def test_opaque_directory_only_holder_is_accepted_under_ruling_one(self):
@@ -63,7 +73,7 @@ class CopyRetentionTests(unittest.TestCase):
     def test_late_directory_holder_is_accepted_under_ruling_two_but_read_is_refused(self):
         readers = []
 
-        def snapshot(_inodes):
+        def snapshot(_inodes, *, retirement_fd):
             (parked,) = self.root.glob('.retention-*.copy')
             # Model acquisition just after the snapshot: an O_PATH handle needs no read permission.
             fd = os.open(parked, os.O_PATH | os.O_DIRECTORY)
@@ -92,7 +102,7 @@ class CopyRetentionTests(unittest.TestCase):
         child = os.fork()
         if child == 0:
             try:
-                with mock.patch.object(retention, 'directory_held', side_effect=lambda _: os._exit(43)):
+                with mock.patch.object(retention, 'directory_held', side_effect=lambda *a, **kw: os._exit(43)):
                     self.retire()
             finally:
                 os._exit(2)

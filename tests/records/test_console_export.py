@@ -209,7 +209,7 @@ class ConsoleExportTests(unittest.TestCase):
         before = tree_state(self.dest)
         self.assertEqual(self.do_import(b'not an export').returncode, 1)
         self.assertEqual(tree_state(self.dest), before)
-        def scan(_inodes):
+        def scan(_inodes, *, retirement_fd):
             (parked,) = exports.glob('.retention-*.copy')
             with self.assertRaises(PermissionError):
                 (parked / console_export.MANIFEST).read_bytes()
