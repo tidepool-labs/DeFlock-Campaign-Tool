@@ -136,6 +136,23 @@ class EventsImport(unittest.TestCase):
                 self.assertEqual({r["agency_key"]: r["closed"] for r in timeline["requests"]},
                                  {first: False, second: True})
 
+    def test_distinct_closures_close_both_requests_in_one_journal(self):
+        closures = [("alpha-pd", "req-1", "close-alpha"), ("beta-pd", "req-2", "close-beta")]
+        for agency, _, ident in closures:
+            (self.stage / (agency + ".tsv")).write_bytes(tsv([row(ident, "closed")]))
+            code, output = self.command("--apply", agency_key=agency)
+            self.assertEqual((code, json.loads(output)["added"]), (0, 1))
+
+        events = tl.read_manual_events(self.journal)
+        self.assertEqual([(e["agency_id"], e["request_id"], e["event_id"], e["type"]) for e in events],
+                         [(agency, request, f"tsv-{agency}-{ident}", "closed")
+                          for agency, request, ident in closures])
+        register = {"as_of": "2026-11-06", "requests": [
+            {"agency_key": agency, "ledger_request_id": request} for agency, request, _ in closures]}
+        timeline = tl.build_timeline(register, {}, [], [], events, run_id="synthetic")
+        self.assertEqual({r["agency_key"]: r["closed"] for r in timeline["requests"]},
+                         {"alpha-pd": True, "beta-pd": True})
+
     def test_conflict_after_preflight_is_refused_by_locked_writer(self):
         self.collision_stage(self.stage, "a-b", "a")
         seed = ei.plan((self.stage / "a-b.tsv").read_bytes(), {("REF-1", "a-b"): "req-long"}, "a-b")["events"]
