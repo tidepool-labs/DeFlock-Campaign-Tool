@@ -201,6 +201,18 @@ def signature_pictures(raw):
     return {sha: size for sha, size in pictures.items() if sha not in other}
 
 
+def _declared_only(con, sha, size):
+    """An old import named this file and kept no copy of it."""
+    original = effective_original(con, sha)
+    return bool(original and original["role"] == original["scope"] == "unresolved" and original["storage_path"] is None
+                and original["bytes"] == size)
+
+
+def declared_only_pictures(con, raw):
+    """The signature pictures of a saved message that have no preserved copy and never will from mail."""
+    return frozenset(sha for sha, size in signature_pictures(raw).items() if _declared_only(con, sha, size))
+
+
 def declared_pictures(con, blobs, item, raw=None):
     """The signature pictures of a plain receipt that the ledger only declares from an old import, without a copy.
 
@@ -211,9 +223,7 @@ def declared_pictures(con, blobs, item, raw=None):
     """
     declared = {}
     for sha, size in () if "schema" in item["declaration"] else item["originals"][1:]:
-        original = effective_original(con, sha)
-        if (original and original["role"] == original["scope"] == "unresolved" and original["storage_path"] is None
-                and original["bytes"] == size):
+        if _declared_only(con, sha, size):
             declared[sha] = size
     if not declared or item["originals"][0][0] in declared:
         return frozenset()
