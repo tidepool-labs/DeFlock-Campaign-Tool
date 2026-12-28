@@ -9,8 +9,9 @@ import sqlite3
 import stat
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from campaign_tool.law import load_package
 from campaign_tool.legal_claims import legal_claims
@@ -27,6 +28,7 @@ del _fs
 NOW = datetime(2026, 11, 5, 12, 0, tzinfo=timezone.utc)
 PACKAGE = load_package("us-ca")
 SHA = "a" * 64
+DATED_GAPS = {"promised_not_received", "deadline_passed_no_answer"}
 
 
 def item(n, kind="records", agency="ag1", request="r1", findings=(), deadlines=(), received_at="2026-10-20T00:00:00Z",
@@ -50,6 +52,15 @@ def run(items, pages=None, requests=(), scorer=None):
 
 def flat(report):
     return [p for a in report["agencies"] for r in a["requests"] for p in r["proposals"]]
+
+
+def due_inputs(midnight, run_id):
+    day = (midnight - timedelta(seconds=1)).date().isoformat()
+    promise = {"date": day, "date_text": day, "page": 1, "quote": f"We will respond by {day}."}
+    received = {"schema": ri.SCHEMA, "run_id": run_id,
+                "items": [item(1, kind="extension", deadlines=[promise])]}
+    request = {"id": "r2", "agency_id": "ag1", "determination_due_at": day, "determination_at": None}
+    return received, request
 
 
 class PureTests(unittest.TestCase):
@@ -146,6 +157,19 @@ class PureTests(unittest.TestCase):
     def test_future_stated_date_makes_no_proposal(self):
         future = {"date": "2026-12-01", "date_text": "December 1, 2026", "page": 1, "quote": "by December 1, 2026", "year_inferred": False}
         self.assertEqual(flat(run([item(1, kind="extension", deadlines=[future])])), [])
+
+    def test_dated_gaps_wait_for_local_midnight_regardless_of_clock_zone(self):
+        for month in (1, 7):
+            midnight = datetime(2030, month, 21, tzinfo=ZoneInfo("America/Los_Angeles"))
+            received, request = due_inputs(midnight, "r")
+            for instant, expected in ((midnight - timedelta(seconds=1), set()), (midnight, DATED_GAPS)):
+                for clock in (instant, instant.astimezone(timezone.utc)):
+                    with self.subTest(clock=clock.isoformat()):
+                        proposals = flat(gp.propose(received, {}, PACKAGE, run_id="r", requests=[request], now=clock))
+                        self.assertEqual({p["type"] for p in proposals}, expected)
+                        for p in proposals:
+                            self.assertIs(p["review_required"], True)
+                            self.assertIs(p["legal_conclusion"], False)
 
     def test_null_agency_unlinked_and_null_request_sorted_last(self):
         report = run([item(1, agency=None, findings=[finding("gap")]), item(2, request=None, findings=[finding("gap")]),
@@ -316,6 +340,36 @@ class StageTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout):
             code = run_stages.main(["outputs", "--project", str(self.project), "--run-id", "test-run"])
         return code, json.loads(stdout.getvalue())
+
+    def test_offline_hook_uses_configured_or_default_local_day_with_utc_clock(self):
+        with store.ledger(self.database) as con:
+            con.execute("INSERT INTO agencies(id,name) VALUES('ag1','Fable Bay')")
+            con.execute("INSERT INTO requests(id,agency_id,status) VALUES('r2','ag1','open')")
+            con.commit()
+        cases = ((1, None, "America/Los_Angeles"), (7, {}, "America/Los_Angeles"),
+                 (7, {"timezone": "America/New_York"}, "America/New_York"))
+        for index, (month, config, zone) in enumerate(cases):
+            if config is not None:
+                (self.project / "campaign.json").write_text(json.dumps({"schema_version": 1, **config}))
+            midnight = datetime(2030, month, 21, tzinfo=ZoneInfo(zone))
+            for label, instant, expected in (("before", midnight - timedelta(seconds=1), set()),
+                                             ("at", midnight, DATED_GAPS)):
+                with self.subTest(month=month, zone=zone, boundary=label):
+                    run_id = f"due-{index}-{label}"
+                    received, request = due_inputs(midnight, run_id)
+                    out = self.project / "run-outputs" / run_id / "outcomes"
+                    out.mkdir(parents=True)
+                    (out / gp.INPUT).write_text(json.dumps(received))
+                    with store.ledger(self.database) as con:
+                        con.execute("UPDATE requests SET determination_due_at=? WHERE id='r2'",
+                                    (request["determination_due_at"],))
+                        con.commit()
+                    with patch.object(gp, "datetime", wraps=datetime) as clock, patch.object(gp.os, "environ", {}):
+                        clock.now.return_value = instant.astimezone(timezone.utc)
+                        gp.write_run_gap_proposals(self.project, run_id)
+                        clock.now.assert_called_once_with(timezone.utc)
+                    report = json.loads((out / gp.OUTPUT).read_text())
+                    self.assertEqual({p["type"] for p in flat(report)}, expected)
 
     def test_stage_writes_after_received_items_private_replay_noop_and_conflict(self):
         self.document(["Caltrans District 5\nWe are extending the response period. We will respond by October 30, 2026."], "caltrans")

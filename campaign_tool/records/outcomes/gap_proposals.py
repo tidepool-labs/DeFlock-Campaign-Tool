@@ -19,7 +19,9 @@ import re
 import sqlite3
 import stat
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
+from ..campaign_config import DEFAULT_TIMEZONE, load_timezone
 from . import received_items as ri
 from .comparison import citation
 
@@ -103,11 +105,12 @@ def _when(value):
     return ri._utc(value)
 
 
-def propose(received, page_text, package, *, run_id, requests=(), now=None, scorer=None):
+def propose(received, page_text, package, *, run_id, requests=(), now=None, scorer=None, time_zone=DEFAULT_TIMEZONE):
     """Pure. received: parsed received-items.json; page_text: {original_sha256: [{page, text}]};
-    requests: ledger request rows (dicts); now: aware datetime; scorer: yes/no callable or None."""
+    requests: ledger request rows (dicts); now: aware datetime; scorer: yes/no callable or None.
+    time_zone: campaign IANA time zone for comparing recorded calendar dates."""
     now = now or datetime.now(timezone.utc)
-    today = now.date()
+    today = now.astimezone(ZoneInfo(time_zone)).date()
     status = (package or {}).get("status") or "draft"
     pool, diagnostics, unlinked = [], [], 0
     items = [i for i in received.get("items", []) if isinstance(i, dict)]
@@ -331,6 +334,7 @@ def write_run_gap_proposals(project, run_id, *, jurisdiction="us-ca", scorer=Non
         if received is None:
             return {"agencies": [], "skipped": "inputs_missing"}
         ri._need(received.get("run_id") == run_id, "gap_proposals_input_stale")
+        time_zone = load_timezone(project)
         processing = _safe_dir(project / "processing-v1")
         page_text, requests = {}, []
         with snapshot_ro(processing / "ledger.sqlite") as db:
@@ -342,7 +346,8 @@ def write_run_gap_proposals(project, run_id, *, jurisdiction="us-ca", scorer=Non
                 requests = [dict(r) for r in db.execute("SELECT id,agency_id,determination_due_at,determination_at FROM requests ORDER BY id")]
         if scorer is None and os.environ.get("DEFLOCK_H2O_URL"):
             scorer = h2o_scorer(os.environ["DEFLOCK_H2O_URL"])
-        report = propose(received, page_text, load_package(jurisdiction), run_id=run_id, requests=requests, now=now, scorer=scorer)
+        report = propose(received, page_text, load_package(jurisdiction), run_id=run_id, requests=requests, now=now,
+                         scorer=scorer, time_zone=time_zone)
         encoded = (_canon(report) + "\n").encode()
         ri._need(len(encoded) <= ri.MAX_OUTPUT_BYTES, "gap_proposals_output_bound")
         outcomes.mkdir(mode=0o700, exist_ok=True)
