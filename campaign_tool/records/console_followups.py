@@ -6,7 +6,6 @@ evidence, queue ids or caught error text. ``render`` is a pure, form-free sectio
 Machine leads only: review required, not a legal finding, not an approval.
 """
 import re
-from collections import Counter
 from functools import cache, partial
 from operator import call
 
@@ -110,8 +109,8 @@ def validate(doc, run_id=None):
 
 
 def _state_rows(project, run_id, ask):
-    """(states, identity holds, ratings, register) for the exact run, or raise: required sources must exist and be
-    regular. Held requests join to no rating, and a reference that two rows share joins to no register row."""
+    """(states, identity holds, ratings, register rows) for the exact run, or raise: required sources must exist and
+    be regular. A held request joins to no rating and no register row."""
     root = followup_state.received_items._safe_dir(project)
     outcomes = root / "run-outputs" / run_id / "outcomes"
     states = ask(followup_state.classify_run, root, run_id, ask)
@@ -120,9 +119,18 @@ def _state_rows(project, run_id, ask):
     register = followup_clock.read_register(root, run_id, partial(ask, followup_state.response_items._read_bytes))
     if register is None or register["as_of"] != states["as_of"]:
         raise ValueError("followup_reading_register")
-    counts = Counter(map(followup_state._request_key, register["requests"]))
-    shared = {key for key, n in counts.items() if n > 1}
-    return states, held, ratings, followup_state._index(register["requests"], omit=shared)
+    return states, held, ratings, register["requests"]
+
+
+def _held_rows(register_rows, held):
+    """One generic hold row under every name (public or ledger id) of a held request, so that a letter or page which
+    names one by either id shows the hold. No owner, ledger join or item scope is picked."""
+    names = sorted({name for row in register_rows if followup_state._request_key(row) in held
+                    for name in timeline.request_aliases(row)})
+    return [{"agency_key": agency, "request_id": ref, "ledger_request_id": None, "state_source": "ok",
+             "display_state": "unknown", "flags": ["register_issues", followup_state.IDENTITY_HOLD],
+             "item_needs": {g: [] for g in GROUPS}, "route_source": "ok", "pattern": None,
+             "reason": followup_state.IDENTITY_HOLD} for agency, ref in names]
 
 
 def _routes(project, run_id, ask):
@@ -138,25 +146,26 @@ def read(project, run_id):
         if not isinstance(run_id, str) or timeline._RUN_ID.fullmatch(run_id) is None:
             return unavailable()
         ask = cache(call)
-        states, held, ratings, register = _state_rows(project, run_id, ask)
+        states, held, ratings, register_rows = _state_rows(project, run_id, ask)
+        register = followup_state._index(register_rows, omit=held)
         routes = _routes(project, run_id, ask)
-        rows, shown = [], set()
+        rows = []
         for state in states["requests"]:
             key = (state["agency_key"], state["request_id"])
-            if key in held and key in shown:  # two rows share this reference: one held row stands for both
+            if key in held:
                 continue
-            shown.add(key)
             ledger = (register.get(key) or {}).get("ledger_request_id")
             row = {"agency_key": key[0], "request_id": key[1], "ledger_request_id": ledger if isinstance(ledger, str) and ledger else None,
                    "state_source": "ok", "display_state": state["state"], "flags": list(state["flags"]),
                    "item_needs": {g: list(state["item_needs"][g]) for g in GROUPS},
                    "route_source": "unavailable", "pattern": None, "reason": None}
             route = (routes or {}).get(key)
-            if key not in ratings and key not in held:  # not rated: never guessed from an empty or asked scope
+            if key not in ratings:  # not rated: never guessed from an empty or asked scope
                 row.update(state_source="unavailable", display_state=None, flags=None, item_needs=None)
             elif route is not None:
                 row.update(route_source="ok", pattern=route.get("pattern"), reason=route.get("reason"))
             rows.append(row)
+        rows += _held_rows(register_rows, held)
         doc = {"state": "ok", "run_id": run_id, "as_of": states["as_of"], "requests": rows}
         return doc if validate(doc, run_id) is not None else unavailable(run_id)
     except Exception:  # no caught text is ever copied
@@ -166,13 +175,15 @@ def read(project, run_id):
 # ---- lookup and rendering ---------------------------------------------------------------------------------
 
 def find(reading, agency_key, request_id, ledger_request_id=None):
-    """The one row for this agency and request (exact id or explicit same-agency ledger alias), else None."""
+    """The one row for this agency and request (exact id or explicit same-agency ledger alias), else None.
+    Identity-hold rows all say the same thing, so a request whose two ids are both held still finds the hold."""
     if type(reading) is not dict or reading.get("state") != "ok" or type(reading.get("requests")) is not list:
         return None
     ids = {request_id} | ({ledger_request_id} if ledger_request_id else set())
     found = [r for r in reading["requests"] if r["agency_key"] == agency_key
              and (r["request_id"] in ids or (r["ledger_request_id"] is not None and r["ledger_request_id"] in ids))]
-    return found[0] if len(found) == 1 else None
+    held = found and all(followup_state.IDENTITY_HOLD in (r["flags"] or ()) for r in found)
+    return found[0] if held or len(found) == 1 else None
 
 
 def no_entry(reading, agency_key, request_id):

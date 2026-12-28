@@ -4,10 +4,12 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq
-from campaign_tool.records import console_export, console_followups as cf, console_snapshot, followup_route, followup_state
+from campaign_tool.records import (console_export, console_followups as cf, console_review, console_snapshot,
+                                   followup_route, followup_state)
 from campaign_tool.records.outcomes import timeline
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
@@ -110,23 +112,24 @@ class Reading(Panel):
                 sound = self.row(reading, "alpha-pd", "REF-9")
                 self.assertEqual((sound["state_source"], sound["route_source"], sound["item_needs"]["withheld"]),
                                  ("ok", "ok", [1]))
-                held = [r for r in reading["requests"] if r["agency_key"] == "caltrans"]
-                self.assertEqual(len(held), len({first[1], second[1]}))
-                for row in held:
-                    self.assertEqual((row["display_state"], row["reason"], row["pattern"]),
-                                     ("unknown", followup_state.IDENTITY_HOLD, None))
-                    self.assertFalse(any(row["item_needs"].values()))
-                lines = cf.plain(reading, "caltrans", "REF-1")
-                self.assertIn(cf.FLAG_WORDS[followup_state.IDENTITY_HOLD], lines)
-                self.assertNotIn(cf.FLAG_WORDS["register_issues"], lines)
-                if len(held) > 1:  # "req-1" names both held rows, so neither is picked for it
-                    self.assertIsNone(cf.find(reading, "caltrans", "req-1"))
-                    self.assertFalse(cf.no_entry(reading, "caltrans", "req-1"))
                 dest = self.make_dest()
                 exported = json.loads((dest / "console-model" / "followup-reading.json").read_text())
                 self.assertEqual({k: v for k, v in exported.items() if k not in ("schema", "source_project_id")},
                                  reading)
-                self.assertEqual(console_snapshot.SnapshotSource(self.pin(dest)).followup_reading(RUN), exported)
+                snapshot = console_snapshot.SnapshotSource(self.pin(dest))
+                self.assertEqual(snapshot.followup_reading(RUN), exported)
+                names = {first[1], first[2], second[1], second[2]}
+                for ref in names:  # a letter may name either row by either of its ids
+                    letter = {"agency_id": "caltrans", "request_id": ref, "source_run_id": RUN}
+                    for source in (snapshot, SimpleNamespace(followup_reading=lambda run: reading)):
+                        page = console_review.machine_reading(letter, RUN, source)
+                        self.assertIn(cf.FLAG_WORDS[followup_state.IDENTITY_HOLD], page, ref)
+                        self.assertNotIn(cf.FLAG_WORDS["register_issues"], page)
+                        self.assertNotIn("They held back records", page)  # no item scope is guessed
+                for row in (first, second):  # the Requests page asks with both of a row's ids
+                    found = cf.find(reading, "caltrans", row[1], row[2])
+                    self.assertEqual((found["reason"], found["display_state"]),
+                                     (followup_state.IDENTITY_HOLD, "unknown"))
 
     def test_vague_answer_live_export_snapshot_preserves_other_requests(self):
         quote = "We deny this request under Gov. Code section 9999."
