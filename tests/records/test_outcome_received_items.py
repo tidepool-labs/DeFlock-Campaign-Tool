@@ -165,6 +165,65 @@ class ReceivedItemsTests(unittest.TestCase):
         self.assertEqual({c["kind"] for c in item["candidates"]}, {"denial", "fee"})
         self.assertEqual(self.item(report, ack)["kind"], "extension")
 
+        kind, basis, candidates, diagnostics = ri.classify([
+            (3, 1, "u", "We deny this request for audit logs.\nThe duplication fee is $5.")])
+        self.assertEqual((kind, basis, diagnostics),
+                         ("other", {"page": None, "quote": None}, ["mixed_kind_candidates"]))
+        self.assertEqual({c["kind"] for c in candidates}, {"denial", "fee"})
+
+    def test_direct_denial_of_this_request_preserves_citation_and_item_ratings(self):
+        with store.ledger(self.database) as con, con:
+            con.execute("INSERT INTO requests(id,agency_id,status) VALUES('r17','other','partial')")
+        for determiner in ("this", "your"):
+            with self.subTest(determiner=determiner):
+                refusal = f"We deny {determiner} request for audit logs."
+                withheld, answered = "The audit logs are withheld.", "The sharing policy is attached."
+                quote = f"{refusal} {withheld}"
+                text = f"{quote}\n{answered}"
+                sha, _ = self.document(["Fable Bay", "Request FB-17", text], "other")
+                with store.ledger(self.database) as con, con:
+                    con.execute("UPDATE joins SET request_id='r17' WHERE id=?", (sha,))
+                received = self.collect()
+                item = self.item(received, sha)
+                self.assertEqual((item["kind"], item["kind_basis"]), ("denial", {"page": 3, "quote": quote}))
+                register = {"requests": [{"agency_key": "other", "request_id": "FB-17", "ledger_request_id": "r17",
+                                          "asked": "1. Audit logs\n2. Sharing policy"}]}
+                ratings = rs.analyse(register, {"items": [item]}, {item["item_id"]: [(3, text)]}, run_id="test-run")
+                self.assertTrue(ratings["review_required"])
+                request, = ratings["requests"]
+                self.assertEqual(request["request_id"], "FB-17")
+                self.assertEqual([(a["text"], a["rating"]) for a in request["asks"]],
+                                 [("Audit logs", "withheld"), ("Sharing policy", "answered")])
+                for ask, sentences in zip(request["asks"], ((refusal, withheld), (answered,))):
+                    self.assertEqual(ask["evidence"], [
+                        {"item_id": item["item_id"], "page": 3, "quote": sentence} for sentence in sentences])
+
+        text = "We are denying this public records request."
+        kind, basis, _, _ = ri.classify([(None, 1, "u", text)], {"u": "1.2"})
+        self.assertEqual((kind, basis), ("denial", {"page": None, "part": "1.2", "quote": text}))
+
+    def test_mentions_of_denying_this_request_are_not_new_denials(self):
+        for text in (
+            "We deny this request?",
+            "We do not deny this request.",
+            "Last month we denied this request.",
+            "The old notice said we deny this request.",
+            "The old notice said:\nWe deny this request.",
+            "Thanks.\n-----Original Message-----\nWe deny this request.",
+            "If we deny this request for audit logs, please notify the clerk.",
+            "We deny this request for audit logs only if the logs are exempt.",
+            "We deny this request\nonly if the exception applies.",
+            "> We deny this request.",
+            '"We deny this request."',
+            "An example is ‘we deny this request.’",
+            "We deny this requestor made any claim.",
+            "We deny this request was mishandled.",
+            "We deny this claim about the audit logs.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(ri.classify([(3, 1, "u", text)]),
+                                 ("other", {"page": None, "quote": None}, [], []))
+
     def test_unpaginated_and_missing_extraction_preserved_as_other(self):
         unpaged = self.document(["We deny your request."], "other", locator={"line": 1})[0]
         with store.ledger(self.database) as con:  # admitted original with no extraction at all

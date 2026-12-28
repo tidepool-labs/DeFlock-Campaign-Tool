@@ -57,6 +57,11 @@ MAIL_LOCATOR_KEYS = frozenset({"mime", "part", "source_part"})
 _PART = re.compile(r"[^\x00-\x1f\x7f-\x9f]{1,256}")
 
 _I = re.I
+# Unlike the established "your request" cues, admit "this request" only as an opening declaration.
+_CONDITION = r"\b(?:(?:only )?if|unless|whether|provided that|subject to|in the event|as long as)\b"
+_THIS_REQUEST_DENIAL = re.compile(
+    r"^we (?:deny|are denying) this (?:(?:public )?records |cpra )?request\b"
+    rf"(?![^.!?;]*{_CONDITION})(?: in part)?(?: for [^.!?;:\"“”‘’]+)?(?=[.!;]|$)", _I)
 PHRASES = {
     "response": [re.compile(p, _I) for p in (
         r"\bwe acknowledge receipt of your (?:(?:public )?records |cpra )?request\b",
@@ -72,7 +77,7 @@ PHRASES = {
         r"(?:respond\b|(?:make|render|issue) (?:its|our|a|the) determination\b)")],
     "denial": [re.compile(p, _I) for p in (
         r"\byour (?:(?:public )?records |cpra )?request (?:is|has been) denied\b",
-        r"\bwe (?:deny|are denying) your (?:(?:public )?records |cpra )?request\b")],
+        r"\bwe (?:deny|are denying) your (?:(?:public )?records |cpra )?request\b")] + [_THIS_REQUEST_DENIAL],
     "fee": [re.compile(p, _I) for p in (
         r"\bthe (?:duplication |copying )?fee is\b",
         r"\bestimated duplication (?:cost|fee)s?\b")],
@@ -242,7 +247,8 @@ def _candidates(units):
     skip_rest = False  # a reply/forward block runs to the end of the message, across units
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
-        for number, raw in enumerate(text.splitlines()):
+        lines = text.splitlines()
+        for number, raw in enumerate(lines):
             line = raw.strip()
             if not line or len(line) > MAX_LINE:
                 prev = ""
@@ -259,6 +265,13 @@ def _candidates(units):
             for kind, patterns in PHRASES.items():
                 for pattern in patterns:
                     hit = next((h for h in pattern.finditer(context) if h.end() > offset), None)
+                    if hit and pattern is _THIS_REQUEST_DENIAL:
+                        # A colon can introduce reported speech; an open line may continue with a condition.
+                        start = number - bool(prev)
+                        following = lines[number + 1].strip() if number + 1 < len(lines) else ""
+                        if (start > 0 and lines[start - 1].rstrip().endswith(":")
+                                or hit.end() == len(context) and re.match(_CONDITION, following, _I)):
+                            continue
                     if hit and not _quoted(context, hit.start()):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
                                       "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
