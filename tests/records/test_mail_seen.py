@@ -133,13 +133,26 @@ class MailSeenTests(unittest.TestCase):
             "agencies": {"example-pd": "Example Police"},
             "mail": {shas[uid]: [{"agency": name} for name in names] for uid, names in routes.items()}}).encode())
 
-    def test_a_filed_message_whose_export_lost_a_file_stays_unread(self):
-        self.receipt(43)  # saved by the export, not in the ledger
-        self.filed({43: ["example-pd"]})
-        receipt = json.loads((self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")).read_text())
-        (self.export / receipt["attachments"][0]["path"]).unlink()
-        code, report = self.run_cli(FakeIMAP({41, 42, 43}), "mark", "--apply")
+    def test_a_filed_message_whose_export_is_not_whole_stays_unread(self):
+        for uid in (43, 44):
+            self.receipt(uid)  # saved by the export, not in the ledger
+        self.filed({43: ["example-pd"], 44: ["example-pd"]})
+        lost = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
+        (self.export / json.loads(lost.read_text())["attachments"][0]["path"]).unlink()
+        short = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 44").hexdigest() + ".json")
+        short.write_text(json.dumps({**json.loads(short.read_text()), "attachments": []}))  # the message has one
+        code, report = self.run_cli(FakeIMAP({41, 42, 43, 44}), "mark", "--apply")
         self.assertEqual((code, report["flagged"], report["filed_not_in_ledger"]), (0, [41, 42], 0))
+
+    def test_an_export_that_changes_before_the_write_is_not_marked(self):
+        self.receipt(43)
+        self.filed({43: ["example-pd"]})
+        receipt = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
+        attachment = self.export / json.loads(receipt.read_text())["attachments"][0]["path"]
+        server = FakeIMAP({41, 42, 43})
+        server.before_write_select = attachment.unlink
+        code, report = self.run_cli(server, "mark", "--apply")
+        self.assertEqual((code, report["flagged"], report["failed"], server.unread["INBOX"]), (0, [41, 42], [], {43}))
 
     def test_a_filed_message_is_flagged_listed_and_undone_like_any_other(self):
         self.receipt(43)

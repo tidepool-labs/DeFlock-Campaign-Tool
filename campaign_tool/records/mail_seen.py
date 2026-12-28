@@ -85,7 +85,7 @@ def filed_messages(project):
 
 
 def filed_unread(project, account, saved):
-    """The keys of ``saved`` that are not in the ledger but filed to an agency, with all their files in the export."""
+    """The keys of ``saved`` that are not in the ledger but filed to an agency, with the whole message in the export."""
     filed, processing = filed_messages(project), Path(project) / "processing-v1"
     mail_root, found = Path(project) / "mail-history", set()
     if not filed:
@@ -95,13 +95,19 @@ def filed_unread(project, account, saved):
         key = int(validity), int(uid)
         if (owner, mailbox) != (account, FOLDER) or saved.get(key) is not False or item["originals"][0][0] not in filed:
             continue
-        try:
-            for part in item["items"]:
-                mail_delta.read_source(part, mail_root, processing / "intake")
+        try:  # what a save asks of the export: every file as listed, and no attachment of the message left out
+            mail_delta.read_message(item["declaration"], item["items"], mail_root, processing / "intake")
         except (OSError, ValueError):
             continue  # not saved: it stays unread
         found.add(key)
     return found
+
+
+def _processed(project, account):
+    """(``saved_messages``, the filed ones of them, every key of an INBOX message that may be marked read)."""
+    saved = saved_messages(project, account)
+    filed = filed_unread(project, account, saved)
+    return saved, filed, {key for key, in_ledger in saved.items() if in_ledger or key in filed}
 
 
 # --- the private id lists -----------------------------------------------------------------
@@ -235,9 +241,8 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
     # An interrupted list keeps its messages as well. If one is unread now, the write never arrived or a person marked it
     # unread since, and the mailbox cannot say which. Only ``undo --release`` gives them back.
     handled = {(value["uidvalidity"], uid) for value in lists.values() for uid in value["flagged"] + value["already_read"]}
-    saved = saved_messages(project, account)
-    filed = filed_unread(project, account, saved)
-    todo = {key for key, in_ledger in saved.items() if (in_ledger or key in filed) and key not in handled}
+    saved, filed, processed = _processed(project, account)
+    todo = processed - handled
     report = {"schema": SCHEMA, "command": "mark", "applied": apply, "folder": FOLDER, "saved": len(saved),
               "in_ledger": sum(saved.values()), "filed_not_in_ledger": len(filed), "handled_before": len(handled & set(saved)), "flagged": [],
               "interrupted": [name for name, value in lists.items() if value["state"] == "marked" and not value["confirmed"]]}
@@ -263,16 +268,23 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
         entry = {"schema": SCHEMA, "state": "marked", "confirmed": False, "account": account, "folder": FOLDER,
                  "uidvalidity": validity, "run_id": run_id, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                  "flagged": [], "already_read": [uid for uid in mine if uid not in unread], "failed": [], "released": []}
+        dropped = set()
         if targets:
             _need(_select(client, readonly=False) == validity, "uidvalidity_changed")
             for batch in _batches(targets):
+                # The export or a filing may have changed since it was read above: ask again right before this write.
+                still = _processed(project, account)[2]
+                dropped.update(uid for uid in batch if (validity, uid) not in still)
+                batch = [uid for uid in batch if uid not in dropped]
+                if not batch:
+                    continue
                 entry["flagged"] += batch
                 folder.atomic(path, entry)  # before it is sent, so a write that is cut off is known and can be undone
                 if not _store(client, batch, "+FLAGS.SILENT"):
                     break  # refused, not cut off: what is still unread below was not marked and may be tried again
             unread = _unread(client)
         entry.update(confirmed=True, flagged=[uid for uid in entry["flagged"] if uid not in unread],
-                     failed=[uid for uid in targets if uid in unread])
+                     failed=[uid for uid in targets if uid in unread and uid not in dropped])
         folder.atomic(path, entry)
         report.update(list=path.name, flagged=entry["flagged"], failed=entry["failed"], unread_after=len(unread))
     return report
