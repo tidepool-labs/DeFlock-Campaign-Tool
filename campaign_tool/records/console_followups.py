@@ -20,12 +20,13 @@ GROUPS = ("produced", "withheld", "audit_no_records", "other_no_records", "not_a
 STATES = frozenset({"closed", "clarification", "unknown", "silence", "extension", "withheld", "partial", "no_records",
                     "answered", "waiting"})
 FLAGS = frozenset({"open_tier1", "audit_items_no_records", "extension_limit_exceeded", "items_not_rated",
-                   "register_issues"})
+                   "register_issues", followup_state.IDENTITY_HOLD})
 PATTERNS = frozenset({"blanket_denial", "audit_no_documents", "no_records", "partial_production", "closed_new_request",
                       "silence", "extension", "records_contradict_policy", "vague_answer"})
 REASONS = frozenset({"coverage_table_invalid", "coverage_unreconciled", "contradiction_evidence_unavailable",
                      "contradiction_findings_ambiguous", "reviewed_contradiction", "vague_answer_evidence_ambiguous",
-                     "vague_answer; cited denial not tied to items (machine reading, not a finding)"})
+                     "vague_answer; cited denial not tied to items (machine reading, not a finding)",
+                     followup_state.IDENTITY_HOLD})
 RULE = re.compile(r"rule (10|[1-9]); records_contradict_policy and vague_answer require a reviewed finding")
 MAX_REQUESTS = 5000
 MAX_ASKS = 10000
@@ -108,15 +109,28 @@ def validate(doc, run_id=None):
 
 
 def _state_rows(project, run_id, ask):
-    """(states, ratings keys, register) for the exact run, or raise: required sources must exist and be regular."""
+    """(states, identity holds, ratings, register rows) for the exact run, or raise: required sources must exist and
+    be regular. A held request joins to no rating and no register row."""
     root = followup_state.received_items._safe_dir(project)
     outcomes = root / "run-outputs" / run_id / "outcomes"
     states = ask(followup_state.classify_run, root, run_id, ask)
-    ratings = followup_state._index(ask(followup_state._read, outcomes / "response-items.json")["requests"])
+    held = followup_state._held_keys(states)
+    ratings = followup_state._index(ask(followup_state._read, outcomes / "response-items.json")["requests"], omit=held)
     register = followup_clock.read_register(root, run_id, partial(ask, followup_state.response_items._read_bytes))
     if register is None or register["as_of"] != states["as_of"]:
         raise ValueError("followup_reading_register")
-    return states, ratings, followup_state._index(register["requests"])
+    return states, held, ratings, register["requests"]
+
+
+def _held_rows(register_rows, held):
+    """One generic hold row under every name (public or ledger id) of a held request, so that a letter or page which
+    names one by either id shows the hold. No owner, ledger join or item scope is picked."""
+    names = sorted({name for row in register_rows if followup_state._request_key(row) in held
+                    for name in timeline.request_aliases(row)})
+    return [{"agency_key": agency, "request_id": ref, "ledger_request_id": None, "state_source": "ok",
+             "display_state": "unknown", "flags": ["register_issues", followup_state.IDENTITY_HOLD],
+             "item_needs": {g: [] for g in GROUPS}, "route_source": "ok", "pattern": None,
+             "reason": followup_state.IDENTITY_HOLD} for agency, ref in names]
 
 
 def _routes(project, run_id, ask):
@@ -132,11 +146,14 @@ def read(project, run_id):
         if not isinstance(run_id, str) or timeline._RUN_ID.fullmatch(run_id) is None:
             return unavailable()
         ask = cache(call)
-        states, ratings, register = _state_rows(project, run_id, ask)
+        states, held, ratings, register_rows = _state_rows(project, run_id, ask)
+        register = followup_state._index(register_rows, omit=held)
         routes = _routes(project, run_id, ask)
         rows = []
         for state in states["requests"]:
             key = (state["agency_key"], state["request_id"])
+            if key in held:
+                continue
             ledger = (register.get(key) or {}).get("ledger_request_id")
             row = {"agency_key": key[0], "request_id": key[1], "ledger_request_id": ledger if isinstance(ledger, str) and ledger else None,
                    "state_source": "ok", "display_state": state["state"], "flags": list(state["flags"]),
@@ -148,6 +165,7 @@ def read(project, run_id):
             elif route is not None:
                 row.update(route_source="ok", pattern=route.get("pattern"), reason=route.get("reason"))
             rows.append(row)
+        rows += _held_rows(register_rows, held)
         doc = {"state": "ok", "run_id": run_id, "as_of": states["as_of"], "requests": rows}
         return doc if validate(doc, run_id) is not None else unavailable(run_id)
     except Exception:  # no caught text is ever copied
@@ -157,13 +175,15 @@ def read(project, run_id):
 # ---- lookup and rendering ---------------------------------------------------------------------------------
 
 def find(reading, agency_key, request_id, ledger_request_id=None):
-    """The one row for this agency and request (exact id or explicit same-agency ledger alias), else None."""
+    """The one row for this agency and request (exact id or explicit same-agency ledger alias), else None.
+    Identity-hold rows all say the same thing, so a request whose two ids are both held still finds the hold."""
     if type(reading) is not dict or reading.get("state") != "ok" or type(reading.get("requests")) is not list:
         return None
     ids = {request_id} | ({ledger_request_id} if ledger_request_id else set())
     found = [r for r in reading["requests"] if r["agency_key"] == agency_key
              and (r["request_id"] in ids or (r["ledger_request_id"] is not None and r["ledger_request_id"] in ids))]
-    return found[0] if len(found) == 1 else None
+    held = found and all(followup_state.IDENTITY_HOLD in (r["flags"] or ()) for r in found)
+    return found[0] if held or len(found) == 1 else None
 
 
 def no_entry(reading, agency_key, request_id):
@@ -232,6 +252,7 @@ FLAG_WORDS = {
     "extension_limit_exceeded": "Their extra time adds up to more than 14 days, by our count.",
     "items_not_rated": "Their reply has not been checked ask by ask yet.",
     "register_issues": "Our list of requests has a question about this one.",
+    followup_state.IDENTITY_HOLD: "Two requests in our list share a request number, so their replies are not read.",
 }
 PATTERN_WORDS = {
     "blanket_denial": "challenge their refusal to release records",
@@ -267,7 +288,8 @@ def plain(reading, agency_key, request_id, *, ledger_request_id=None, draft_run_
             out.append(STATE_WORDS[row["display_state"]])
         out += lines
         out += [FLAG_WORDS[f] for f in row["flags"] if f in FLAG_WORDS
-                and not (f == "audit_items_no_records" and row["item_needs"]["audit_no_records"])]  # said above
+                and not (f == "audit_items_no_records" and row["item_needs"]["audit_no_records"])  # said above
+                and not (f == "register_issues" and followup_state.IDENTITY_HOLD in row["flags"])]
     else:
         out.append(FLAG_WORDS["items_not_rated"])
     if row["route_source"] == "ok" and row["pattern"] in PATTERN_WORDS:

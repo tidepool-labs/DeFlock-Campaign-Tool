@@ -4,10 +4,12 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from campaign_tool.records import approval_queue as aq
-from campaign_tool.records import console_export, console_followups as cf, console_snapshot, followup_route, followup_state
+from campaign_tool.records import (console_export, console_followups as cf, console_review, console_snapshot,
+                                   followup_route, followup_state)
 from campaign_tool.records.outcomes import timeline
 from tests.records.test_console_export import tree_state
 from tests.records.test_console_model import RUN
@@ -97,6 +99,37 @@ class Reading(Panel):
         for blob in (json.dumps(exported), page):
             for sentinel in (ASK_SENTINEL, QUOTE_SENTINEL, "evidence"):
                 self.assertNotIn(sentinel, blob)
+
+    def test_shared_reference_holds_only_its_own_requests(self):
+        other = ("alpha-pd", "REF-9", "led-9", WITHHELD)
+        first = ("caltrans", "REF-1", "req-1", WITHHELD)
+        for name, second in (("one row's ledger id is the other's public id", ("caltrans", "req-1", "led-2", WITHHELD)),
+                             ("two rows with one public id", ("caltrans", "REF-1", "led-2", WITHHELD))):
+            with self.subTest(name):
+                self.paths = write_run(self.live, [first, second, other])
+                reading = cf.read(self.live, RUN)
+                self.assertEqual(reading["state"], "ok")
+                sound = self.row(reading, "alpha-pd", "REF-9")
+                self.assertEqual((sound["state_source"], sound["route_source"], sound["item_needs"]["withheld"]),
+                                 ("ok", "ok", [1]))
+                dest = self.make_dest()
+                exported = json.loads((dest / "console-model" / "followup-reading.json").read_text())
+                self.assertEqual({k: v for k, v in exported.items() if k not in ("schema", "source_project_id")},
+                                 reading)
+                snapshot = console_snapshot.SnapshotSource(self.pin(dest))
+                self.assertEqual(snapshot.followup_reading(RUN), exported)
+                names = {first[1], first[2], second[1], second[2]}
+                for ref in names:  # a letter may name either row by either of its ids
+                    letter = {"agency_id": "caltrans", "request_id": ref, "source_run_id": RUN}
+                    for source in (snapshot, SimpleNamespace(followup_reading=lambda run: reading)):
+                        page = console_review.machine_reading(letter, RUN, source)
+                        self.assertIn(cf.FLAG_WORDS[followup_state.IDENTITY_HOLD], page, ref)
+                        self.assertNotIn(cf.FLAG_WORDS["register_issues"], page)
+                        self.assertNotIn("They held back records", page)  # no item scope is guessed
+                for row in (first, second):  # the Requests page asks with both of a row's ids
+                    found = cf.find(reading, "caltrans", row[1], row[2])
+                    self.assertEqual((found["reason"], found["display_state"]),
+                                     (followup_state.IDENTITY_HOLD, "unknown"))
 
     def test_vague_answer_live_export_snapshot_preserves_other_requests(self):
         quote = "We deny this request under Gov. Code section 9999."
