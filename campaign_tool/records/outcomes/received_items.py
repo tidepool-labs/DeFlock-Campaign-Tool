@@ -66,9 +66,11 @@ _WE = re.compile(r"we\b", _I)
 _SALUTATION = re.compile(r"(?:dear\s+[^,:.!?]+|(?:hello|hi)(?:\s+[^,:.!?]+)?),", _I)
 # A capital after punctuation can start a new sentence or sign-off, unless the period is internal.
 _STATEMENT_END = re.compile(r"\?|[.!;](?=\s+[A-Z])")
-_PERIOD_ABBREVIATION = re.compile(
-    r"\b(?:gov|sec|sect|art|admin|no|ch|pt|dept|div|dist|mr|mrs|ms|dr|prof|vs|cf|etc|inc|corp|co|st|"
-    r"jr|sr|approx|[a-z](?:\.[a-z])*)$", _I)
+# Capitalized or dotted name fragments, and the first word of an introduced reference, are ambiguous before a period.
+# Keep reading rather than guessing from a list of known legal abbreviations.
+_INTERNAL_PERIOD = re.compile(
+    r"\b(?:[A-Z][a-z]*|[A-Za-z]+(?:\.[A-Za-z]+)+|"
+    r"(?i:(?:under|per|pursuant to|see)\s+(?:(?:the|an?)\s+)?[a-z]+))$")
 PHRASES = {
     "response": [re.compile(p, _I) for p in (
         r"\bwe acknowledge receipt of your (?:(?:public )?records |cpra )?request\b",
@@ -260,7 +262,7 @@ def _this_request_quote(lines, start):
             break
         span += lines[number]
         boundary = next((hit for hit in _STATEMENT_END.finditer(span)
-                         if hit[0] != "." or not _PERIOD_ABBREVIATION.search(span, 0, hit.start())), None)
+                         if hit[0] != "." or not _INTERNAL_PERIOD.search(span, 0, hit.start())), None)
         if boundary:
             if boundary[0] == "?" or boundary.end() > MAX_LINE:
                 return None
