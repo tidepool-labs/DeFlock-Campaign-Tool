@@ -1,8 +1,9 @@
 """records mail-seen: mark inbox mail read once the pipeline has saved it; dry run by default, with an undo.
 
 Only the ``\\Seen`` flag changes, only in INBOX, and only on a message (UIDVALIDITY and UID) whose export receipt is
-complete and whose message and attachments are all preserved in the canonical ledger. Everything else stays unread and
-is counted. Nothing is fetched, moved, deleted, appended or sent. ``--apply`` adds message numbers to a private list
+complete and that was processed: its message and attachments are all preserved in the canonical ledger, or the records
+owner filed it under an agency in the private correspondence input and every file of the receipt is in the export. A
+message set aside there as not agency mail has an empty filing. Everything else stays unread and is counted. Nothing is fetched, moved, deleted, appended or sent. ``--apply`` adds message numbers to a private list
 just before it sends them; ``undo`` reads that list. A message belongs to one list and is handled once, so one a person
 marks unread again stays unread. That holds for an interrupted write too, until ``undo --release`` gives its messages
 back. Only one ``--apply`` runs at a time. Output is codes, counts and message numbers, never addresses, headers or text.
@@ -18,8 +19,8 @@ import re
 import sqlite3
 import uuid
 
-from . import mail_adoption
-from .intake import folder, imap_intake
+from . import approval_queue, ask_ledger, mail_adoption
+from .intake import folder, imap_intake, mail_delta
 from .run_report import MAX_MAIL_SEEN
 
 SCHEMA = "records-mail-seen-v1"
@@ -58,12 +59,49 @@ def saved_messages(project, account):
                 row = con.execute("SELECT eml_sha256 FROM mail_messages WHERE account=? AND folder=? AND uidvalidity=? "
                                   "AND uid=?", (account, FOLDER, int(validity), int(uid))).fetchone()
                 saved[int(validity), int(uid)] = (row is not None and row["eml_sha256"] == item["originals"][0][0]
-                                                  and mail_adoption._preserved(con, item))
+                                                  and mail_adoption._preserved(con, processing / "intake" / "blobs", item))
     except LedgerBusy:
         raise Refused("ledger_busy") from None
     except sqlite3.Error:
         raise Refused("ledger_unreadable") from None
     return saved
+
+
+def filed_messages(project):
+    """SHA-256 of each message that the private correspondence input files under one of its agencies. Read-only.
+
+    No input file, no filed message. A file that is there and cannot be trusted refuses.
+    """
+    path = ask_ledger.directory(project) / "correspondence.json"
+    if not os.path.lexists(path):
+        return frozenset()
+    try:
+        value = approval_queue._strict_load(ask_ledger.read(path), "catalog_invalid")
+        _need(value["source_project_id"] == approval_queue._project_id(project), "catalog_invalid")
+        return frozenset(sha for sha, routes in value["mail"].items()
+                         if any(route["agency"] in value["agencies"] for route in routes))
+    except ask_ledger.ERRORS:
+        raise Refused("catalog_invalid") from None
+
+
+def filed_unread(project, account, saved):
+    """The keys of ``saved`` that are not in the ledger but filed to an agency, with all their files in the export."""
+    filed, processing = filed_messages(project), Path(project) / "processing-v1"
+    mail_root, found = Path(project) / "mail-history", set()
+    if not filed:
+        return found
+    for item in mail_adoption.discover(mail_root, processing / "intake")[0]:
+        owner, mailbox, validity, uid = item["identity"]
+        key = int(validity), int(uid)
+        if (owner, mailbox) != (account, FOLDER) or saved.get(key) is not False or item["originals"][0][0] not in filed:
+            continue
+        try:
+            for part in item["items"]:
+                mail_delta.read_source(part, mail_root, processing / "intake")
+        except (OSError, ValueError):
+            continue  # not saved: it stays unread
+        found.add(key)
+    return found
 
 
 # --- the private id lists -----------------------------------------------------------------
@@ -198,9 +236,10 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
     # unread since, and the mailbox cannot say which. Only ``undo --release`` gives them back.
     handled = {(value["uidvalidity"], uid) for value in lists.values() for uid in value["flagged"] + value["already_read"]}
     saved = saved_messages(project, account)
-    todo = {key for key, in_ledger in saved.items() if in_ledger and key not in handled}
+    filed = filed_unread(project, account, saved)
+    todo = {key for key, in_ledger in saved.items() if (in_ledger or key in filed) and key not in handled}
     report = {"schema": SCHEMA, "command": "mark", "applied": apply, "folder": FOLDER, "saved": len(saved),
-              "in_ledger": sum(saved.values()), "handled_before": len(handled & set(saved)), "flagged": [],
+              "in_ledger": sum(saved.values()), "filed_not_in_ledger": len(filed), "handled_before": len(handled & set(saved)), "flagged": [],
               "interrupted": [name for name, value in lists.items() if value["state"] == "marked" and not value["confirmed"]]}
     if after_backfill and not todo:
         return report  # an ordinary run with no new mail opens no connection
@@ -215,7 +254,8 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
         known = {uid for value, uid in saved if value == validity}
         report.update(
             uidvalidity=validity, unread_before=len(unread), other_uidvalidity=elsewhere,
-            unread_saved_not_in_ledger=sum(uid in unread and not saved[validity, uid] for uid in known),
+            unread_saved_not_in_ledger=sum(uid in unread and not saved[validity, uid] and (validity, uid) not in filed
+                                           for uid in known),
             unread_without_receipt=len(unread - known))
         if not apply:
             report["to_flag"] = targets

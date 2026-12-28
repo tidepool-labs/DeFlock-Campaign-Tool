@@ -12,7 +12,7 @@ next run finishes what a stopped one left.
 from contextlib import closing, contextmanager, suppress
 from datetime import datetime, timezone
 from email import policy
-from email.parser import BytesHeaderParser
+from email.parser import BytesHeaderParser, BytesParser
 import fcntl
 import hashlib
 import json
@@ -30,6 +30,7 @@ from .ledger.original_resolution import append_document
 from .ledger.store import effective_original
 
 MAX_HEADERS = 64 * 1024
+MAX_SIGNATURE_PICTURE = 128 * 1024
 _HEX = frozenset("0123456789abcdef")
 
 
@@ -180,6 +181,53 @@ def binding_conflict(con, blobs, sha, size):
     return None
 
 
+def signature_pictures(raw):
+    """{sha256: size} of the small inline pictures of a message, as a letter's signature holds them.
+
+    An ``image/*`` part with disposition ``inline`` and a Content-ID, no larger than ``MAX_SIGNATURE_PICTURE``, whose
+    bytes no other part of the message holds: a picture that is also attached as a file is that file.
+    """
+    pictures, other = {}, set()
+    for part in BytesParser(policy=policy.compat32).parsebytes(raw).walk():
+        payload = None if part.is_multipart() else part.get_payload(decode=True)
+        if payload is None:
+            continue
+        sha = hashlib.sha256(payload).hexdigest()
+        if (part.get_content_maintype() == "image" and part.get_content_disposition() == "inline"
+                and part.get("Content-ID") and len(payload) <= MAX_SIGNATURE_PICTURE):
+            pictures[sha] = len(payload)
+        else:
+            other.add(sha)
+    return {sha: size for sha, size in pictures.items() if sha not in other}
+
+
+def declared_pictures(con, blobs, item, raw=None):
+    """The signature pictures of a plain receipt that the ledger only declares from an old import, without a copy.
+
+    Mail never settles such a declaration, so one logo would hold back every later message that carries it, with all its
+    attachments. These alone do not block: the message is saved, the picture's original stays unresolved (the reported
+    gap) and gets no stage. ``raw`` is the message of a receipt that is not saved yet; else the stored one is read, and
+    only when an attachment is declared that way.
+    """
+    declared = {}
+    for sha, size in () if "schema" in item["declaration"] else item["originals"][1:]:
+        original = effective_original(con, sha)
+        if (original and original["role"] == original["scope"] == "unresolved" and original["storage_path"] is None
+                and original["bytes"] == size):
+            declared[sha] = size
+    if not declared or item["originals"][0][0] in declared:
+        return frozenset()
+    if raw is None:
+        try:
+            with folder.secure_open(blobs / item["originals"][0][0]) as stream:
+                raw = stream.read(mail_delta.MAX_EML + 1)
+        except (OSError, ValueError):
+            return frozenset()
+        if hashlib.sha256(raw).hexdigest() != item["originals"][0][0]:
+            return frozenset()
+    return frozenset(sha for sha, size in signature_pictures(raw).items() if declared.get(sha) == size)
+
+
 def verify_original_bytes(blobs, sha, size):
     """Stream-hash one stored original, read-only: None, or an ``identity_original_blob_*`` code.
 
@@ -242,7 +290,7 @@ def _positions(item, blobs):
     return [(entry["mime"], entry["sha"]) for entry in attachments]
 
 
-def _row_difference(con, blobs, item, found, evidence, rows):
+def _row_difference(con, blobs, item, found, evidence, rows, pictures):
     """The first difference between the occurrence and original rows of the ledger and ``rows``, as a code, else None."""
     ids = [row[0] for row in rows]
     # Rows holding an expected id even if their source_ref moved elsewhere.
@@ -270,7 +318,7 @@ def _row_difference(con, blobs, item, found, evidence, rows):
             return "identity_evidence_mismatch"
         if stored["verification_receipt_path"] != wanted["verification_receipt_path"]:
             return "identity_verification_path_changed"
-        code = binding_conflict(con, blobs, sha, wanted["bytes"])
+        code = None if sha in pictures else binding_conflict(con, blobs, sha, wanted["bytes"])
         if code:
             return "identity_" + code
     return None
@@ -339,11 +387,12 @@ def check(con, blobs, item, mails, found, attached=None):
     if plain:
         attached = [(str(json.loads(row["source_ref"]).get("mime_path")), row["original_sha256"]) for row in held]
     rows = mail_rows(item, blobs, attached)
-    code = _row_difference(con, blobs, item, found, evidence, rows)
+    pictures = declared_pictures(con, blobs, item)
+    code = _row_difference(con, blobs, item, found, evidence, rows, pictures)
     if code and plain:
         attached = _positions(item, blobs)
         if attached is not None:
-            code = _row_difference(con, blobs, item, found, evidence, mail_rows(item, blobs, attached))
+            code = _row_difference(con, blobs, item, found, evidence, mail_rows(item, blobs, attached), pictures)
     if code:
         return code
     for sha, size in dict(item["originals"]).items():
@@ -631,17 +680,19 @@ class Store:
             with self._transaction() as con:
                 stamp = self._require_live_run(con)
                 mails = mail_messages(con, identity)
+                pictures = declared_pictures(con, blobs, item)
                 if not mails:
                     for *row, evidence in _parents_first(rows):
                         self._add(con, (*row, {**evidence, "export_receipt_path": str(Path(item["path"]).absolute())}), sizes[row[1]],
                                   mimes.get(json.loads(row[3])["mime_path"]), "verified_mail_export",
-                                  {"method": "verified_export_receipt", "receipt_sha256": item["receipt_sha256"]}, stamp)
+                                  {"method": "verified_export_receipt", "receipt_sha256": item["receipt_sha256"]}, stamp,
+                                  declared=row[1] in pictures)
                     con.execute("INSERT INTO mail_messages VALUES(?,?,?,?,?,?,?,?,?,?)", message)
                     mails = mail_messages(con, identity)
                 code = check(con, blobs, item, mails, named_occurrences(con, {identity}).get(identity, []), attached)
                 if code:
                     raise mail_delta.Rejected(_save_code(code))
-        for sha in sorted(sizes):
+        for sha in sorted(set(sizes) - pictures):
             self._preserve(sha, item["receipt_sha256"], "CAS hash/length and canonical mail occurrence verified")
         return saved
 
@@ -761,7 +812,7 @@ class Store:
             mail_delta.require("schema" in item["declaration"] or attached is not None, "canonical_occurrence_conflict")
             evidence = {row["id"]: _strict_evidence(row["evidence"]) for row in held}
             wanted = [row for row in mail_rows(item, blobs, attached) if row[0] in evidence]
-            mail_delta.require(_row_difference(con, blobs, item, held, evidence, wanted) is None
+            mail_delta.require(_row_difference(con, blobs, item, held, evidence, wanted, declared_pictures(con, blobs, item)) is None
                                and not any(verify_original_bytes(blobs, *entry) for entry in item["originals"]), "canonical_occurrence_conflict")
         return {item["receipt_sha256"] for item, _ in items.values()}
 
