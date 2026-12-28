@@ -342,6 +342,41 @@ class DocumentDropTests(unittest.TestCase):
         with self.assertRaises(drop.Rejected):
             self.manifest()
 
+    def test_outside_repeat_through_ordinary_drops_stays_out_of_campaign_even_with_later_mail(self):
+        from campaign_tool.records.extraction_ledger import ensure_schema
+        self._outside_group()
+        self._import()
+        with store.ledger(self.pipeline.root.ledger) as db:
+            ensure_schema(db)
+        raw = (self.input / "sample.pdf").read_bytes()
+        subject = drop.digest(raw)
+        ordinary = set()
+        for declared in (False, True):
+            with self.subTest(declared=declared):
+                run_id = "repeat-declared" if declared else "repeat-plain"
+                self.input = self.base / run_id
+                self.input.mkdir(mode=0o700)
+                document = self.add("again.pdf", raw)
+                other = self.add("other.csv", f"ordinary,count\nlocal,{int(declared)}\n".encode())
+                ordinary.add(drop.digest(other.read_bytes()))
+                if declared:
+                    self._declare(document)
+                else:
+                    self._import()
+                (self.project / "run-outputs" / run_id).mkdir(mode=0o700, parents=True)
+                report = received_items.write_run_received_items(self.project, run_id)
+                self.assertEqual([r["sha256"] for r in report["external_releases"]].count(subject), 1)
+                self.assertEqual({r["original_sha256"] for r in report["items"]}, ordinary)
+                messages = unmatched.write_run_unmatched(self.project, run_id)["messages"]
+                self.assertEqual({m["message_sha256"] for m in messages}, ordinary)
+                ready = analysis_ready.write_run_analysis_ready(self.project, run_id)
+                self.assertEqual(ready["agencies"], [])
+                self.assertEqual([r["sha256"] for r in ready["external_releases"]].count(subject), 1)
+        self._mail(raw)
+        item, listed, (tie,) = self._ties("later-real-mail", subject)
+        self.assertEqual((item["agency_id"], item["request_id"], listed, tie["status"]), (None, None, True, "pending"))
+        self.assertNotIn("public_release", item)
+
     def test_outside_readings_export_once_without_local_work_and_keep_subsequent_mail(self):
         from campaign_tool.records import analysis_bridge, next_steps
         from campaign_tool.records.outcomes import gap_proposals

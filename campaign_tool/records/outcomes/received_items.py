@@ -530,7 +530,7 @@ def valid_external(row):
 
 def _local_occurrences(report, processing, subject, rows):
     """Separate external receipts before classifying replies. Later mail with the same bytes stays local."""
-    local = []
+    outside = False
     for row in rows:
         # Only a hint to open the receipt. Never take attribution or a reading from the ledger hint.
         if row["evidence"] and re.search(r'"external"\s*:', row["evidence"]):
@@ -539,15 +539,17 @@ def _local_occurrences(report, processing, subject, rows):
                 release = receipt["public_release"]
             except (document_drop.Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
                 report["diagnostics"].append("external_release_receipt_unavailable")
+                outside = True
                 continue
             if "external" in release:
+                outside = True
                 report.setdefault("external_releases", []).append({
                     "agency_id": release["agency_id"], "sha256": subject,
                     "manifest_sha256": receipt["source"]["manifest_sha256"],
                     "reading_sha256": release["external"]["reading_sha256"]})
-                continue
-        local.append(row)
-    return local
+    # Another copy or declaration is not an inbound message. Keep only independent mail
+    # occurrences, so a later drop cannot attribute that mail or schedule the same reading.
+    return [row for row in rows if row["kind"] in MAIL_OCCURRENCE_KINDS] if outside else rows
 
 
 def _apply_public_releases(report, processing, occurrences, joins):

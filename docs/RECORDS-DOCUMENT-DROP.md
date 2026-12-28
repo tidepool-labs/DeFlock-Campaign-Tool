@@ -68,7 +68,9 @@ The records run preserves and extracts the files as usual. Read back
 `analysis-ready.json`, joining the original, office, manifest and reading
 digests. Check the text state separately. The reading references stay out
 of local requests, letter proposals, local counts and the model input
-queue. A reading reference grants no OCR, finding or publication approval.
+queue. Repeating those bytes in an ordinary drop, with or without another
+declaration, preserves the source history without adding a campaign item.
+A reading reference grants no OCR, finding or publication approval.
 The Documents page groups these releases by office. A later mail attachment
 with the same bytes still goes through normal mail review.
 
