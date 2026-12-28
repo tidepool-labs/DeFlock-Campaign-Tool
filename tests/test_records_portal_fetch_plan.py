@@ -285,6 +285,8 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(len(w.fixture.calls),1)
             self.assertEqual(w.item_state(key)['reason'],'redirect_not_approved')
             self.assertEqual(w.queue.status()['versions'],0)
+            # A missing status for any other reason proves nothing: no block time.
+            self.assertEqual(run_stages.fetch_blocked(w.queue,w.queue.status()['items']),(1,0,None))
 
     def test_06_allowed_redirect_and_loop_limit(self):
         with world() as w:
@@ -355,6 +357,10 @@ class PortalTests(unittest.TestCase):
                 self.assertEqual(w.item_state(key)['state'],'blocked')
                 self.assertEqual(w.item_state(key)['reason'],'size_limit')
                 self.assertLessEqual(report['body_bytes_received'],len(BODY))
+                # A size refusal is a proven non-404 block, with or without a recorded status.
+                blocked,http_404,latest=run_stages.fetch_blocked(w.queue,w.queue.status()['items'])
+                self.assertEqual((blocked,http_404),(1,0))
+                self.assertIsNotNone(latest)
                 self.assertEqual(w.queue.status()['versions'],0)
                 self.assertEqual(w.canonical_counts()[0],0)
 
