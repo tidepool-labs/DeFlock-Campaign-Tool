@@ -7,6 +7,10 @@
   "additionalProperties": false,
   "required": ["stage_result_version", "status", "counts"],
   "properties": {
+    "portal_last_blocked_at": {
+      "type": "integer", "minimum": 1,
+      "description": "Idle download pass only. Latest verified non-404 block in the current queue, rounded up to a Unix second. Host comparison only, omitted from the run report."
+    },
     "ocr": {
       "type": "object", "additionalProperties": false,
       "required": ["pages_ocr", "pages_conf_ge80", "pages_conf_lt80", "pages_conf_unknown", "pages_reviewed", "awaiting_ocr_images"],

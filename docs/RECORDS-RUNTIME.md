@@ -90,6 +90,18 @@ item. `run_report.adoption_gap_breakdown(stage)` returns `[{code, count, accepte
 `[]` is a measured stage with no input; a missing field means unavailable (older report or a gap payload that did not add up).
 Older validators accept the shape; an older standalone `run_report_check` can flag these codes as unknown outcomes until updated.
 
+## Blocked portal links in the run report
+
+An idle live download pass reports zero new failures and an `ok` portal step when its only issue is an
+already accepted set of blocked links. Each link stays blocked and counted in the `PORTAL_FETCH_BLOCKED`
+action and `portal-held` coverage. The run makes no claim that it downloaded those documents.
+
+The count must exactly match the target's `accepted-gaps.json`. Every block needs a completed attempt for
+the current link generation before the file's modification time, which must precede the run. Recheck the
+holds before replacing that file. A fresh block even at the same count, a 404, missing evidence, or another
+portal issue keeps the warning. The stage holds the queue writer lock while reading the final inventory
+and its attempt evidence together. It passes only the latest block time to the host for this check.
+
 ## Pipeline health watch
 
 `records pipeline-health --runtime-dir ABS --target NAME --root RECORDS_ROOT [--mail-store DIR] [--analysis-root DIR [--analysis-max-minutes 60]] [--console-export-root DIR] [--disk-warn-gib 100] [--disk-stop-gib 30] [--outputs-streak 3] [--now ISO] [--json] [--record-alerts]`

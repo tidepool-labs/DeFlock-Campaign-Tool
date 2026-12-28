@@ -383,16 +383,180 @@ class PortalTests(unittest.TestCase):
             w.fixture.routes['/documents/gone']={'status':404,'body':b''}
             key=w.item('/documents/gone'); w.fetch()
             self.assertEqual(w.item_state(key)['state'],'blocked')
-            self.assertEqual(run_stages.fetch_blocked(w.queue,w.queue.status()['items']),(1,1))
+            self.assertEqual(run_stages.fetch_blocked(w.queue,w.queue.status()['items']),(1,1,None))
             before=len(w.fixture.calls); w.fetch()
             self.assertEqual(len(w.fixture.calls),before)
-            self.assertEqual(run_stages.fetch_blocked(w.queue,w.queue.status()['items']),(1,1))
+            self.assertEqual(run_stages.fetch_blocked(w.queue,w.queue.status()['items']),(1,1,None))
             with mock.patch.object(run_stages,'iter_notices',return_value=iter(())), mock.patch.object(policy,'load_approval',side_effect=lambda path:approval()):
                 args=run_stages.parser().parse_args(['portal','--project',str(w.root),'--approval-file','synthetic'])
                 result,exit_code=run_stages.stage_portal(args)
             self.assertEqual(exit_code,0)
             self.assertEqual(result['error_code'],'PORTAL_HTTP_404')
             self.assertIn({'code':'PORTAL_HTTP_404','severity':'action','count':1},result['needs_g'])
+
+    def test_idle_accepted_blocks_are_still_held_but_not_fresh_failures(self):
+        from campaign_tool.records import pipeline_health, run_coverage
+        from campaign_tool.records.portal import download
+        from tests.portal_fetch_plan_helpers import portal_plan
+
+        module = orchestrator()
+        plan = portal_plan(json.loads((FIXTURES / 'plan.json').read_text()), apply=True,
+                           release_path='/synthetic/portal-fixture/engine-portal-' + 'a' * 64)
+        for entry in plan['stages']:
+            entry['enabled'] = entry['name'] == 'portal'
+        target = OUT / plan['target']
+        (target / 'reports').mkdir(parents=True)
+        accepted = target / pipeline_health.ACCEPTED_GAPS_NAME
+        run_id = 'run_20261024T040000Z_12345678'
+        path = target / 'reports' / (run_id + '.json')
+        cutoff = int(time.time()) - 60
+        blocked = 'PORTAL_FETCH_BLOCKED'
+
+        def accept(count):
+            accepted.write_text(json.dumps({'schema': pipeline_health.ACCEPTED_GAPS_SCHEMA,
+                                            'accepted': {blocked: count}}))
+            accepted.chmod(0o600)
+            os.utime(accepted, (cutoff, cutoff))
+
+        def child(argv, timeout, schema, work_dir, env):
+            args = run_stages.parser().parse_args(argv[argv.index('campaign_tool.records.run_stages') + 1:])
+            line, rc = run_stages.stage_portal(args)
+            self.assertEqual(rc, 0)
+            self.assertEqual(module.parse_stage_result(json.dumps(line).encode(), schema), line)
+            return line['status'], line['counts'], line['error_code'], line, 0.0
+
+        def check(expected='warn'):
+            self.assertEqual(module.execute(plan, run_id, 'scheduled', module.utc_now(), time.time() + 60,
+                                            path, target / 'work'), 0)
+            report = json.loads(path.read_text())
+            stage = report['stages'][2]
+            self.assertEqual((stage['status'], stage['error_code'], stage['counts']['failed']),
+                             ('ok', None, 0) if expected == 'ok' else ('warn', blocked, 1))
+            self.assertEqual(report['overall_status'], expected)
+            self.assertNotIn('portal_last_blocked_at', path.read_text())
+            self.assertEqual(run_coverage.coverage_counts(report)['portal_held'], 1)
+            self.assertIn(dict(stage='portal', code=blocked, severity='action', count=1), report['needs_g'])
+
+        with world() as w:
+            argv = plan['stages'][2]['argv']
+            argv[argv.index('--project') + 1] = str(w.root)
+            module.validate_target_config(plan)
+            self.enterContext(mock.patch.object(module, 'run_stage', side_effect=child))
+            self.enterContext(mock.patch.object(run_stages, 'iter_notices', return_value=[]))
+            self.enterContext(mock.patch.object(policy, 'load_approval', return_value=approval()))
+            self.enterContext(mock.patch.object(download, 'from_stage', side_effect=lambda *args: w.fetch()))
+            w.fixture.routes['/documents/old'] = {'status': 403, 'body': b''}
+            item = w.item('/documents/old')
+            accept(1)
+            check()  # A new failure at the accepted count.
+            check()  # Still newer than the operator's file, even on an idle pass.
+            with w.queue.db:
+                w.queue.db.execute('UPDATE portal_attempts SET started=?,finished=?', (cutoff - 3, cutoff - 2))
+            check('ok')
+            self.assertEqual(len(w.fixture.calls), 1)
+            self.assertEqual(w.item_state(item)['state'], 'blocked')
+            with mock.patch.object(download, 'from_stage', return_value={}):
+                check()  # No attempt count is not proof of an idle download.
+            accept(2)
+            check()
+            accept(True)
+            check()
+            accepted.write_text('{')
+            os.utime(accepted, (cutoff, cutoff))
+            check()
+            accept(1)
+            with w.queue.db:
+                w.queue.db.execute('UPDATE portal_attempts SET generation=generation+1')
+            check()
+            with w.queue.db:
+                w.queue.db.execute('UPDATE portal_attempts SET generation=generation-1, finished=NULL')
+            check()  # Incomplete evidence must not clear a warning.
+
+    def test_idle_portal_proof_excludes_a_second_writer(self):
+        from contextlib import ExitStack
+        from campaign_tool.records.portal import download
+
+        self.enterContext(mock.patch.object(run_stages, 'iter_notices', return_value=[]))
+        self.enterContext(mock.patch.object(policy, 'load_approval', return_value=approval()))
+        for change in ('new_block', 'refresh', 'requeue'):
+            with self.subTest(change=change), world() as w:
+                args = run_stages.parser().parse_args(['portal', '--project', str(w.root),
+                                                       '--approval-file', 'synthetic'])
+                args.portal_download = True
+                for name in ('anchor', 'held', 'new'):
+                    w.fixture.routes['/documents/' + name] = {'status': 403, 'body': b''}
+                w.item('/documents/anchor')
+                key = w.item('/documents/held')
+                w.fetch()
+                cutoff = int(time.time()) - 60
+                with w.queue.db:
+                    w.queue.db.execute('UPDATE portal_attempts SET started=?,finished=?', (cutoff-3, cutoff-2))
+
+                def compete():
+                    if change == 'new_block':
+                        w.item('/documents/new')
+                        self.assertEqual(w.fetch()['blocked'], 1)
+                    elif change == 'refresh':
+                        source = digest_bytes(b'synthetic preserved mail message')
+                        w.queue.inventory(HOST, 'mail:' + source[:32], 'held', 'https://' + HOST + '/documents/new',
+                                          source, refresh=True, expected_generation=1)
+                    else:
+                        w.queue.requeue(key, expected_generation=1)
+
+                def idle(queue, args):
+                    self.assertIsNot(queue.db, w.queue.db)
+                    return run_download(queue, w.processing, apply=True, approval_loader=approval,
+                                        egress_loader=egress, transport=w.fixture.transport())
+
+                # Insert a real second writer precisely between the inventory and the attempt reads.
+                read = run_stages.fetch_blocked
+                races = []
+
+                def interleave(queue, items):
+                    try:
+                        compete()
+                    except policy.PortalError as exc:
+                        races.append(str(exc))
+                    else:
+                        races.append('committed')
+                    return read(queue, items)
+
+                with mock.patch.object(download, 'from_stage', side_effect=idle), \
+                        mock.patch.object(run_stages, 'fetch_blocked', side_effect=interleave):
+                    stage, rc = run_stages.stage_portal(args)
+                self.assertEqual(rc, 0)
+                self.assertLess(stage['portal_last_blocked_at'], cutoff)
+                self.assertEqual(races, ['queue_busy'], 'a competing commit invalidated the idle proof')
+
+                # If the other writer still holds the lock, do not certify a stale snapshot.
+                with ExitStack() as writer:
+                    def busy(queue, args):
+                        result = idle(queue, args)
+                        writer.enter_context(w.queue.lock())
+                        return result
+
+                    with mock.patch.object(download, 'from_stage', side_effect=busy):
+                        stage, rc = run_stages.stage_portal(args)
+                    self.assertEqual((rc, stage['status'], stage['error_code']), (1, 'fail', 'PORTAL_INTAKE_FAILED'))
+                    self.assertNotIn('portal_last_blocked_at', stage)
+
+                # A writer finishing just before the snapshot must instead be visible in it.
+                def before_snapshot(queue, args):
+                    result = idle(queue, args)
+                    compete()
+                    return result
+
+                with mock.patch.object(download, 'from_stage', side_effect=before_snapshot):
+                    stage, rc = run_stages.stage_portal(args)
+                self.assertEqual((rc, stage['status'], stage['error_code']), (0, 'warn', 'PORTAL_FETCH_BLOCKED'))
+                if change == 'new_block':
+                    self.assertEqual(stage['counts']['failed'], 3)
+                    self.assertGreater(stage['portal_last_blocked_at'], cutoff)
+                else:
+                    self.assertEqual(w.item_state(key)['generation'], 2)
+                    self.assertEqual(stage['counts']['failed'], 1)
+                    self.assertIn(dict(code='PORTAL_DOWNLOAD_PENDING', severity='info', count=1), stage['needs_g'])
+                    self.assertNotIn('portal_last_blocked_at', stage)
 
     def test_12_429_and_all_5xx_backoff_exhaustion(self):
         for status in (429,500,501,502,503,504,599):
@@ -744,7 +908,7 @@ class PortalTests(unittest.TestCase):
                 implementation.fetch_queue(w.queue,apply=True,approval_loader=approval,
                     egress=lambda url:True,transport=w.fixture.transport(),limits=implementation.Limits())
                 self.assertEqual(w.item_state(gone)['state'],'blocked')
-                self.assertEqual(run_stages.fetch_blocked(w.queue,w.queue.status()['items']),(1,1))
+                self.assertEqual(run_stages.fetch_blocked(w.queue,w.queue.status()['items']),(1,1,None))
                 summaries.append((w.item_state(key)['state'],w.queue.status()['versions'],
                                   w.queue.status()['ledger_pending'],len(w.fixture.calls)))
         self.assertEqual(summaries, [('received',1,1,2)])
