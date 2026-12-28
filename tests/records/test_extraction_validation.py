@@ -9,6 +9,7 @@ from unittest.mock import patch
 from campaign_tool.records import extraction_validation as validation
 from campaign_tool.records import extraction_ledger as enrollment
 from campaign_tool.records import extraction_routes as routes
+from campaign_tool.records import original_store
 from tests.records import ocr_fixtures
 from tests.records import test_extraction_ledger as fixture_module
 
@@ -415,6 +416,16 @@ class ExtractionValidationTests(unittest.TestCase):
         self.enrolled = self.enroll(self.path); self.install()
         with self.assertRaisesRegex(enrollment.ExtractionBindingError, "installed_parser_runtime_mismatch"):
             self.validator.evidence(self.enrolled["import_id"])
+
+    def test_changed_unsaved_member_rule_invalidates_exact_content(self):
+        self.prepared()
+        self.assertTrue(self.validator(self.context()))
+        changed = self.root / "changed_original_store.py"
+        changed.write_bytes(Path(original_store.__file__).read_bytes() + b"# changed rule\n")
+        with patch.object(original_store, "__file__", str(changed)):
+            with self.assertRaisesRegex(enrollment.ExtractionBindingError,
+                                        "installed_parser_runtime_mismatch|canonical_content_binding"):
+                self.validator(self.context())
 
     def test_runtime_change_invalidates_exact_content(self):
         self.prepared()

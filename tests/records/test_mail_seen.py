@@ -12,7 +12,8 @@ import time
 import unittest
 from unittest import mock
 
-from campaign_tool.records import mail_adoption, mail_seen, run_orchestrator, run_report, run_stages
+from campaign_tool.records import (mail_adoption, mail_seen, original_store, run_orchestrator, run_report,
+                                   run_stages)
 from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline
 from campaign_tool.records.original_store import Store
@@ -159,6 +160,35 @@ class MailSeenTests(unittest.TestCase):
                              .fetchone()[0], 0)
         code, report = self.run_cli(FakeIMAP({43}), "mark", "--apply")
         self.assertEqual((code, report["flagged"]), (0, [43]))
+
+    def extract(self):
+        """The extract stage's verdict on the saved message with the signature picture."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            run_stages.main(["extract", "--project", str(self.project), "--timeout", "120", "--run-id", "run-sig"])
+        with store.ledger(self.processing / "ledger.sqlite", readonly=True) as con:
+            message = con.execute("SELECT eml_sha256 FROM mail_messages WHERE uid=43").fetchone()[0]
+            status = con.execute("SELECT status FROM stage_state WHERE original_sha256=? AND stage='extract'",
+                                 (message,)).fetchone()
+            alerts = [row[0].rpartition(":")[2] for row in
+                      con.execute("SELECT key FROM alerts WHERE key LIKE ?", ("extract:" + message + "%",))]
+        return status and status[0], alerts
+
+    def test_extraction_accepts_a_message_whose_signature_picture_is_only_declared(self):
+        logo = b"\x89PNG synthetic signature"
+        self.declare(logo)
+        self.signed(43, logo=logo)
+        self.adopt()
+        self.assertEqual(self.extract(), ("done", []))
+
+    def test_extraction_still_refuses_an_unsaved_attachment_that_is_no_signature_picture(self):
+        logo = b"\x89PNG synthetic signature"
+        self.declare(logo)
+        self.signed(43, logo=logo)
+        self.adopt()
+        with mock.patch.object(original_store, "signature_pictures", return_value={}):
+            status, alerts = self.extract()
+        self.assertEqual((status == "done", alerts), (False, ["child_member_not_preserved"]))
 
     def test_the_same_picture_attached_as_a_file_still_holds_it_back(self):
         logo = b"\x89PNG synthetic scan"

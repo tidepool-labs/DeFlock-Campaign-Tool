@@ -196,6 +196,7 @@ def ocr_evidence_present(receipt):
 
 
 def code_identity():
+    from . import original_store  # decides which unsaved members acceptance allows
     from .intake import mail_wire, native_msg, native_receipt, rfc822_inventory, wire_rfc822
     return {name: enrollment.sha(Path(module.__file__).read_bytes())
             for name, module in (("enrollment", enrollment), ("routes", routes),
@@ -204,7 +205,7 @@ def code_identity():
                                  ("workbook_policy", workbook_policy), ("workbook_rows", workbook_rows),
                                  ("intake", folder), ("mail_wire", mail_wire), ("native_msg", native_msg),
                                  ("native_receipt", native_receipt), ("rfc822_inventory", rfc822_inventory),
-                                 ("wire_rfc822", wire_rfc822))} | {
+                                 ("wire_rfc822", wire_rfc822), ("original_store", original_store))} | {
         "validator": enrollment.sha(Path(__file__).read_bytes())}
 
 
@@ -512,10 +513,18 @@ class _InstalledExtractionValidator:
             require(declared == child_hashes and
                     sorted({child.get("sha") for child in (metadata.get("children") or [])}) == child_hashes,
                     "child_evidence_mismatch")
+            unsaved = set()
             for child_sha in child_hashes:
                 preserved = con.execute("SELECT status FROM stage_state WHERE original_sha256=? AND stage='preserve'",
                                         (child_sha,)).fetchone()
-                require(preserved is not None and preserved["status"] == "done", "child_member_not_preserved")
+                if preserved is None or preserved["status"] != "done":
+                    unsaved.add(child_sha)
+            if unsaved and original["mime_detected"] == "message/rfc822":
+                # A signature picture an old import only declared: the message is saved without it (AGE-10049),
+                # so it may not hold back the message's own text. It stays the reported gap.
+                from .original_store import declared_only_pictures
+                unsaved -= declared_only_pictures(con, raw_original)
+            require(not unsaved, "child_member_not_preserved")
             parser, version = receipt.get("parser"), receipt.get("parser_version")
             require(isinstance(parser, str) and isinstance(version, str) and version not in
                     ("", "unknown", "unavailable", "unverified"), "unknown_parser")
