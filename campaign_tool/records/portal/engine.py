@@ -141,7 +141,12 @@ def _download(queue, item, approval_loader, egress, transport, limits, evidence,
         if permitted <= 0:
             raise PortalError('total_size_limit')
         bounded = transport.for_budget(permitted) if hasattr(transport,'for_budget') else transport
-        response = bounded.open(url, timeout=remaining)
+        try:
+            response = bounded.open(url, timeout=remaining)
+        except PortalError as error:
+            if type(getattr(error, "http_status", None)) is int:
+                entry["http_status"] = error.http_status
+            raise
         try:
             if type(response.status) is not int:
                 raise PortalError("invalid_http_response")

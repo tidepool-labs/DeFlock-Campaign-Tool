@@ -12,6 +12,8 @@ from urllib.parse import unquote, urlsplit
 class PortalError(Exception):
     """Only fixed reason codes, never URL-bearing upstream exception text."""
 
+    http_status = None  # set when the server answered before the refusal
+
 
 FETCH_MIN_TOTAL_BYTES = 25 * 1024 * 1024
 

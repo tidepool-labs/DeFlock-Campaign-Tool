@@ -277,8 +277,11 @@ class StdlibHTTPS:
                 finally:
                     close()
             return Response(response.status,headers,chunks(),close)
-        except BaseException:
+        except BaseException as error:
             if response:
+                # A refusal after the headers keeps the answered status, so a 404 stays a 404.
+                if isinstance(error, PortalError):
+                    error.http_status = response.status
                 response.close()
             if sock:
                 sock.close()

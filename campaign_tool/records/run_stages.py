@@ -726,11 +726,9 @@ def fetch_blocked(queue, items):
         if not isinstance(evidence, list) or not evidence:
             continue
         statuses = [entry["http_status"] for entry in evidence if isinstance(entry, dict) and "http_status" in entry]
-        # The HTTPS transport refuses a declared length over the cap before the status is recorded.
-        answered = statuses[:-1] if reason == "size_limit" and statuses and statuses[-1] is None else statuses
         if 404 in statuses:
             http_404 += 1
-        elif (len(statuses) == len(evidence) and all(type(s) is int and 100 <= s <= 599 for s in answered)
+        elif (len(statuses) == len(evidence) and all(type(s) is int and 100 <= s <= 599 for s in statuses)
               and generation == item.get("generation") and reason and reason == item.get("reason")
               and isinstance(start, (float, int)) and isinstance(end, (float, int))
               and 0 < start <= end and math.isfinite(end)):
