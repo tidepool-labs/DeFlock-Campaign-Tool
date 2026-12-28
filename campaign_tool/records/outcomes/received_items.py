@@ -64,8 +64,11 @@ _THIS_REQUEST_DENIAL = re.compile(
     rf"(?!.*{_CONDITION})(?: in part)?(?: for [^:\"“”‘’]+)?", _I)
 _WE = re.compile(r"we\b", _I)
 _SALUTATION = re.compile(r"(?:dear\s+[^,:.!?]+|(?:hello|hi)(?:\s+[^,:.!?]+)?),", _I)
-# A bare period may belong to an abbreviation (including at a wrap). Only split before a clear new clause.
-_STATEMENT_END = re.compile(r"\?|[.!;](?=\s+(?:The|We|Our|Your|This|These|Those|It|They|Please)\s+\w)")
+# A capital after punctuation can start a new sentence or sign-off, unless the period is internal.
+_STATEMENT_END = re.compile(r"\?|[.!;](?=\s+[A-Z])")
+_PERIOD_ABBREVIATION = re.compile(
+    r"\b(?:gov|sec|sect|art|admin|no|ch|pt|dept|div|dist|mr|mrs|ms|dr|prof|vs|cf|etc|inc|corp|co|st|"
+    r"jr|sr|approx|[a-z](?:\.[a-z])*)$", _I)
 PHRASES = {
     "response": [re.compile(p, _I) for p in (
         r"\bwe acknowledge receipt of your (?:(?:public )?records |cpra )?request\b",
@@ -254,9 +257,11 @@ def _this_request_quote(lines, start):
         if not line:
             break
         if line.startswith(">") or HISTORY.match(line):
-            return None
+            break
         span += lines[number]
-        if boundary := _STATEMENT_END.search(span):
+        boundary = next((hit for hit in _STATEMENT_END.finditer(span)
+                         if hit[0] != "." or not _PERIOD_ABBREVIATION.search(span, 0, hit.start())), None)
+        if boundary:
             if boundary[0] == "?" or boundary.end() > MAX_LINE:
                 return None
             break
@@ -285,7 +290,7 @@ def _candidates(units):
                 continue
             if HISTORY.match(line):
                 skip_rest = True
-            if skip_rest or line.startswith(">") or "?" in line:
+            if skip_rest or line.startswith(">"):
                 prev = ""
                 continue
             # A greeting is not part of the sentence; an attribution ending in a colon is not a greeting.
@@ -294,6 +299,9 @@ def _candidates(units):
                 if quote := _this_request_quote(lines, number):
                     found.append({"kind": "denial", "page": page, "quote": quote, "unit_id": unit_id,
                                   "_order": (page or 0, ordinal, number, 0)})
+            if "?" in line:
+                prev = ""
+                continue
             # A sentence left open on the previous line (a scan may wrap a phrase or its negation) is read with this
             # line: phrases may cross the break, and the negation check always reads the whole sentence prefix.
             context = prev + " " + line if prev else line

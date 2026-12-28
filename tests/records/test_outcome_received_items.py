@@ -220,6 +220,7 @@ class ReceivedItemsTests(unittest.TestCase):
             "We deny this request for audit\nlogs under Gov. Code?",
             "We deny this request for audit logs under Gov.\nCode only if the logs are exempt.",
             "We deny this request for audit logs under an admin.\nrule?",
+            "We deny this request for audit logs under a U.S.\nRecords rule?",
             "> We deny this request.",
             '"We deny this request."',
             "An example is ‘we deny this request.’",
@@ -243,6 +244,19 @@ class ReceivedItemsTests(unittest.TestCase):
                     kind, basis, _, diagnostics = ri.classify([(locator["page"], 1, "u", text)], parts)
                     self.assertEqual((kind, basis, diagnostics), ("denial", {**locator, "quote": quote}, []))
                     self.assertIn(basis["quote"], text)
+
+    def test_completed_denial_is_separate_from_later_question_condition_or_signature(self):
+        for quote, tail in (
+            ("We deny this request.", "\nSincerely,\nRecords Office"),
+            ("We deny this request for audit logs.", "\nAre other records available?"),
+            ("We deny this request for audit logs.", "\nAudit logs are withheld if exempt."),
+            ("We deny this request. Are other records available?", ""),
+        ):
+            for locator in ({"page": 3}, {"page": None, "part": "1.2"}):
+                with self.subTest(quote=quote, tail=tail, locator=locator):
+                    parts = {"u": locator["part"]} if "part" in locator else None
+                    kind, basis, _, diagnostics = ri.classify([(locator["page"], 1, "u", quote + tail)], parts)
+                    self.assertEqual((kind, basis, diagnostics), ("denial", {**locator, "quote": quote}, []))
 
     def test_unpaginated_and_missing_extraction_preserved_as_other(self):
         unpaged = self.document(["We deny your request."], "other", locator={"line": 1})[0]
