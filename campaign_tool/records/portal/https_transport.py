@@ -5,7 +5,6 @@ Tests inject resolver/connector fixtures; importing this module makes no calls.
 import http.client
 import io
 import ipaddress
-import json
 import multiprocessing
 import os
 import socket
