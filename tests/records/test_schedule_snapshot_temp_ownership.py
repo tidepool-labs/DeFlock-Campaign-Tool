@@ -1,5 +1,6 @@
 """Synthetic regression tests for snapshot staging ownership."""
 import contextlib
+import gc
 import io
 import json
 import os
@@ -89,6 +90,7 @@ class OwnershipTests(unittest.TestCase):
                 self.output.write_bytes(b"old snapshot")
                 self.legacy.write_bytes(b"unrelated")
                 before = set(self.root.iterdir())
+                gc.collect()  # close what earlier tests left open, so only this attempt changes the count
                 fds_before = len(os.listdir("/proc/self/fd"))
                 calls = []
                 real_mkstemp, real_fdopen = tempfile.mkstemp, os.fdopen
