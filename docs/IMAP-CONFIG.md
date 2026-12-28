@@ -101,9 +101,8 @@ rule or blanket acceptance of a project's exception messages.
 read-only and prints counts plus `to_flag`, the message numbers it would mark read. `--apply` sets the
 `\Seen` flag on those messages and nothing else. A message qualifies only when its export receipt is
 complete and the message and its attachments are preserved in the ledger under the same account,
-UIDVALIDITY and UID, or the records owner filed it under an agency and every file of the receipt is in
-the export. INBOX is fixed in the code, so Sent and Drafts cannot be reached. Mail with no
-receipt, or saved but neither in the ledger nor filed, stays unread and is counted
+UIDVALIDITY and UID (a signature picture that an old import only declared does not count). INBOX is fixed in the code, so Sent and Drafts cannot be reached. Mail with no
+receipt, or saved but not in the ledger, stays unread and is counted
 (`unread_without_receipt`, `unread_saved_not_in_ledger`). A changed UIDVALIDITY flags nothing.
 
 `--apply` keeps a 0600 list, `P/processing-v1/runs/mail-seen-<run>-<id>.json`, holding message numbers
@@ -117,8 +116,7 @@ If the connection drops or the command is killed during a write, the messages al
 that list and no later run marks them: one that is unread may be a person's choice. The next `mark`
 (also a dry run) names the list in `interrupted`. To try them again, run `undo --apply --release` on it,
 which makes them unread and gives them up, then `mark --apply`. Messages not yet sent, or refused by the
-server, are tried again by the next run. One exception: a mark of such a list that no longer qualifies (its
-export changed) is cleared and given up by the next `mark --apply`, and reported in `given_back`.
+server, are tried again by the next run.
 
 `C` is the config described above (`account_id` must equal the receipts' account; `password_source`
 can name the JSON file the mail sync already uses). For every run, add `--mark-seen-config C` to the

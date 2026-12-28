@@ -1,13 +1,11 @@
 """records mail-seen: mark inbox mail read once the pipeline has saved it; dry run by default, with an undo.
 
 Only the ``\\Seen`` flag changes, only in INBOX, and only on a message (UIDVALIDITY and UID) whose export receipt is
-complete and that was processed: its message and attachments are all preserved in the canonical ledger, or the records
-owner filed it under an agency in the private correspondence input and every file of the receipt is in the export. A
-message set aside there as not agency mail has an empty filing. Everything else stays unread and is counted. Nothing is fetched, moved, deleted, appended or sent. ``--apply`` adds message numbers to a private list
+complete and whose message and attachments are all preserved in the canonical ledger. Everything else stays unread and
+is counted. Nothing is fetched, moved, deleted, appended or sent. ``--apply`` adds message numbers to a private list
 just before it sends them; ``undo`` reads that list. A message belongs to one list and is handled once, so one a person
 marks unread again stays unread. That holds for an interrupted write too, until ``undo --release`` gives its messages
-back; only a mark of one that no longer qualifies is cleared and given up by the next ``--apply``. Only one ``--apply``
-runs at a time. Output is codes, counts and message numbers, never addresses, headers or text.
+back. Only one ``--apply`` runs at a time. Output is codes, counts and message numbers, never addresses, headers or text.
 """
 import argparse
 import contextlib
@@ -20,8 +18,8 @@ import re
 import sqlite3
 import uuid
 
-from . import approval_queue, ask_ledger, mail_adoption
-from .intake import folder, imap_intake, mail_delta
+from . import mail_adoption
+from .intake import folder, imap_intake
 from .run_report import MAX_MAIL_SEEN
 
 SCHEMA = "records-mail-seen-v1"
@@ -66,49 +64,6 @@ def saved_messages(project, account):
     except sqlite3.Error:
         raise Refused("ledger_unreadable") from None
     return saved
-
-
-def filed_messages(project):
-    """SHA-256 of each message that the private correspondence input files under one of its agencies. Read-only.
-
-    No input file, no filed message. A file that is there and cannot be trusted refuses.
-    """
-    path = ask_ledger.directory(project) / "correspondence.json"
-    if not os.path.lexists(path):
-        return frozenset()
-    try:
-        value = approval_queue._strict_load(ask_ledger.read(path), "catalog_invalid")
-        _need(value["source_project_id"] == approval_queue._project_id(project), "catalog_invalid")
-        return frozenset(sha for sha, routes in value["mail"].items()
-                         if any(route["agency"] in value["agencies"] for route in routes))
-    except ask_ledger.ERRORS:
-        raise Refused("catalog_invalid") from None
-
-
-def filed_unread(project, account, saved):
-    """The keys of ``saved`` that are not in the ledger but filed to an agency, with the whole message in the export."""
-    filed, processing = filed_messages(project), Path(project) / "processing-v1"
-    mail_root, found = Path(project) / "mail-history", set()
-    if not filed:
-        return found
-    for item in mail_adoption.discover(mail_root, processing / "intake")[0]:
-        owner, mailbox, validity, uid = item["identity"]
-        key = int(validity), int(uid)
-        if (owner, mailbox) != (account, FOLDER) or saved.get(key) is not False or item["originals"][0][0] not in filed:
-            continue
-        try:  # what a save asks of the export: every file as listed, and no attachment of the message left out
-            mail_delta.read_message(item["declaration"], item["items"], mail_root, processing / "intake")
-        except (OSError, ValueError):
-            continue  # not saved: it stays unread
-        found.add(key)
-    return found
-
-
-def _processed(project, account):
-    """(``saved_messages``, the filed ones of them, every key of an INBOX message that may be marked read)."""
-    saved = saved_messages(project, account)
-    filed = filed_unread(project, account, saved)
-    return saved, filed, {key for key, in_ledger in saved.items() if in_ledger or key in filed}
 
 
 # --- the private id lists -----------------------------------------------------------------
@@ -177,17 +132,6 @@ def run_summary(project, run_id, list_id):
             "unconfirmed": value["failed"] if value["confirmed"] else sent}
 
 
-def _owed(lists, processed):
-    """``{list name: message numbers}``: marks of a cut-off write, never checked after it, that no longer hold."""
-    owed = {}
-    for name, value in lists.items():
-        if value["state"] == "marked" and not value["confirmed"]:
-            gone = [uid for uid in value["flagged"] if (value["uidvalidity"], uid) not in processed]
-            if gone:
-                owed[name] = gone
-    return owed
-
-
 # --- the mailbox --------------------------------------------------------------------------
 
 def _ok(status, code):
@@ -253,25 +197,15 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
     # An interrupted list keeps its messages as well. If one is unread now, the write never arrived or a person marked it
     # unread since, and the mailbox cannot say which. Only ``undo --release`` gives them back.
     handled = {(value["uidvalidity"], uid) for value in lists.values() for uid in value["flagged"] + value["already_read"]}
-    saved, filed, processed = _processed(project, account)
-    todo, owed = processed - handled, _owed(lists, processed)
+    saved = saved_messages(project, account)
+    todo = {key for key, in_ledger in saved.items() if in_ledger and key not in handled}
     report = {"schema": SCHEMA, "command": "mark", "applied": apply, "folder": FOLDER, "saved": len(saved),
-              "in_ledger": sum(saved.values()), "filed_not_in_ledger": len(filed), "handled_before": len(handled & set(saved)), "flagged": [],
+              "in_ledger": sum(saved.values()), "handled_before": len(handled & set(saved)), "flagged": [],
               "interrupted": [name for name, value in lists.items() if value["state"] == "marked" and not value["confirmed"]]}
-    if after_backfill and not todo and not (apply and owed):
+    if after_backfill and not todo:
         return report  # an ordinary run with no new mail opens no connection
     with _mailbox(config, factory) as client:
         validity = _select(client, readonly=True)
-        due = {name: gone for name, gone in owed.items() if lists[name]["uidvalidity"] == validity}
-        if apply and due:  # a lost answer or a killed run: take those marks back now, so a later run may mark them
-            _need(_select(client, readonly=False) == validity, "uidvalidity_changed")
-            for name, gone in due.items():
-                for batch in _batches(gone):
-                    _need(_store(client, batch, "-FLAGS.SILENT"), "imap_store_failed")
-                value = lists[name]
-                folder.atomic(_runs(project) / name, {**value, "released": value["released"] + gone,
-                                                      "flagged": [uid for uid in value["flagged"] if uid not in gone]})
-            report["given_back"] = sorted(uid for gone in due.values() for uid in gone)
         unread = _unread(client)
         mine = sorted(uid for value, uid in todo if value == validity)
         elsewhere = len(todo) - len(mine)
@@ -281,8 +215,7 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
         known = {uid for value, uid in saved if value == validity}
         report.update(
             uidvalidity=validity, unread_before=len(unread), other_uidvalidity=elsewhere,
-            unread_saved_not_in_ledger=sum(uid in unread and not saved[validity, uid] and (validity, uid) not in filed
-                                           for uid in known),
+            unread_saved_not_in_ledger=sum(uid in unread and not saved[validity, uid] for uid in known),
             unread_without_receipt=len(unread - known))
         if not apply:
             report["to_flag"] = targets
@@ -290,32 +223,16 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
         entry = {"schema": SCHEMA, "state": "marked", "confirmed": False, "account": account, "folder": FOLDER,
                  "uidvalidity": validity, "run_id": run_id, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                  "flagged": [], "already_read": [uid for uid in mine if uid not in unread], "failed": [], "released": []}
-        dropped = set()
         if targets:
             _need(_select(client, readonly=False) == validity, "uidvalidity_changed")
             for batch in _batches(targets):
-                # The export or a filing may have changed since it was read above: ask again right before this write.
-                still = _processed(project, account)[2]
-                dropped.update(uid for uid in batch if (validity, uid) not in still)
-                batch = [uid for uid in batch if uid not in dropped]
-                if not batch:
-                    continue
                 entry["flagged"] += batch
                 folder.atomic(path, entry)  # before it is sent, so a write that is cut off is known and can be undone
                 if not _store(client, batch, "+FLAGS.SILENT"):
                     break  # refused, not cut off: what is still unread below was not marked and may be tried again
-            # The evidence writers take no lock of ours, so a mark stands only if it still holds after the write.
-            still = set()  # unreadable now: give every mark back
-            try:
-                still = _processed(project, account)[2]
-            finally:
-                gone = [uid for uid in entry["flagged"] if (validity, uid) not in still]
-                for batch in _batches(gone):
-                    _need(_store(client, batch, "-FLAGS.SILENT"), "imap_store_failed")
-                dropped.update(gone)
             unread = _unread(client)
         entry.update(confirmed=True, flagged=[uid for uid in entry["flagged"] if uid not in unread],
-                     failed=[uid for uid in targets if uid in unread and uid not in dropped])
+                     failed=[uid for uid in targets if uid in unread])
         folder.atomic(path, entry)
         report.update(list=path.name, flagged=entry["flagged"], failed=entry["failed"], unread_after=len(unread))
     return report

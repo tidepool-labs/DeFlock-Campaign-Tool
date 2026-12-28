@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from campaign_tool.records import approval_queue, mail_adoption, mail_seen, run_orchestrator, run_report, run_stages
+from campaign_tool.records import mail_adoption, mail_seen, run_orchestrator, run_report, run_stages
 from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline
 from campaign_tool.records.original_store import Store
@@ -118,88 +118,6 @@ class MailSeenTests(unittest.TestCase):
 
     def lists(self):
         return sorted((self.processing / "runs").glob("mail-seen-*.json"))
-
-    def filed(self, routes, project=None):
-        """The private correspondence input beside the project: {uid: agencies the records owner filed it under}."""
-        shas = {}
-        for path in (self.export / "receipts").glob("*.json"):
-            receipt = json.loads(path.read_text())
-            shas[receipt["uid"]] = receipt["original_eml"]["sha256"]
-        evidence = self.base / "project-draft-evidence"
-        evidence.mkdir(mode=0o700, exist_ok=True)
-        (evidence / "correspondence.json").unlink(missing_ok=True)
-        write_private(evidence / "correspondence.json", json.dumps({
-            "source_project_id": project or approval_queue._project_id(self.project),
-            "agencies": {"example-pd": "Example Police"},
-            "mail": {shas[uid]: [{"agency": name} for name in names] for uid, names in routes.items()}}).encode())
-
-    def test_a_filed_message_whose_export_is_not_whole_stays_unread(self):
-        for uid in (43, 44):
-            self.receipt(uid)  # saved by the export, not in the ledger
-        self.filed({43: ["example-pd"], 44: ["example-pd"]})
-        lost = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
-        (self.export / json.loads(lost.read_text())["attachments"][0]["path"]).unlink()
-        short = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 44").hexdigest() + ".json")
-        short.write_text(json.dumps({**json.loads(short.read_text()), "attachments": []}))  # the message has one
-        code, report = self.run_cli(FakeIMAP({41, 42, 43, 44}), "mark", "--apply")
-        self.assertEqual((code, report["flagged"], report["filed_not_in_ledger"]), (0, [41, 42], 0))
-
-    def test_an_export_that_changes_before_the_write_is_not_marked(self):
-        self.receipt(43)
-        self.filed({43: ["example-pd"]})
-        receipt = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
-        attachment = self.export / json.loads(receipt.read_text())["attachments"][0]["path"]
-        server = FakeIMAP({41, 42, 43})
-        server.before_write_select = attachment.unlink
-        code, report = self.run_cli(server, "mark", "--apply")
-        self.assertEqual((code, report["flagged"], report["failed"], server.unread["INBOX"]), (0, [41, 42], [], {43}))
-
-    def test_an_export_that_changes_during_the_write_is_marked_unread_again(self):
-        self.receipt(43)
-        self.filed({43: ["example-pd"]})
-        receipt = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
-        attachment = self.export / json.loads(receipt.read_text())["attachments"][0]["path"]
-        server = FakeIMAP({41, 42, 43})
-        server.during_store = attachment.unlink  # after the last check, before the server takes the flag
-        code, report = self.run_cli(server, "mark", "--apply")
-        self.assertEqual((code, report["flagged"], report["failed"], server.unread["INBOX"]), (0, [41, 42], [], {43}))
-        self.assertEqual(json.loads(self.lists()[0].read_text())["flagged"], [41, 42])
-
-    def test_a_cut_off_write_gives_back_a_mark_whose_export_changed(self):
-        # Believable bug: the server took the flag, its answer was lost, and the check after the write never ran.
-        self.run_cli(FakeIMAP({41, 42}), "mark", "--apply")  # the backfill, so that the records step runs
-        self.receipt(43)
-        self.filed({43: ["example-pd"]})
-        receipt = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
-        attachment = self.export / json.loads(receipt.read_text())["attachments"][0]["path"]
-        kept = attachment.read_bytes()
-        server = FakeIMAP({43})
-        server.during_store, server.lose_answer = attachment.unlink, True
-        step = ("mark", "--apply", "--after-backfill")
-        self.assertEqual(self.run_cli(server, *step)[1]["refused"], "imap_failed")
-        self.assertEqual(server.unread["INBOX"], set())
-        server.lose_answer = False
-        report = self.run_cli(server, *step)[1]
-        self.assertEqual((report["given_back"], report["flagged"], server.unread["INBOX"]), ([43], [], {43}))
-        write_private(attachment, kept)  # whole again: a later run takes it
-        self.assertEqual(self.run_cli(server, *step)[1]["flagged"], [43])
-
-    def test_a_filed_message_is_flagged_listed_and_undone_like_any_other(self):
-        self.receipt(43)
-        self.receipt(44)
-        self.filed({43: ["example-pd"], 44: []})
-        server = FakeIMAP({41, 42, 43, 44})
-        code, report = self.run_cli(server, "mark", "--apply")
-        self.assertEqual((code, report["flagged"], report["filed_not_in_ledger"], report["unread_saved_not_in_ledger"]),
-                         (0, [41, 42, 43], 1, 1))
-        self.run_cli(server, "undo", "--list", str(self.lists()[0]), "--apply")
-        self.assertEqual(server.unread["INBOX"], {41, 42, 43, 44})
-
-    def test_a_filing_input_of_another_project_marks_nothing(self):
-        self.filed({41: ["example-pd"]}, project="0" * 16)
-        server = FakeIMAP({41, 42})
-        code, report = self.run_cli(server, "mark", "--apply")
-        self.assertEqual((code, report["refused"], server.stores()), (1, "catalog_invalid", []))
 
     def signed(self, uid, *, logo, disposition="inline"):
         """A saved agency message with a signature picture and a document."""
