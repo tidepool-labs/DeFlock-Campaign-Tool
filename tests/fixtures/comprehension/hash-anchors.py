@@ -21,7 +21,8 @@
     # Re-pin after AGE-8431: run_stages starts the mail adoption once; the backup is made inside it.
     # Re-pin after AGE-8517: run_stages loses its stages delta and digest_gates.
     # Re-pin after AGE-6830: the CLI uses the shared stage alarm exception.
-    '0000000000000000000000000000000000000000000000000000000000000007': '9dccb47cab6285a69be6710aa8b25c0273fee555da2627d7f078db30df0a7234',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
+    # Re-pin after AGE-10061: report the last verified block time on idle portal passes.
+    '0000000000000000000000000000000000000000000000000000000000000007': '8793536f01bccd7e86d8e5286aed3dd8559051e310c92ceec5d2e9073491f992',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000008': '4dbba442fd931c7f589a1dafe8c3dd6c440a2cd58a39fadfbb2a0ac0ce3f71e6',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '0000000000000000000000000000000000000000000000000000000000000009': '593e07418bb7c85c3cd806d5d795872da1e6cc4cf07eaf169908ef6ed94299af',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash
     '000000000000000000000000000000000000000000000000000000000000000a': '5ed0b87eece77d6792f057e7bb006c3ef139b4cf11970ffceee9772759479f39',  # pragma: allowlist secret -- frozen nonsecret fixture/source hash

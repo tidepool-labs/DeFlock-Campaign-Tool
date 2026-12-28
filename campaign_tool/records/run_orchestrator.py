@@ -38,6 +38,7 @@ import os
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -485,6 +486,40 @@ def first_failed_exit(stages):
     return 0
 
 
+def _accepted_portal_backlog(config, report_path, started_at, result):
+    """Only an idle pass with every block already present at operator acceptance qualifies."""
+    from .pipeline_health import ACCEPTED_GAPS_NAME, ACCEPTED_GAPS_SCHEMA, MAX_JSON_BYTES
+    from .portal.policy import fetch_settings, strict_json
+
+    latest = result.get("portal_last_blocked_at")
+    count = result["counts"]["failed"]
+    code = "PORTAL_FETCH_BLOCKED"
+    directory = Path(report_path).parent
+    if (type(latest) is not int or latest <= 0 or not count or result["counts"]["output"]
+            or result.get("needs_g") != [dict(code=code, severity="action", count=count)]
+            or config["mode"] != "live" or not fetch_settings(config).apply
+            or directory.name != "reports" or directory.parent.name != config["target"]):
+        return False
+    try:
+        # Bind the count and its time to the same file. A replacement block can leave the count unchanged.
+        fd = os.open(directory.parent / ACCEPTED_GAPS_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022
+                    or info.st_size > MAX_JSON_BYTES
+                    or not latest < info.st_mtime < run_report._parse_utc(started_at).timestamp()):
+                return False
+            raw = handle.read(MAX_JSON_BYTES + 1)
+            if len(raw) != info.st_size or os.fstat(fd).st_mtime_ns != info.st_mtime_ns:
+                return False
+            data = strict_json(raw.decode("utf-8"))
+        limits = data["accepted"]
+        return (data["schema"] == ACCEPTED_GAPS_SCHEMA and isinstance(limits, dict)
+                and all(type(n) is int and n >= 0 for n in limits.values()) and limits.get(code) == count)
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_dir,
             env=None, trigger=None, arrivals=None, *, attended=False):
     """Run work stages and report, except when an attended run is interrupted."""
@@ -525,6 +560,10 @@ def execute(config, run_id, mode, started_at, deadline_epoch, report_path, work_
             continue
         if code == "STAGE_TIMEOUT" and entry["timeout_seconds"] > remaining:
             code = "RUN_DEADLINE_REACHED"
+        if (name == "portal" and status == "warn" and code == "PORTAL_FETCH_BLOCKED" and result
+                and _accepted_portal_backlog(config, report_path, started_at, result)):
+            # The held inventory stays in needs_g and coverage. No download failed on this pass.
+            status, code, counts = "ok", None, dict(counts, failed=0)
         stages.append(stage_entry(name, status, counts, seconds, code))
         if result and "outcomes" in result and (result["outcomes"] or name in run_report.GAP_STAGES) \
                 and dict(result["counts"]) == counts:

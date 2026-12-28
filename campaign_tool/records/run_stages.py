@@ -31,9 +31,9 @@ the run report.
   runs T8 allowlist-gated intake into ``portal-queue-v1`` and then a fetch
   *dry run* by default. Only explicit plan.portal.fetch.apply enables the
   existing fetch engine through the plan-to-CLI bridge. The allowlist is
-  only read. Items the fetch left ``blocked`` (e.g. an
-  HTTP 404) are counted on every run (warn ``PORTAL_HTTP_404`` /
-  ``PORTAL_FETCH_BLOCKED``) until they are resolved.
+  only read. Items the fetch left ``blocked`` remain counted until resolved.
+  On idle passes the host can distinguish previously accepted holds from
+  fresh failures using the last completed attempt of each blocked item.
 * ``extract``: Phase 1 (G 2026-10-19) native text only (``native_extract``).
   Every original whose ledger extract stage is pending goes through the
   engine's existing extraction, enrollment and installed extraction check
@@ -84,6 +84,7 @@ from email import policy as email_policy
 from email.parser import BytesParser
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -700,23 +701,39 @@ def iter_notices(mail):
 
 
 def fetch_blocked(queue, items):
-    """``(blocked, http_404)``: queue items the fetch step left ``blocked``, and how many of
-    those ended on an HTTP 404 (last attempt's evidence). Read only; no URL is read."""
+    """Counts of blocks and 404s, and the latest proven block time for an all-non-404 set.
+
+    A missing or mismatched last attempt invalidates the time for the whole set.
+    Only this upper bound crosses the stage boundary, never an item or URL.
+    """
+    from .portal.policy import strict_json
+
     blocked = http_404 = 0
+    finished = []
     for item in items:
         if item.get("state") != "blocked":
             continue
         blocked += 1
-        row = queue.db.execute("SELECT evidence_json FROM portal_attempts WHERE item=? "
-                               "ORDER BY id DESC LIMIT 1", (item["id"],)).fetchone()
+        row = queue.db.execute("SELECT evidence_json,generation,result,started,finished FROM portal_attempts "
+                               "WHERE item=? ORDER BY id DESC LIMIT 1", (item["id"],)).fetchone()
+        if not row:
+            continue
+        raw, generation, reason, start, end = row
         try:
-            evidence = json.loads(row[0]) if row else []
+            evidence = strict_json(raw)
         except (TypeError, ValueError):
-            evidence = []
-        if isinstance(evidence, list) and any(isinstance(entry, dict) and entry.get("http_status") == 404
-                                              for entry in evidence):
+            continue
+        if not isinstance(evidence, list) or not evidence:
+            continue
+        statuses = [entry["http_status"] for entry in evidence if isinstance(entry, dict) and "http_status" in entry]
+        if 404 in statuses:
             http_404 += 1
-    return blocked, http_404
+        elif (len(statuses) == len(evidence) and all(type(s) is int and 100 <= s <= 599 for s in statuses)
+              and generation == item.get("generation") and reason and reason == item.get("reason")
+              and isinstance(start, (float, int)) and isinstance(end, (float, int))
+              and 0 < start <= end and math.isfinite(end)):
+            finished.append(end)
+    return blocked, http_404, math.ceil(max(finished)) if blocked and len(finished) == blocked else None
 
 
 def stage_portal(args):
@@ -762,7 +779,7 @@ def stage_portal(args):
             dry = fetch_queue(queue, apply=False)
             dry['download'] = downloaded
         refused_hosts = queue.db.execute("SELECT COUNT(DISTINCT host) FROM portal_refusals").fetchone()[0]
-        blocked, http_404 = fetch_blocked(queue, dry.get("items", []))
+        blocked, http_404, latest_block = fetch_blocked(queue, dry.get("items", []))
     except (PortalError, OSError, ValueError, sqlite3.Error):
         return result("fail", {"input": len(notices), "failed": 1}, "PORTAL_INTAKE_FAILED"), 1
     finally:
@@ -787,10 +804,14 @@ def stage_portal(args):
     if delivery_pending:
         return result('warn',counts,'PORTAL_LEDGER_PENDING',needs_g=items),0
     if blocked:
-        # An approved document link that the separate fetch step could not get (blocked, e.g.
-        # HTTP 404) is counted on every run until resolved; the run continues (warn).
-        return result("warn", counts, "PORTAL_HTTP_404" if http_404 else "PORTAL_FETCH_BLOCKED",
-                      needs_g=items), 0
+        stage = result("warn", counts, "PORTAL_HTTP_404" if http_404 else "PORTAL_FETCH_BLOCKED", needs_g=items)
+        if (applying and latest_block and not totals["refused"] and not errors and len(items) == 1
+                and known_count(dry, "ledger_pending") == 0
+                and all(known_count(downloaded, key) == 0 for key in
+                        ("attempted", "blocked", "retry", "received", "ledger_delivered",
+                         "ledger_pending", "preserve_pending"))):
+            stage["portal_last_blocked_at"] = latest_block
+        return stage, 0
     if preserve_pending:
         return result('warn',counts,'PORTAL_PRESERVE_PENDING',needs_g=items),0
     if totals["refused"] or errors:
