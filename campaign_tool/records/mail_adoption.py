@@ -31,7 +31,8 @@ read-only: first the MIME check of a plain receipt (for example
 ``unsupported_rfc822_part``), then the declared originals (for example
 ``original_scope_unresolved`` when the EML is already declared as an
 unresolved legacy original; the store would raise
-``canonical_original_binding_conflict``), then a row that names its place in the
+``canonical_original_binding_conflict``; a signature picture that is only declared
+that way does not count, see ``original_store.declared_pictures``), then a row that names its place in the
 mailbox already (``canonical_occurrence_conflict``), then everything else that the
 store asks before it writes (``save_refusal``). Coded gaps are never passed to the
 store, so nothing of them is written.
@@ -63,8 +64,8 @@ import sys
 import uuid
 
 from .intake import folder as intake_folder, mail_delta
-from .original_store import (_stat_fields, _strict_evidence, binding_conflict, check, code_fingerprint, mail_messages, mail_row,
-                             named_occurrences as _occurrence_groups)
+from .original_store import (_stat_fields, _strict_evidence, binding_conflict, check, code_fingerprint, declared_pictures,
+                             mail_messages, mail_row, named_occurrences as _occurrence_groups)
 
 SOURCE = "mail-history"
 CONFIG_SCHEMA = "mail-history-adoption-v1"
@@ -568,13 +569,15 @@ def _settle_intake(intake_path):
     return True
 
 
-def _preserved(con, item):
+def _preserved(con, blobs, item):
+    """Every original of the message has a ``done`` preserve stage, but for its declared signature pictures."""
+    open_ = set()
     for sha, _ in item["originals"]:
         row = con.execute("SELECT status FROM stage_state WHERE original_sha256=? AND stage='preserve'",
                           (sha,)).fetchone()
         if row is None or row["status"] != "done":
-            return False
-    return True
+            open_.add(sha)
+    return not open_ or open_ <= declared_pictures(con, blobs, item)
 
 
 def save_refusal(item, mail_root, output, intake):
@@ -612,13 +615,19 @@ def classify_receipts(ledger_path, receipts, blobs, mail_root):
             gap = None
             if rows:
                 code = check(con, blobs, item, rows, groups.get(item["identity"], []))
-                if code or _preserved(con, item):
+                if code or _preserved(con, blobs, item):
                     states[item["identity"]] = (code or "complete", None)
                     continue
             else:
                 gap = mime_precheck(item, mail_root, blobs.parent, receipts)
+                pictures = frozenset()
+                if any(binding_conflict(con, blobs, sha, size) for sha, size in item["originals"][1:]):
+                    with contextlib.suppress(OSError, ValueError):  # an unreadable export is refused below
+                        raw = mail_delta.read_source(item["items"][0], mail_root, blobs.parent)
+                        pictures = declared_pictures(con, blobs, item, raw)
                 for sha, size in item["originals"]:
-                    gap = gap or binding_conflict(con, blobs, sha, size)
+                    if sha not in pictures:
+                        gap = gap or binding_conflict(con, blobs, sha, size)
                 if item["identity"] in groups:  # another row has its place: the check of a save would refuse it
                     gap = gap or "canonical_occurrence_conflict"
             gap = gap or save_refusal(item, mail_root, blobs.parent, intake)

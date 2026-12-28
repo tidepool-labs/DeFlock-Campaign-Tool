@@ -101,7 +101,7 @@ rule or blanket acceptance of a project's exception messages.
 read-only and prints counts plus `to_flag`, the message numbers it would mark read. `--apply` sets the
 `\Seen` flag on those messages and nothing else. A message qualifies only when its export receipt is
 complete and the message and its attachments are preserved in the ledger under the same account,
-UIDVALIDITY and UID. INBOX is fixed in the code, so Sent and Drafts cannot be reached. Mail with no
+UIDVALIDITY and UID (a signature picture that an old import only declared does not count). INBOX is fixed in the code, so Sent and Drafts cannot be reached. Mail with no
 receipt, or saved but not in the ledger, stays unread and is counted
 (`unread_without_receipt`, `unread_saved_not_in_ledger`). A changed UIDVALIDITY flags nothing.
 

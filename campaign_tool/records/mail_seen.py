@@ -58,7 +58,7 @@ def saved_messages(project, account):
                 row = con.execute("SELECT eml_sha256 FROM mail_messages WHERE account=? AND folder=? AND uidvalidity=? "
                                   "AND uid=?", (account, FOLDER, int(validity), int(uid))).fetchone()
                 saved[int(validity), int(uid)] = (row is not None and row["eml_sha256"] == item["originals"][0][0]
-                                                  and mail_adoption._preserved(con, item))
+                                                  and mail_adoption._preserved(con, processing / "intake" / "blobs", item))
     except LedgerBusy:
         raise Refused("ledger_busy") from None
     except sqlite3.Error:

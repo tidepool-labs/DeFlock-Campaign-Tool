@@ -1,5 +1,7 @@
 """records mail-seen against a fake IMAP server and really adopted synthetic mail: no network, mailbox or credential."""
 import contextlib
+from email.message import EmailMessage
+from email.policy import SMTP
 import hashlib
 import io
 import json
@@ -11,6 +13,7 @@ import unittest
 from unittest import mock
 
 from campaign_tool.records import mail_adoption, mail_seen, run_orchestrator, run_report, run_stages
+from campaign_tool.records.ledger import store
 from campaign_tool.records.run import Pipeline
 from campaign_tool.records.original_store import Store
 from tests.records.mail_fixture import legacy_export
@@ -115,6 +118,64 @@ class MailSeenTests(unittest.TestCase):
 
     def lists(self):
         return sorted((self.processing / "runs").glob("mail-seen-*.json"))
+
+    def signed(self, uid, *, logo, disposition="inline"):
+        """A saved agency message with a signature picture and a document."""
+        message = EmailMessage()
+        message["From"], message["To"] = "records@agency.example.invalid", "organizer@campaign.example.invalid"
+        message["Subject"] = "Synthetic release %d" % uid
+        message.set_content("The record is attached.\n")
+        message.add_attachment(logo, maintype="image", subtype="png", filename="logo.png", disposition=disposition,
+                               cid="<logo@agency.example.invalid>")
+        message.add_attachment(("%%PDF-1.4\nSynthetic record %d\n%%%%EOF\n" % uid).encode(), maintype="application",
+                               subtype="pdf", filename="record.pdf")
+        path, receipt = legacy_export(self.export, uid=uid, message=(message, message.as_bytes(policy=SMTP)))
+        path.unlink()
+        receipt["folder"] = "INBOX"
+        name = hashlib.sha256(f"INBOX 900 {uid}".encode()).hexdigest()
+        write_private(self.export / "receipts" / (name + ".json"), json.dumps(receipt).encode())
+
+    def declare(self, data):
+        """An old import named this file and kept no copy of it."""
+        with store.ledger(self.processing / "ledger.sqlite") as con:
+            con.execute("INSERT INTO originals VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (hashlib.sha256(data).hexdigest(), len(data), None, "2026-01-01T00:00:00+00:00",
+                         "unresolved", "unresolved", None, "captured", "png", "{}"))
+            con.commit()
+
+    def test_a_declared_signature_picture_alone_does_not_hold_back_a_message(self):
+        logo = b"\x89PNG synthetic signature"
+        self.declare(logo)
+        self.signed(43, logo=logo)
+        self.adopt()  # saved with its document, no gap
+        again = mail_adoption.adopt(self.processing, self.export, config_path=self.adoption, apply=True)
+        self.assertEqual((again["already_adopted"], again["pending_messages"], again["identity_conflicts"],
+                          mail_adoption.blocking(again)), (3, 0, {}, False))
+        with store.ledger(self.processing / "ledger.sqlite", readonly=True) as con:
+            sha = hashlib.sha256(logo).hexdigest()
+            self.assertEqual(tuple(con.execute("SELECT scope,storage_path FROM originals WHERE sha256=?", (sha,))
+                                   .fetchone()), ("unresolved", None))  # still the reported gap
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM stage_state WHERE original_sha256=?", (sha,))
+                             .fetchone()[0], 0)
+        code, report = self.run_cli(FakeIMAP({43}), "mark", "--apply")
+        self.assertEqual((code, report["flagged"]), (0, [43]))
+
+    def test_the_same_picture_attached_as_a_file_still_holds_it_back(self):
+        logo = b"\x89PNG synthetic scan"
+        self.declare(logo)
+        self.signed(43, logo=logo, disposition="attachment")
+        report = mail_adoption.adopt(self.processing, self.export, config_path=self.adoption, apply=True)
+        self.assertEqual((report["adopted_messages"], report["coded_gaps"]), (0, {"original_scope_unresolved": 1}))
+
+    def test_a_declared_document_beside_a_declared_picture_still_holds_the_message_back(self):
+        logo = b"\x89PNG synthetic signature"
+        self.declare(logo)
+        self.declare(b"%PDF-1.4\nSynthetic record 43\n%%EOF\n")
+        self.signed(43, logo=logo)
+        report = mail_adoption.adopt(self.processing, self.export, config_path=self.adoption, apply=True)
+        self.assertEqual((report["adopted_messages"], report["coded_gaps"]), (0, {"original_scope_unresolved": 1}))
+        code, seen = self.run_cli(FakeIMAP({43}), "mark", "--apply")
+        self.assertEqual((code, seen["flagged"]), (0, []))
 
     def test_dry_run_is_the_default_and_changes_nothing(self):
         server = FakeIMAP({41, 42, 77})
