@@ -206,6 +206,16 @@ class MailSeenTests(unittest.TestCase):
         report = mail_adoption.adopt(self.processing, self.export, config_path=self.adoption, apply=True)
         self.assertEqual((report["adopted_messages"], report["coded_gaps"]), (0, {"original_scope_unresolved": 1}))
 
+    def test_a_declared_document_beside_a_declared_picture_still_holds_the_message_back(self):
+        logo = b"\x89PNG synthetic signature"
+        self.declare(logo)
+        self.declare(b"%PDF-1.4\nSynthetic record 43\n%%EOF\n")
+        self.signed(43, logo=logo)
+        report = mail_adoption.adopt(self.processing, self.export, config_path=self.adoption, apply=True)
+        self.assertEqual((report["adopted_messages"], report["coded_gaps"]), (0, {"original_scope_unresolved": 1}))
+        code, seen = self.run_cli(FakeIMAP({43}), "mark", "--apply")
+        self.assertEqual((code, seen["flagged"]), (0, []))
+
     def test_dry_run_is_the_default_and_changes_nothing(self):
         server = FakeIMAP({41, 42, 77})
         code, report = self.run_cli(server)
