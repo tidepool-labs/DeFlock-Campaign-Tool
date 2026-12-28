@@ -688,6 +688,14 @@ def _outside(model, agency=...):
             if agency is ... or r["agency_id"] == agency]
 
 
+def _campaign_selection(model, agency):
+    if agency is ...:
+        return agencies(model) + [None]
+    if _outside(model, agency) and _key(model, agency) not in agencies(model):
+        return []
+    return [agency]
+
+
 def _outside_section(model, rows, names):
     """Index once. The main page need not load pages or build a local office view for every release."""
     groups = {}
@@ -713,7 +721,7 @@ def _outside_section(model, rows, names):
 def render(model, now, agency=..., *, detail_links=False, request_numbers=None, names=None):
     """agency=... means all agencies (plus unlinked material); a string or None selects one.
     request_numbers: agency_page_numbers(), so each request reads as the Agency page numbers it."""
-    chosen = (agencies(model) + [None]) if agency is ... else [agency]
+    chosen = _campaign_selection(model, agency)
     notes = ["<p class=\"diag\" role=\"status\">%s</p>" % esc(console_layout.unavailable_note(*console_layout.plain([k]), s.get("code")))
              for k, s in sources(model).items() if s["state"] != "ok"]
     # Count across the run before filtering. A hidden duplicate remains ambiguous.
@@ -790,7 +798,7 @@ def main(argv=None):
     except ValueError as error:
         print("records documents: refused " + (str(error) or "now_invalid"), file=sys.stderr)
         return 2
-    chosen = [args.agency] if args.agency else agencies(model) + [None]
+    chosen = _campaign_selection(model, args.agency or ...)
     if args.html:
         text = render(model, now, args.agency if args.agency else ...,
                       request_numbers=agency_page_numbers(args.project, args.run_id))

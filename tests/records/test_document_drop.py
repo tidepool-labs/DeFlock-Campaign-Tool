@@ -376,6 +376,15 @@ class DocumentDropTests(unittest.TestCase):
         page = console_documents.render(model, datetime.now(timezone.utc))
         self.assertIn("6 documents from 5 offices", page)
         self.assertIn("Releases outside this campaign", page)
+        selected = console_documents.render(model, datetime.now(timezone.utc), "outside-0")
+        self.assertIn("2 documents from 1 office", selected)
+        self.assertNotIn("Our campaign", selected)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(console_documents.main(["--project", str(self.project), "--run-id", run_id,
+                                                     "--agency", "outside-0", "--json"]), 0)
+        filtered = json.loads(output.getvalue())
+        self.assertEqual(filtered["agencies"], [])
+        self.assertEqual(filtered["external_releases"], [r for r in rows if r["agency_id"] == "outside-0"])
         for row in rows:
             self.assertIn(row["reading_sha256"][:12], page)
         self.assertNotIn("records.example.org", page)
