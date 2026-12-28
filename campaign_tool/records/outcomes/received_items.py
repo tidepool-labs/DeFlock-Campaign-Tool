@@ -522,6 +522,34 @@ def _apply_links(db, report, links):
             report["diagnostics"].append("message_link_request_missing")
 
 
+def valid_external(row):
+    return (isinstance(row, dict) and set(row) == {"agency_id", "sha256", "reading_sha256", "manifest_sha256"}
+            and isinstance(row["agency_id"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", row["agency_id"])
+            and all(is_hash(row[key]) for key in ("sha256", "manifest_sha256", "reading_sha256")))
+
+
+def _local_occurrences(report, processing, subject, rows):
+    """Separate external receipts before classifying replies. Later mail with the same bytes stays local."""
+    local = []
+    for row in rows:
+        # Only a hint to open the receipt. Never take attribution or a reading from the ledger hint.
+        if row["evidence"] and re.search(r'"external"\s*:', row["evidence"]):
+            try:
+                _, receipt = document_drop.read_local_receipt(row, Path(processing) / "intake", subject)
+                release = receipt["public_release"]
+            except (document_drop.Rejected, OSError, ValueError, KeyError, TypeError, RecursionError):
+                report["diagnostics"].append("external_release_receipt_unavailable")
+                continue
+            if "external" in release:
+                report.setdefault("external_releases", []).append({
+                    "agency_id": release["agency_id"], "sha256": subject,
+                    "manifest_sha256": receipt["source"]["manifest_sha256"],
+                    "reading_sha256": release["external"]["reading_sha256"]})
+                continue
+        local.append(row)
+    return local
+
+
 def _apply_public_releases(report, processing, occurrences, joins):
     intake = Path(processing) / "intake"
     for item in report["items"]:
@@ -592,6 +620,10 @@ def collect(db, processing, comparison_report, *, run_id, comparison_sha256=None
             if original is None:
                 report["diagnostics"].append("effective_original_unavailable")
             continue
+        if occurrences.get(subject):
+            occurrences[subject] = _local_occurrences(report, processing, subject, occurrences[subject])
+            if not occurrences[subject]:
+                continue
         # Identity: only unambiguous typed joins consistent with request ownership.
         agencies = {j["agency_id"] for j in joins.get(subject, [])}
         requests = {j["request_id"] for j in joins.get(subject, []) if j["request_id"] is not None}

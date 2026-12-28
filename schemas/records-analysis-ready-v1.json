@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "records-analysis-ready-v1",
-  "description": "Private per-run analysis-ready manifest (run-outputs/<run_id>/outcomes/analysis-ready.json, mode 0600). Ids, hashes and fixed words only: no text, quotes or names. Review-required; never published; nothing reads it unattended yet.",
+  "description": "Private per-run analysis-ready manifest (run-outputs/<run_id>/outcomes/analysis-ready.json, mode 0600). Ids, hashes and fixed words only. The private export retains external reading references separately from local review work.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "run_id", "review_required", "agencies", "inputs"],
@@ -9,6 +9,17 @@
     "schema": {"const": "records-analysis-ready-v1"},
     "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"},
     "review_required": {"const": true},
+    "external_releases": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["agency_id", "sha256", "manifest_sha256", "reading_sha256", "text_state"],
+      "properties": {
+        "agency_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "manifest_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "reading_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "text_state": {"type": "string"}
+      }
+    }},
     "agencies": {"type": "array", "items": {
       "type": "object",
       "additionalProperties": false,

@@ -6,7 +6,8 @@ agency and request with at least one received item of kind "records" (or, AGE-74
 through a portal or verified document drop and filed under a named request or attributed as a public release), the record
 sha256s, text state, comparison finding ids and ratings, gap-proposal ids and the
 law package id/status. Ids, hashes and fixed words only: no text, quotes or names.
-Nothing reads it unattended yet; it starts nothing. Review-required.
+The analysis export retains outside readings by digest without submitting them for a second reading.
+Review-required.
 """
 from __future__ import annotations
 
@@ -120,7 +121,14 @@ def build(run_id, received, proposals, states, inputs):
         entry["gap_proposal_ids"] = sorted(set(entry["gap_proposal_ids"]))
         entry["law_package"] = law
     ordered = sorted(entries.values(), key=lambda e: (e["agency_id"], e["request_id"] or ""))
-    return {"schema": SCHEMA, "run_id": run_id, "review_required": True, "agencies": ordered, "inputs": inputs}
+    report = {"schema": SCHEMA, "run_id": run_id, "review_required": True, "agencies": ordered, "inputs": inputs}
+    # Export retains this manifest verbatim. Only agencies[] creates TEXTS.csv work for analysis-sync.
+    outside = (received or {}).get("external_releases", [])
+    if not isinstance(outside, list) or not all(received_items.valid_external(row) for row in outside):
+        raise OSError("analysis_ready_external_invalid")
+    if outside:
+        report["external_releases"] = [dict(row, text_state=states.get(row["sha256"], "unknown")) for row in outside]
+    return report
 
 
 def _load_inputs(project, run_id):
