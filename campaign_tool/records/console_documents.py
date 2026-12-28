@@ -119,6 +119,9 @@ def _opt_str(value):
 def _shape_ok(key, doc):
     """True when the fields this screen consumes have the expected types; a bad source degrades alone."""
     if key == "received":
+        outside = doc.get("external_releases", [])
+        if not isinstance(outside, list) or not all(_ri.valid_external(row) for row in outside):
+            return False
         return _dicts(doc, "items") and all(
             all(_opt_str(i.get(k)) for k in ("agency_id", "item_id", "received_at", "original_sha256", "kind",
                                               "request_id", "ocr_review_status", "extraction_status"))
@@ -680,10 +683,45 @@ def _task(views, received_ok=True):
             % (esc(_count(check, kind)), esc(text), lead, button))
 
 
+def _outside(model, agency=...):
+    return [r for r in (model["received"].get("doc") or {}).get("external_releases", [])
+            if agency is ... or r["agency_id"] == agency]
+
+
+def _campaign_selection(model, agency):
+    if agency is ...:
+        return agencies(model) + [None]
+    if _outside(model, agency) and _key(model, agency) not in agencies(model):
+        return []
+    return [agency]
+
+
+def _outside_section(model, rows, names):
+    """Index once. The main page need not load pages or build a local office view for every release."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["agency_id"], []).append(row)
+    states = {r["sha256"]: text_state(r) for r in (model["textstate"].get("doc") or {}).get("records", [])
+              if "sha256" in r}
+    out = ['<section id="outside"><h2>Releases outside this campaign</h2>',
+           '<p>%s from %s, released to other requesters. Separate from our requests and letters.</p>' %
+           (_count(len(rows), "document"), _count(len(groups), "office"))]
+    for office, records in sorted(groups.items()):
+        out.append('<details class="office"><summary>%s · %s</summary><ul>' %
+                   (esc(_name(office, names)), _count(len(records), "document")))
+        for row in records:
+            code = states.get(row["sha256"])
+            state = "text extracted" if code == "text_reviewed" else STATE_WORDS.get(code, "text status unknown")
+            out.append('<li>Document %s · %s · reading reference %s</li>' %
+                       (esc(row["sha256"][:12]), esc(state), esc(row["reading_sha256"][:12])))
+        out.append("</ul></details>")
+    return "\n".join(out + ["</section>"])
+
+
 def render(model, now, agency=..., *, detail_links=False, request_numbers=None, names=None):
     """agency=... means all agencies (plus unlinked material); a string or None selects one.
     request_numbers: agency_page_numbers(), so each request reads as the Agency page numbers it."""
-    chosen = (agencies(model) + [None]) if agency is ... else [agency]
+    chosen = _campaign_selection(model, agency)
     notes = ["<p class=\"diag\" role=\"status\">%s</p>" % esc(console_layout.unavailable_note(*console_layout.plain([k]), s.get("code")))
              for k, s in sources(model).items() if s["state"] != "ok"]
     # Count across the run before filtering. A hidden duplicate remains ambiguous.
@@ -702,17 +740,22 @@ def render(model, now, agency=..., *, detail_links=False, request_numbers=None, 
                               is not None else "", v["agency_id"] or ""))
     body = [render_agency(v, proposal_ids=proposal_ids, opened=len(shown) == 1, request_numbers=request_numbers,
                           names=names) for v in shown]
+    outside = _outside(model, agency)
     purpose = ("Documents from each office, including releases to other requesters. Nothing here is public."
-               if any(i.get("public_release") for v in shown for i in v["items"]) else PURPOSE)
+               if outside or any(i.get("public_release") for v in shown for i in v["items"]) else PURPOSE)
+    task = _task(views, received_ok=model["received"]["state"] == "ok")
+    if outside:
+        task = ('<h2>Our campaign</h2>' + task if shown else "") + '<p><a href="#outside">Outside releases</a></p>'
     head = [console_layout.start("Documents and findings", "Documents", task=True, page_style=STYLE),
             "<h1>Documents and findings</h1>", '<p class="purpose">%s</p>' % esc(purpose),
-            _task(views, received_ok=model["received"]["state"] == "ok")]
+            task]
     # AGE-3184 census 12-16: the box read "Run run_.... Review required, not publishable until G approves a public
     # version. Nothing is fetched, sent or published." In G's words now; the run stays for checking.
     details = ('<p>Nothing here is public until you approve a public version. Nothing is sent or published from this '
                'page.</p>%s<details class="tech"><summary>Technical details</summary><p>Run %s. %s</p></details>' % (
                    '<p><a href="/holds">Holds</a></p>' if detail_links else "", esc(model["run_id"]), esc(LABEL)))
     return "\n".join(head + notes + ['<section class="task-list" aria-label="Offices">'] + body + ["</section>",
+                     *([_outside_section(model, outside, names)] if outside else []),
                      console_layout.run_details(details), "</main></body></html>"]) + "\n"
 
 
@@ -728,7 +771,7 @@ def serve(handler):
         model = load(options["project"], options["run_id"], source=options.get("source"))
     except ValueError:
         return handler._fail(503)
-    if agency is not ... and _key(model, agency) not in agencies(model):
+    if agency is not ... and _key(model, agency) not in agencies(model) and not _outside(model, agency):
         return handler._fail(404, "Unknown agency")
     from .console_page_facts import agency_names
     handler._send(200, render(model, datetime.now(timezone.utc), agency, detail_links=True,
@@ -755,7 +798,7 @@ def main(argv=None):
     except ValueError as error:
         print("records documents: refused " + (str(error) or "now_invalid"), file=sys.stderr)
         return 2
-    chosen = [args.agency] if args.agency else agencies(model) + [None]
+    chosen = _campaign_selection(model, args.agency or ...)
     if args.html:
         text = render(model, now, args.agency if args.agency else ...,
                       request_numbers=agency_page_numbers(args.project, args.run_id))
@@ -768,9 +811,13 @@ def main(argv=None):
         return 0
     result = {"run_id": args.run_id, "sources": sources(model), "review_required": True, "publishable": False,
               "agencies": [view(model, a, now) for a in chosen]}
+    if outside := _outside(model, args.agency or ...):
+        result["external_releases"] = outside
     if args.json:
         print(json.dumps(result, sort_keys=True))
         return 0
+    if outside:
+        print("Outside releases: %d documents from %d offices" % (len(outside), len({r["agency_id"] for r in outside})))
     for s, state in result["sources"].items():
         if state["state"] != "ok":
             print("source %s unavailable (%s)" % (s, state.get("code")))

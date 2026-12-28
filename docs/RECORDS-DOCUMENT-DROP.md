@@ -38,6 +38,42 @@ of its document's manifest entry and retained in private acquisition evidence.
 The tool neither fetches nor publishes the URL. It never infers a request from
 the declaration; typed joins and approved message links retain their attribution.
 
+### One reviewed group from outside the campaign
+
+Use a fresh drop for each group. Prepare one private manifest of sorted
+`name`, `bytes`, `sha256`, `public_release` entries. For each document,
+put its declaration in `public-releases.json` under its exact filename.
+
+```json
+{"one.csv":{"agency_id":"north-office","source_url":"https://records.example.org/42","released_on":"2026-10-13","external":{"requester_ref":"reader-7","reading_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}}}
+```
+
+The reviewer checks each responding office against the source catalog,
+the public HTTPS request address, the actual release date and the private
+requester reference. Keep the identity evidence and checked reading in
+private storage. Bind the reading to the exact original, agency and request.
+Hold missing or disputed evidence. Use the SHA-256 of the reading as
+`reading_sha256`. The engine verifies a pinned group and its files. It
+cannot infer the correct office or verify the content of a reading from
+its digest. Use only the independently reviewed manifest digest for import.
+
+Every file in this group needs an external declaration. The importer refuses
+conflicting owners of one request, campaign agency IDs, repeated bytes in
+the group and any already registered original before starting the group.
+After a partial result, reconcile every receipt before planning a fresh group.
+Keep a verified, quiescent preimage for recovery under the writer lease.
+
+The records run preserves and extracts the files as usual. Read back
+`external_releases` in the received inventory and in the retained private
+`analysis-ready.json`, joining the original, office, manifest and reading
+digests. Check the text state separately. The reading references stay out
+of local requests, letter proposals, local counts and the model input
+queue. Repeating those bytes in an ordinary drop, with or without another
+declaration, preserves the source history without adding a campaign item.
+A reading reference grants no OCR, finding or publication approval.
+The Documents page groups these releases by office. A later mail attachment
+with the same bytes still goes through normal mail review.
+
 Then import the drop. It must be mounted read-only:
 
 ~~~sh

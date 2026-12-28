@@ -284,6 +284,159 @@ class DocumentDropTests(unittest.TestCase):
                     drop.capture(self.root, str(self.input), manifest, dict(entry, public_release=bad))
         self.assertFalse(self.root.exists())
 
+    def _outside_group(self):
+        self._tie_fixture(mixed_pdf())
+        releases = {}
+        for n in range(6):
+            name = "sample.pdf" if not n else self.add(f"{n}.csv", f"id,note\n{n},audit log\n".encode()).name
+            releases[name] = {"agency_id": f"outside-{n % 5}", "source_url": f"https://records.example.org/{n}",
+                              "released_on": "2026-10-13", "external": {
+                                  "requester_ref": "other-reader", "reading_sha256": drop.digest(f"review-{n}".encode())}}
+        self.add(drop.RELEASE_FILE, drop.encoded(releases))
+        return releases
+
+    def test_outside_group_refuses_wrong_office_changed_file_and_replay_before_writing(self):
+        releases = self._outside_group()
+        pin = self.manifest()["sha256"]
+        record = releases["sample.pdf"]
+        with self.readonly():
+            for wrong in (dict(record, agency_id="outside-1"), dict(record, agency_id="example-police"),
+                          dict(record, source_url=releases["1.csv"]["source_url"]),
+                          dict(record, external={}), dict(record, external=None)):
+                self.add(drop.RELEASE_FILE, drop.encoded(dict(releases, **{"sample.pdf": wrong})))
+                with self.assertRaises(drop.Rejected):
+                    # A swapped office must fail at the reviewed pin. Even a fresh pin cannot admit a
+                    # campaign office, split attribution on one request or an incomplete declaration.
+                    expected = pin if wrong["agency_id"] == "outside-1" else self.manifest()["sha256"]
+                    document_import.run_import(self.root, self.input, expected)
+            self.add(drop.RELEASE_FILE, drop.encoded(releases))
+            original = (self.input / "5.csv").read_bytes()
+            self.add("5.csv", original.replace(b"5,", b"8,"))
+            with self.assertRaises(drop.Rejected):
+                document_import.run_import(self.root, self.input, pin)
+            with store.ledger(self.pipeline.root.ledger, readonly=True) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM originals").fetchone()[0], 0)
+            self.add("5.csv", original)
+            result = document_import.run_import(self.root, self.input, pin)
+            self.assertEqual((result["status"], len(result["preserved"])), ("completed", 6))
+            with self.assertRaises(drop.Rejected):
+                document_import.run_import(self.root, self.input, pin)
+            renamed = self.input.rename(self.base / "renamed")
+            with self.assertRaises(drop.Rejected):
+                document_import.run_import(self.root, renamed, pin)
+
+    def test_outside_group_must_cover_every_file_once(self):
+        releases = self._outside_group()
+        record = releases["1.csv"]
+        for ref in (None, {}, {"requester_ref": "", "reading_sha256": "1" * 64},
+                    {"requester_ref": "someone", "reading_sha256": "short"}):
+            self.add(drop.RELEASE_FILE, drop.encoded({**releases, "1.csv": dict(record, external=ref)}))
+            with self.assertRaises(drop.Rejected):
+                self.manifest()
+        releases.pop("1.csv")
+        self.add(drop.RELEASE_FILE, drop.encoded(releases))
+        with self.assertRaises(drop.Rejected):
+            self.manifest()
+        self.add(drop.RELEASE_FILE, drop.encoded({**releases, "1.csv": record}))
+        self.add("1.csv", (self.input / "2.csv").read_bytes())
+        with self.assertRaises(drop.Rejected):
+            self.manifest()
+
+    def test_outside_repeat_through_ordinary_drops_stays_out_of_campaign_even_with_later_mail(self):
+        from campaign_tool.records.extraction_ledger import ensure_schema
+        self._outside_group()
+        self._import()
+        with store.ledger(self.pipeline.root.ledger) as db:
+            ensure_schema(db)
+        raw = (self.input / "sample.pdf").read_bytes()
+        subject = drop.digest(raw)
+        ordinary = set()
+        for declared in (False, True):
+            with self.subTest(declared=declared):
+                run_id = "repeat-declared" if declared else "repeat-plain"
+                self.input = self.base / run_id
+                self.input.mkdir(mode=0o700)
+                document = self.add("again.pdf", raw)
+                other = self.add("other.csv", f"ordinary,count\nlocal,{int(declared)}\n".encode())
+                ordinary.add(drop.digest(other.read_bytes()))
+                if declared:
+                    self._declare(document)
+                else:
+                    self._import()
+                (self.project / "run-outputs" / run_id).mkdir(mode=0o700, parents=True)
+                report = received_items.write_run_received_items(self.project, run_id)
+                self.assertEqual([r["sha256"] for r in report["external_releases"]].count(subject), 1)
+                self.assertEqual({r["original_sha256"] for r in report["items"]}, ordinary)
+                messages = unmatched.write_run_unmatched(self.project, run_id)["messages"]
+                self.assertEqual({m["message_sha256"] for m in messages}, ordinary)
+                ready = analysis_ready.write_run_analysis_ready(self.project, run_id)
+                self.assertEqual(ready["agencies"], [])
+                self.assertEqual([r["sha256"] for r in ready["external_releases"]].count(subject), 1)
+        self._mail(raw)
+        item, listed, (tie,) = self._ties("later-real-mail", subject)
+        self.assertEqual((item["agency_id"], item["request_id"], listed, tie["status"]), (None, None, True, "pending"))
+        self.assertNotIn("public_release", item)
+
+    def test_outside_readings_export_once_without_local_work_and_keep_subsequent_mail(self):
+        from campaign_tool.records import analysis_bridge, next_steps
+        from campaign_tool.records.outcomes import gap_proposals
+        releases = self._outside_group()
+        pin = self.manifest()["sha256"]
+        self._import()
+        run_id = "run_20261201T000000Z_aaaaaaaa"
+        (self.project / "run-outputs" / run_id).mkdir(mode=0o700, parents=True)
+        received = received_items.write_run_received_items(self.project, run_id)
+        self.assertEqual(received["items"], [])
+        rows = received["external_releases"]
+        self.assertEqual({(r["agency_id"], r["sha256"], r["manifest_sha256"], r["reading_sha256"]) for r in rows},
+                         {(d["agency_id"], drop.digest((self.input / name).read_bytes()), pin, d["external"]["reading_sha256"])
+                          for name, d in releases.items()})
+        self.assertNotIn("other-reader", json.dumps(received))
+        self.assertEqual(unmatched.write_run_unmatched(self.project, run_id)["messages"], [])
+        gaps = gap_proposals.propose(received, {}, None, run_id=run_id)
+        self.assertEqual(next_steps.recommend(gaps, [], run_id=run_id, received=received)["drafts"], [])
+        ready = analysis_ready.write_run_analysis_ready(self.project, run_id)
+        self.assertEqual(ready["agencies"], [])
+        self.assertEqual(ready["external_releases"], [dict(r, text_state="unknown") for r in rows])
+        export = self.base / "export"
+        export.mkdir(mode=0o700)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(analysis_export.main(["--project", str(self.project), "--run", run_id, "--out", str(export)]), 0)
+            files = analysis_bridge._load(export / run_id)
+            self.assertTrue(analysis_bridge.receive(self.base / "analysis", {run_id: files}))
+        self.assertEqual(json.loads(files["analysis-ready.json"]), ready)
+        self.assertEqual(analysis_bridge._rows(files["TEXTS.csv"]), [])
+        model = console_documents.load(self.project, run_id)
+        self.assertEqual(console_documents.agencies(model), [])
+        page = console_documents.render(model, datetime.now(timezone.utc))
+        self.assertIn("6 documents from 5 offices", page)
+        self.assertIn("Releases outside this campaign", page)
+        selected = console_documents.render(model, datetime.now(timezone.utc), "outside-0")
+        self.assertIn("2 documents from 1 office", selected)
+        self.assertNotIn("Our campaign", selected)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(console_documents.main(["--project", str(self.project), "--run-id", run_id,
+                                                     "--agency", "outside-0", "--json"]), 0)
+        filtered = json.loads(output.getvalue())
+        self.assertEqual(filtered["agencies"], [])
+        self.assertEqual(filtered["external_releases"], [r for r in rows if r["agency_id"] == "outside-0"])
+        for row in rows:
+            self.assertIn(row["reading_sha256"][:12], page)
+        self.assertNotIn("records.example.org", page)
+        # A broken receipt can supply neither an external reading nor a local action.
+        side = next(path for path in (self.pipeline.root.intake / "document-receipts").iterdir()
+                    if json.loads(path.read_bytes())["source"]["name"] == "5.csv")
+        side.write_bytes(b"{}")
+        (self.project / "run-outputs/broken").mkdir(mode=0o700)
+        broken = received_items.write_run_received_items(self.project, "broken")
+        self.assertIn("external_release_receipt_unavailable", broken["diagnostics"])
+        self.assertEqual((len(broken["external_releases"]), broken["items"]), (5, []))
+        raw = (self.input / "sample.pdf").read_bytes()
+        self._mail(raw)
+        item, listed, (tie,) = self._ties("later", drop.digest(raw))
+        self.assertEqual((item["agency_id"], item["request_id"], listed, tie["status"]), (None, None, True, "pending"))
+        self.assertNotIn("public_release", item)
+
     def test_public_release_on_older_original_reaches_export_and_preserves_our_links(self):
         # Exercise the real import caller twice: existing CAS and its old receipt must survive the new declaration.
         self.project, self.root, self.serial = self.base / "project", self.base / "project" / "processing-v1", 0

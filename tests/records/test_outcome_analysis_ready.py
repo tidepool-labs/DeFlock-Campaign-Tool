@@ -229,7 +229,17 @@ class AnalysisReadyTests(unittest.TestCase):
         self.fixture_run("r1", [self.item(1)])
         report = ar.write_run_analysis_ready(self.project, "r1")
         self.assertEqual(set(schema["required"]), set(report))
-        self.assertEqual(set(schema["properties"]), set(report))
+        self.assertNotIn("external_releases", report)
+        external = {"agency_id": "outside", "sha256": h(2), "reading_sha256": h(3), "manifest_sha256": h(4)}
+        both = ar.build("r2", {"items": [self.item(1)], "external_releases": [external]}, {}, {h(2): "waiting"}, {})
+        self.assertEqual(set(schema["properties"]), set(both))
+        self.assertEqual(both["external_releases"], [dict(external, text_state="waiting")])
+        self.assertEqual([e["agency_id"] for e in both["agencies"]], ["ag1"])
+        outside_schema = schema["properties"]["external_releases"]["items"]
+        self.assertEqual(set(outside_schema["required"]), set(both["external_releases"][0]))
+        for bad in (dict(external, reading_sha256="missing"), dict(external, quote=CANARY)):
+            with self.assertRaises(OSError):
+                ar.build("r3", {"external_releases": [bad]}, {}, {}, {})
         entry_schema = schema["properties"]["agencies"]["items"]
         self.assertEqual(set(entry_schema["required"]), set(report["agencies"][0]))
         self.assertEqual(set(entry_schema["properties"]["records"]["items"]["required"]), set(report["agencies"][0]["records"][0]))

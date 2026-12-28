@@ -13,6 +13,16 @@
     "disclaimer": {"type": "string"},
     "comparison_sha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
     "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "external_releases": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["agency_id", "sha256", "manifest_sha256", "reading_sha256"],
+      "properties": {
+        "agency_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
+        "sha256": {"$ref": "#/$defs/sha"},
+        "manifest_sha256": {"$ref": "#/$defs/sha"},
+        "reading_sha256": {"$ref": "#/$defs/sha"}
+      }
+    }},
     "diagnostics": {"type": "array", "items": {"type": "string"}}
   },
   "$defs": {

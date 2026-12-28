@@ -129,7 +129,7 @@ def identity_digest(value):
 
 
 def _validate_public_release(value):
-    require(type(value) is dict and set(value) == {"agency_id", "source_url", "released_on"})
+    require(type(value) is dict and set(value) - {"external"} == {"agency_id", "source_url", "released_on"})
     agency, url, day = (value[k] for k in ("agency_id", "source_url", "released_on"))
     require(isinstance(agency, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", agency))
     if not isinstance(url, str) or not isinstance(day, str):
@@ -142,6 +142,13 @@ def _validate_public_release(value):
         parsed = urlsplit(url)
         require(parsed.scheme in ("http", "https") and parsed.hostname and parsed.username is None
                 and (parsed.port is None or parsed.port > 0))
+        if "external" in value:
+            ref = value["external"]
+            require(parsed.scheme == "https" and not parsed.query and not parsed.fragment)
+            require(type(ref) is dict and set(ref) == {"requester_ref", "reading_sha256"})
+            require(isinstance(ref["requester_ref"], str)
+                    and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", ref["requester_ref"]))
+            require(isinstance(ref["reading_sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", ref["reading_sha256"]))
     except ValueError:
         raise Rejected() from None
 
@@ -202,6 +209,14 @@ def snapshot(path, *, expected=None, readonly=False):
     for entry in entries:
         if entry["name"] in releases:
             entry["public_release"] = releases[entry["name"]]
+    if any("external" in release for release in releases.values()):
+        # A reviewed outside group covers every file. One request cannot change offices or requester.
+        require(len(releases) == len(entries) == len({e["sha256"] for e in entries}))
+        owners = {}
+        for release in releases.values():
+            require("external" in release)
+            owner = release["agency_id"], release["external"]["requester_ref"]
+            require(owners.setdefault(release["source_url"], owner) == owner)
     result = {"sha256": digest(encoded(entries)), "documents": len(entries), "entries": entries,
               "bytes": total, "signature": (before, tuple(signatures))}
     require(expected is None or result["sha256"] == expected)
@@ -441,6 +456,16 @@ def _save_progress(database, key, manifest, cursor):
 def ingest(pipeline, path, expected, safety):
     from ..original_store import Store
     manifest = snapshot(path, expected=expected, readonly=True)
+    if any("external" in e.get("public_release", {}) for e in manifest["entries"]):
+        require(expected == manifest["sha256"])
+        # Under the caller's root lock, refuse the WHOLE group before start_run. A partial group
+        # needs reconciliation and a new review, even when someone renames the drop directory.
+        from ..ledger import store
+        with store.ledger(pipeline.root.ledger, readonly=True) as db:
+            for entry in manifest["entries"]:
+                require(not db.execute("SELECT 1 FROM originals WHERE sha256=?", (entry["sha256"],)).fetchone())
+                require(not db.execute("SELECT 1 FROM agencies WHERE id=? COLLATE NOCASE",
+                                       (entry["public_release"]["agency_id"],)).fetchone())
     progress_key, cursor = _progress(pipeline.root.ledger, pipeline.account, path, manifest, safety)
     report = {"cursor_start": cursor, "cursor_next": cursor, "input_mode": "documents", "manifest_sha256": manifest["sha256"],
               "messages": 0, "documents": manifest["documents"], "preserved": [],
