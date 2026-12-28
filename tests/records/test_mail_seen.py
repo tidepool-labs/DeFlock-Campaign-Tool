@@ -165,6 +165,25 @@ class MailSeenTests(unittest.TestCase):
         self.assertEqual((code, report["flagged"], report["failed"], server.unread["INBOX"]), (0, [41, 42], [], {43}))
         self.assertEqual(json.loads(self.lists()[0].read_text())["flagged"], [41, 42])
 
+    def test_a_cut_off_write_gives_back_a_mark_whose_export_changed(self):
+        # Believable bug: the server took the flag, its answer was lost, and the check after the write never ran.
+        self.run_cli(FakeIMAP({41, 42}), "mark", "--apply")  # the backfill, so that the records step runs
+        self.receipt(43)
+        self.filed({43: ["example-pd"]})
+        receipt = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
+        attachment = self.export / json.loads(receipt.read_text())["attachments"][0]["path"]
+        kept = attachment.read_bytes()
+        server = FakeIMAP({43})
+        server.during_store, server.lose_answer = attachment.unlink, True
+        step = ("mark", "--apply", "--after-backfill")
+        self.assertEqual(self.run_cli(server, *step)[1]["refused"], "imap_failed")
+        self.assertEqual(server.unread["INBOX"], set())
+        server.lose_answer = False
+        report = self.run_cli(server, *step)[1]
+        self.assertEqual((report["given_back"], report["flagged"], server.unread["INBOX"]), ([43], [], {43}))
+        write_private(attachment, kept)  # whole again: a later run takes it
+        self.assertEqual(self.run_cli(server, *step)[1]["flagged"], [43])
+
     def test_a_filed_message_is_flagged_listed_and_undone_like_any_other(self):
         self.receipt(43)
         self.receipt(44)

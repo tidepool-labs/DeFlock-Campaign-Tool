@@ -6,7 +6,8 @@ owner filed it under an agency in the private correspondence input and every fil
 message set aside there as not agency mail has an empty filing. Everything else stays unread and is counted. Nothing is fetched, moved, deleted, appended or sent. ``--apply`` adds message numbers to a private list
 just before it sends them; ``undo`` reads that list. A message belongs to one list and is handled once, so one a person
 marks unread again stays unread. That holds for an interrupted write too, until ``undo --release`` gives its messages
-back. Only one ``--apply`` runs at a time. Output is codes, counts and message numbers, never addresses, headers or text.
+back; only a mark of one that no longer qualifies is cleared and given up by the next ``--apply``. Only one ``--apply``
+runs at a time. Output is codes, counts and message numbers, never addresses, headers or text.
 """
 import argparse
 import contextlib
@@ -176,6 +177,17 @@ def run_summary(project, run_id, list_id):
             "unconfirmed": value["failed"] if value["confirmed"] else sent}
 
 
+def _owed(lists, processed):
+    """``{list name: message numbers}``: marks of a cut-off write, never checked after it, that no longer hold."""
+    owed = {}
+    for name, value in lists.items():
+        if value["state"] == "marked" and not value["confirmed"]:
+            gone = [uid for uid in value["flagged"] if (value["uidvalidity"], uid) not in processed]
+            if gone:
+                owed[name] = gone
+    return owed
+
+
 # --- the mailbox --------------------------------------------------------------------------
 
 def _ok(status, code):
@@ -242,14 +254,24 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
     # unread since, and the mailbox cannot say which. Only ``undo --release`` gives them back.
     handled = {(value["uidvalidity"], uid) for value in lists.values() for uid in value["flagged"] + value["already_read"]}
     saved, filed, processed = _processed(project, account)
-    todo = processed - handled
+    todo, owed = processed - handled, _owed(lists, processed)
     report = {"schema": SCHEMA, "command": "mark", "applied": apply, "folder": FOLDER, "saved": len(saved),
               "in_ledger": sum(saved.values()), "filed_not_in_ledger": len(filed), "handled_before": len(handled & set(saved)), "flagged": [],
               "interrupted": [name for name, value in lists.items() if value["state"] == "marked" and not value["confirmed"]]}
-    if after_backfill and not todo:
+    if after_backfill and not todo and not (apply and owed):
         return report  # an ordinary run with no new mail opens no connection
     with _mailbox(config, factory) as client:
         validity = _select(client, readonly=True)
+        due = {name: gone for name, gone in owed.items() if lists[name]["uidvalidity"] == validity}
+        if apply and due:  # a lost answer or a killed run: take those marks back now, so a later run may mark them
+            _need(_select(client, readonly=False) == validity, "uidvalidity_changed")
+            for name, gone in due.items():
+                for batch in _batches(gone):
+                    _need(_store(client, batch, "-FLAGS.SILENT"), "imap_store_failed")
+                value = lists[name]
+                folder.atomic(_runs(project) / name, {**value, "released": value["released"] + gone,
+                                                      "flagged": [uid for uid in value["flagged"] if uid not in gone]})
+            report["given_back"] = sorted(uid for gone in due.values() for uid in gone)
         unread = _unread(client)
         mine = sorted(uid for value, uid in todo if value == validity)
         elsewhere = len(todo) - len(mine)
