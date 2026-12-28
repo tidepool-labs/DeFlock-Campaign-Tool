@@ -213,6 +213,9 @@ class ReceivedItemsTests(unittest.TestCase):
             "If we deny this request for audit logs, please notify the clerk.",
             "We deny this request for audit logs only if the logs are exempt.",
             "We deny this request\nonly if the exception applies.",
+            "We deny this request for audit\nlogs only if the logs are exempt.",
+            "We deny this request for audit\nlogs\nonly if the logs are exempt.",
+            "We deny this request\n?",
             "> We deny this request.",
             '"We deny this request."',
             "An example is ‘we deny this request.’",
@@ -220,9 +223,21 @@ class ReceivedItemsTests(unittest.TestCase):
             "We deny this request was mishandled.",
             "We deny this claim about the audit logs.",
         ):
-            with self.subTest(text=text):
-                self.assertEqual(ri.classify([(3, 1, "u", text)]),
-                                 ("other", {"page": None, "quote": None}, [], []))
+            for page, parts in ((3, None), (None, {"u": "1.2"})):
+                with self.subTest(text=text, page=page):
+                    self.assertEqual(ri.classify([(page, 1, "u", text)], parts),
+                                     ("other", {"page": None, "quote": None}, [], []))
+
+    def test_direct_denial_after_salutation_and_wrapped_citation(self):
+        for quote in ("We deny this request for audit logs.",
+                      "We deny this request for\n  audit logs. The audit logs are withheld."):
+            text = f"Dear requester,\n{quote}\nThe sharing policy is attached."
+            for locator in ({"page": 3}, {"page": None, "part": "1.2"}):
+                with self.subTest(quote=quote, locator=locator):
+                    parts = {"u": locator["part"]} if "part" in locator else None
+                    kind, basis, _, diagnostics = ri.classify([(locator["page"], 1, "u", text)], parts)
+                    self.assertEqual((kind, basis, diagnostics), ("denial", {**locator, "quote": quote}, []))
+                    self.assertIn(basis["quote"], text)
 
     def test_unpaginated_and_missing_extraction_preserved_as_other(self):
         unpaged = self.document(["We deny your request."], "other", locator={"line": 1})[0]

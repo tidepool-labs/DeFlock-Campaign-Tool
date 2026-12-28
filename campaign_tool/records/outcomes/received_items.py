@@ -60,8 +60,11 @@ _I = re.I
 # Unlike the established "your request" cues, admit "this request" only as an opening declaration.
 _CONDITION = r"\b(?:(?:only )?if|unless|whether|provided that|subject to|in the event|as long as)\b"
 _THIS_REQUEST_DENIAL = re.compile(
-    r"^we (?:deny|are denying) this (?:(?:public )?records |cpra )?request\b"
-    rf"(?![^.!?;]*{_CONDITION})(?: in part)?(?: for [^.!?;:\"“”‘’]+)?(?=[.!;]|$)", _I)
+    r"we (?:deny|are denying) this (?:(?:public )?records |cpra )?request\b"
+    rf"(?!.*{_CONDITION})(?: in part)?(?: for [^:\"“”‘’]+)?", _I)
+_WE = re.compile(r"we\b", _I)
+_SALUTATION = re.compile(r"(?:dear\s+[^,:.!?]+|(?:hello|hi)(?:\s+[^,:.!?]+)?),", _I)
+_STATEMENT_END = re.compile(r"[.!?;]")
 PHRASES = {
     "response": [re.compile(p, _I) for p in (
         r"\bwe acknowledge receipt of your (?:(?:public )?records |cpra )?request\b",
@@ -77,7 +80,7 @@ PHRASES = {
         r"(?:respond\b|(?:make|render|issue) (?:its|our|a|the) determination\b)")],
     "denial": [re.compile(p, _I) for p in (
         r"\byour (?:(?:public )?records |cpra )?request (?:is|has been) denied\b",
-        r"\bwe (?:deny|are denying) your (?:(?:public )?records |cpra )?request\b")] + [_THIS_REQUEST_DENIAL],
+        r"\bwe (?:deny|are denying) your (?:(?:public )?records |cpra )?request\b")],
     "fee": [re.compile(p, _I) for p in (
         r"\bthe (?:duplication |copying )?fee is\b",
         r"\bestimated duplication (?:cost|fee)s?\b")],
@@ -241,13 +244,37 @@ def _mail_part(payload):
     return label if isinstance(label, str) and _PART.fullmatch(label) and label.strip() else None
 
 
+def _this_request_quote(lines, start):
+    """Check through the first terminator (or paragraph end) before taking a cited span."""
+    statement = []
+    size = 0
+    end = start
+    for number in range(start, len(lines)):
+        line = lines[number].strip()
+        if not line:
+            break
+        size += len(lines[number])
+        if size > MAX_LINE or line.startswith(">") or HISTORY.match(line):
+            return None
+        end = number
+        if terminator := _STATEMENT_END.search(line):
+            if terminator[0] == "?":
+                return None
+            statement.append(line[:terminator.start()].rstrip())
+            break
+        statement.append(line)
+    if _THIS_REQUEST_DENIAL.fullmatch(" ".join(statement).rstrip()):
+        return "".join(lines[start:end + 1]).strip()
+    return None
+
+
 def _candidates(units):
     """units: [(page, ordinal, unit_id, text)] -> [{kind, page, quote, ...}] in source order."""
     found = []
     skip_rest = False  # a reply/forward block runs to the end of the message, across units
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
-        lines = text.splitlines()
+        lines = text.splitlines(keepends=True)
         for number, raw in enumerate(lines):
             line = raw.strip()
             if not line or len(line) > MAX_LINE:
@@ -258,6 +285,12 @@ def _candidates(units):
             if skip_rest or line.startswith(">") or "?" in line:
                 prev = ""
                 continue
+            # A greeting is not part of the sentence; an attribution ending in a colon is not a greeting.
+            if (_WE.match(line) and (not prev or _SALUTATION.fullmatch(prev))
+                    and not (number and lines[number - 1].rstrip().endswith(":"))):
+                if quote := _this_request_quote(lines, number):
+                    found.append({"kind": "denial", "page": page, "quote": quote, "unit_id": unit_id,
+                                  "_order": (page or 0, ordinal, number, 0)})
             # A sentence left open on the previous line (a scan may wrap a phrase or its negation) is read with this
             # line: phrases may cross the break, and the negation check always reads the whole sentence prefix.
             context = prev + " " + line if prev else line
@@ -265,13 +298,6 @@ def _candidates(units):
             for kind, patterns in PHRASES.items():
                 for pattern in patterns:
                     hit = next((h for h in pattern.finditer(context) if h.end() > offset), None)
-                    if hit and pattern is _THIS_REQUEST_DENIAL:
-                        # A colon can introduce reported speech; an open line may continue with a condition.
-                        start = number - bool(prev)
-                        following = lines[number + 1].strip() if number + 1 < len(lines) else ""
-                        if (start > 0 and lines[start - 1].rstrip().endswith(":")
-                                or hit.end() == len(context) and re.match(_CONDITION, following, _I)):
-                            continue
                     if hit and not _quoted(context, hit.start()):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
                                       "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
