@@ -98,6 +98,36 @@ class Reading(Panel):
             for sentinel in (ASK_SENTINEL, QUOTE_SENTINEL, "evidence"):
                 self.assertNotIn(sentinel, blob)
 
+    def test_shared_reference_holds_only_its_own_requests(self):
+        other = ("alpha-pd", "REF-9", "led-9", WITHHELD)
+        first = ("caltrans", "REF-1", "req-1", WITHHELD)
+        for name, second in (("one row's ledger id is the other's public id", ("caltrans", "req-1", "led-2", WITHHELD)),
+                             ("two rows with one public id", ("caltrans", "REF-1", "led-2", WITHHELD))):
+            with self.subTest(name):
+                self.paths = write_run(self.live, [first, second, other])
+                reading = cf.read(self.live, RUN)
+                self.assertEqual(reading["state"], "ok")
+                sound = self.row(reading, "alpha-pd", "REF-9")
+                self.assertEqual((sound["state_source"], sound["route_source"], sound["item_needs"]["withheld"]),
+                                 ("ok", "ok", [1]))
+                held = [r for r in reading["requests"] if r["agency_key"] == "caltrans"]
+                self.assertEqual(len(held), len({first[1], second[1]}))
+                for row in held:
+                    self.assertEqual((row["display_state"], row["reason"], row["pattern"]),
+                                     ("unknown", followup_state.IDENTITY_HOLD, None))
+                    self.assertFalse(any(row["item_needs"].values()))
+                lines = cf.plain(reading, "caltrans", "REF-1")
+                self.assertIn(cf.FLAG_WORDS[followup_state.IDENTITY_HOLD], lines)
+                self.assertNotIn(cf.FLAG_WORDS["register_issues"], lines)
+                if len(held) > 1:  # "req-1" names both held rows, so neither is picked for it
+                    self.assertIsNone(cf.find(reading, "caltrans", "req-1"))
+                    self.assertFalse(cf.no_entry(reading, "caltrans", "req-1"))
+                dest = self.make_dest()
+                exported = json.loads((dest / "console-model" / "followup-reading.json").read_text())
+                self.assertEqual({k: v for k, v in exported.items() if k not in ("schema", "source_project_id")},
+                                 reading)
+                self.assertEqual(console_snapshot.SnapshotSource(self.pin(dest)).followup_reading(RUN), exported)
+
     def test_vague_answer_live_export_snapshot_preserves_other_requests(self):
         quote = "We deny this request under Gov. Code section 9999."
         reason = "vague_answer; cited denial not tied to items (machine reading, not a finding)"
