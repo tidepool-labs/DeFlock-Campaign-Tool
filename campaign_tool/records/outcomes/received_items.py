@@ -64,7 +64,8 @@ _THIS_REQUEST_DENIAL = re.compile(
     rf"(?!.*{_CONDITION})(?: in part)?(?: for [^:\"“”‘’]+)?", _I)
 _WE = re.compile(r"we\b", _I)
 _SALUTATION = re.compile(r"(?:dear\s+[^,:.!?]+|(?:hello|hi)(?:\s+[^,:.!?]+)?),", _I)
-_STATEMENT_END = re.compile(r"[.!?;]")
+# A bare period may belong to an abbreviation (including at a wrap). Only split before a clear new clause.
+_STATEMENT_END = re.compile(r"\?|[.!;](?=\s+(?:The|We|Our|Your|This|These|Those|It|They|Please)\s+\w)")
 PHRASES = {
     "response": [re.compile(p, _I) for p in (
         r"\bwe acknowledge receipt of your (?:(?:public )?records |cpra )?request\b",
@@ -245,27 +246,29 @@ def _mail_part(payload):
 
 
 def _this_request_quote(lines, start):
-    """Check through the first terminator (or paragraph end) before taking a cited span."""
-    statement = []
-    size = 0
-    end = start
+    """Check the complete opening statement before taking a contiguous, exact source span."""
+    span = ""
+    boundary = None
     for number in range(start, len(lines)):
         line = lines[number].strip()
         if not line:
             break
-        size += len(lines[number])
-        if size > MAX_LINE or line.startswith(">") or HISTORY.match(line):
+        if line.startswith(">") or HISTORY.match(line):
             return None
-        end = number
-        if terminator := _STATEMENT_END.search(line):
-            if terminator[0] == "?":
+        span += lines[number]
+        if boundary := _STATEMENT_END.search(span):
+            if boundary[0] == "?" or boundary.end() > MAX_LINE:
                 return None
-            statement.append(line[:terminator.start()].rstrip())
             break
-        statement.append(line)
-    if _THIS_REQUEST_DENIAL.fullmatch(" ".join(statement).rstrip()):
-        return "".join(lines[start:end + 1]).strip()
-    return None
+        if len(span) > MAX_LINE:
+            return None
+    statement = span[:boundary.start()] if boundary else span.rstrip().rstrip(".!;")
+    if not _THIS_REQUEST_DENIAL.fullmatch(" ".join(statement.split())):
+        return None
+    if boundary:
+        end = start + len(span[:boundary.end()].splitlines())
+        span = "".join(lines[start:end])
+    return span.strip()
 
 
 def _candidates(units):

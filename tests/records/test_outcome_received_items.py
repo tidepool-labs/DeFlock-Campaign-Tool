@@ -216,6 +216,10 @@ class ReceivedItemsTests(unittest.TestCase):
             "We deny this request for audit\nlogs only if the logs are exempt.",
             "We deny this request for audit\nlogs\nonly if the logs are exempt.",
             "We deny this request\n?",
+            "We deny this request for audit\nlogs under Gov. Code only if the logs are exempt.",
+            "We deny this request for audit\nlogs under Gov. Code?",
+            "We deny this request for audit logs under Gov.\nCode only if the logs are exempt.",
+            "We deny this request for audit logs under an admin.\nrule?",
             "> We deny this request.",
             '"We deny this request."',
             "An example is ‘we deny this request.’",
@@ -230,7 +234,8 @@ class ReceivedItemsTests(unittest.TestCase):
 
     def test_direct_denial_after_salutation_and_wrapped_citation(self):
         for quote in ("We deny this request for audit logs.",
-                      "We deny this request for\n  audit logs. The audit logs are withheld."):
+                      "We deny this request for\n  audit logs. The audit logs are withheld.",
+                      "We deny this request for audit logs under Gov.\n  Code section 123. The audit logs are withheld."):
             text = f"Dear requester,\n{quote}\nThe sharing policy is attached."
             for locator in ({"page": 3}, {"page": None, "part": "1.2"}):
                 with self.subTest(quote=quote, locator=locator):
