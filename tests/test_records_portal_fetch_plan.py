@@ -472,6 +472,92 @@ class PortalTests(unittest.TestCase):
                 w.queue.db.execute('UPDATE portal_attempts SET generation=generation-1, finished=NULL')
             check()  # Incomplete evidence must not clear a warning.
 
+    def test_idle_portal_proof_excludes_a_second_writer(self):
+        from contextlib import ExitStack
+        from campaign_tool.records.portal import download
+
+        self.enterContext(mock.patch.object(run_stages, 'iter_notices', return_value=[]))
+        self.enterContext(mock.patch.object(policy, 'load_approval', return_value=approval()))
+        for change in ('new_block', 'refresh', 'requeue'):
+            with self.subTest(change=change), world() as w:
+                args = run_stages.parser().parse_args(['portal', '--project', str(w.root),
+                                                       '--approval-file', 'synthetic'])
+                args.portal_download = True
+                for name in ('anchor', 'held', 'new'):
+                    w.fixture.routes['/documents/' + name] = {'status': 403, 'body': b''}
+                w.item('/documents/anchor')
+                key = w.item('/documents/held')
+                w.fetch()
+                cutoff = int(time.time()) - 60
+                with w.queue.db:
+                    w.queue.db.execute('UPDATE portal_attempts SET started=?,finished=?', (cutoff-3, cutoff-2))
+
+                def compete():
+                    if change == 'new_block':
+                        w.item('/documents/new')
+                        self.assertEqual(w.fetch()['blocked'], 1)
+                    elif change == 'refresh':
+                        source = digest_bytes(b'synthetic preserved mail message')
+                        w.queue.inventory(HOST, 'mail:' + source[:32], 'held', 'https://' + HOST + '/documents/new',
+                                          source, refresh=True, expected_generation=1)
+                    else:
+                        w.queue.requeue(key, expected_generation=1)
+
+                def idle(queue, args):
+                    self.assertIsNot(queue.db, w.queue.db)
+                    return run_download(queue, w.processing, apply=True, approval_loader=approval,
+                                        egress_loader=egress, transport=w.fixture.transport())
+
+                # Insert a real second writer precisely between the inventory and the attempt reads.
+                read = run_stages.fetch_blocked
+                races = []
+
+                def interleave(queue, items):
+                    try:
+                        compete()
+                    except policy.PortalError as exc:
+                        races.append(str(exc))
+                    else:
+                        races.append('committed')
+                    return read(queue, items)
+
+                with mock.patch.object(download, 'from_stage', side_effect=idle), \
+                        mock.patch.object(run_stages, 'fetch_blocked', side_effect=interleave):
+                    stage, rc = run_stages.stage_portal(args)
+                self.assertEqual(rc, 0)
+                self.assertLess(stage['portal_last_blocked_at'], cutoff)
+                self.assertEqual(races, ['queue_busy'], 'a competing commit invalidated the idle proof')
+
+                # If the other writer still holds the lock, do not certify a stale snapshot.
+                with ExitStack() as writer:
+                    def busy(queue, args):
+                        result = idle(queue, args)
+                        writer.enter_context(w.queue.lock())
+                        return result
+
+                    with mock.patch.object(download, 'from_stage', side_effect=busy):
+                        stage, rc = run_stages.stage_portal(args)
+                    self.assertEqual((rc, stage['status'], stage['error_code']), (1, 'fail', 'PORTAL_INTAKE_FAILED'))
+                    self.assertNotIn('portal_last_blocked_at', stage)
+
+                # A writer finishing just before the snapshot must instead be visible in it.
+                def before_snapshot(queue, args):
+                    result = idle(queue, args)
+                    compete()
+                    return result
+
+                with mock.patch.object(download, 'from_stage', side_effect=before_snapshot):
+                    stage, rc = run_stages.stage_portal(args)
+                self.assertEqual((rc, stage['status'], stage['error_code']), (0, 'warn', 'PORTAL_FETCH_BLOCKED'))
+                if change == 'new_block':
+                    self.assertEqual(stage['counts']['failed'], 3)
+                    self.assertGreater(stage['portal_last_blocked_at'], cutoff)
+                else:
+                    self.assertEqual(w.item_state(key)['generation'], 2)
+                    self.assertEqual(stage['counts']['failed'], 1)
+                    self.assertIn(dict(code='PORTAL_DOWNLOAD_PENDING', severity='info', count=1), stage['needs_g'])
+                    self.assertNotIn('portal_last_blocked_at', stage)
+
     def test_12_429_and_all_5xx_backoff_exhaustion(self):
         for status in (429,500,501,502,503,504,599):
             with self.subTest(status=status), world() as w:

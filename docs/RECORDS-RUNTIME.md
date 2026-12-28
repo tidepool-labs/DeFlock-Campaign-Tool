@@ -99,7 +99,8 @@ action and `portal-held` coverage. The run makes no claim that it downloaded tho
 The count must exactly match the target's `accepted-gaps.json`. Every block needs a completed attempt for
 the current link generation before the file's modification time, which must precede the run. Recheck the
 holds before replacing that file. A fresh block even at the same count, a 404, missing evidence, or another
-portal issue keeps the warning. The stage passes only the latest block time to the host for this check.
+portal issue keeps the warning. The stage holds the queue writer lock while reading the final inventory
+and its attempt evidence together. It passes only the latest block time to the host for this check.
 
 ## Pipeline health watch
 

@@ -762,7 +762,6 @@ def stage_portal(args):
         return result("fail", {"input": len(notices), "skipped": len(notices), "failed": errors}, code,
                       needs_g=needs((code, "blocking", 1))), 1
     queue = None
-    preserve_pending = 0
     try:
         queue = Queue(str(portal))
         totals = {"enrolled": 0, "refused": 0, "skipped": 0}
@@ -771,22 +770,30 @@ def stage_portal(args):
             for key in totals:
                 totals[key] += outcome[key]
         dry = fetch_queue(queue, apply=False, approval_loader=loader)
-        if getattr(args,'portal_download',False):
-            # Separate explicit opt-in; the default remains the existing dry run.
-            from .portal.download import from_stage
-            downloaded = from_stage(queue,args)
-            preserve_pending = downloaded.get('preserve_pending',0)
-            dry = fetch_queue(queue, apply=False)
-            dry['download'] = downloaded
-        refused_hosts = queue.db.execute("SELECT COUNT(DISTINCT host) FROM portal_refusals").fetchone()[0]
-        blocked, http_404, latest_block = fetch_blocked(queue, dry.get("items", []))
+        if not getattr(args, 'portal_download', False):
+            return _portal_report(queue, dry, totals, errors)
+        from .portal.download import from_stage
+        downloaded = from_stage(queue, args)
+        # Apply releases the queue lock. Take a fresh inventory and bind its attempts
+        # under the same writer lock until the idle-pass decision is complete.
+        with queue.lock():
+            current = fetch_queue(queue, apply=False)
+            current['download'] = downloaded
+            return _portal_report(queue, current, totals, errors)
     except (PortalError, OSError, ValueError, sqlite3.Error):
         return result("fail", {"input": len(notices), "failed": 1}, "PORTAL_INTAKE_FAILED"), 1
     finally:
         if queue is not None:
             queue.close()
-    pending = sum(1 for item in dry.get("items", []) if item.get("state") not in ("received", "blocked"))
-    applying = getattr(args,'portal_download',False)
+
+
+def _portal_report(queue, dry, totals, errors):
+    applying = 'download' in dry
+    downloaded = dry.get('download', {})
+    preserve_pending = downloaded.get('preserve_pending', 0)
+    refused_hosts = dry["refused_hosts"]
+    blocked, http_404, latest_block = fetch_blocked(queue, dry["items"])
+    pending = sum(1 for item in dry["items"] if item.get("state") not in ("received", "blocked"))
     delivery_pending = dry.get('ledger_pending',0) if applying else 0
 
     counts = {"input": totals["enrolled"] + totals["refused"] + totals["skipped"],
@@ -800,7 +807,7 @@ def stage_portal(args):
                   ("PORTAL_LEDGER_PENDING", "action", delivery_pending),
                   ("PORTAL_PRESERVE_PENDING", "action", preserve_pending))
     if applying:
-        counts['output'] = dry.get('download',{}).get('ledger_delivered',0)
+        counts['output'] = downloaded.get('ledger_delivered',0)
     if delivery_pending:
         return result('warn',counts,'PORTAL_LEDGER_PENDING',needs_g=items),0
     if blocked:
