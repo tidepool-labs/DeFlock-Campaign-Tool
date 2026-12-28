@@ -154,6 +154,17 @@ class MailSeenTests(unittest.TestCase):
         code, report = self.run_cli(server, "mark", "--apply")
         self.assertEqual((code, report["flagged"], report["failed"], server.unread["INBOX"]), (0, [41, 42], [], {43}))
 
+    def test_an_export_that_changes_during_the_write_is_marked_unread_again(self):
+        self.receipt(43)
+        self.filed({43: ["example-pd"]})
+        receipt = self.export / "receipts" / (hashlib.sha256(b"INBOX 900 43").hexdigest() + ".json")
+        attachment = self.export / json.loads(receipt.read_text())["attachments"][0]["path"]
+        server = FakeIMAP({41, 42, 43})
+        server.during_store = attachment.unlink  # after the last check, before the server takes the flag
+        code, report = self.run_cli(server, "mark", "--apply")
+        self.assertEqual((code, report["flagged"], report["failed"], server.unread["INBOX"]), (0, [41, 42], [], {43}))
+        self.assertEqual(json.loads(self.lists()[0].read_text())["flagged"], [41, 42])
+
     def test_a_filed_message_is_flagged_listed_and_undone_like_any_other(self):
         self.receipt(43)
         self.receipt(44)

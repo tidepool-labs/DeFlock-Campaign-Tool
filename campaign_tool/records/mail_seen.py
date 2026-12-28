@@ -282,6 +282,15 @@ def _mark(project, config, apply, *, run_id="backfill", list_id=None, after_back
                 folder.atomic(path, entry)  # before it is sent, so a write that is cut off is known and can be undone
                 if not _store(client, batch, "+FLAGS.SILENT"):
                     break  # refused, not cut off: what is still unread below was not marked and may be tried again
+            # The evidence writers take no lock of ours, so a mark stands only if it still holds after the write.
+            still = set()  # unreadable now: give every mark back
+            try:
+                still = _processed(project, account)[2]
+            finally:
+                gone = [uid for uid in entry["flagged"] if (validity, uid) not in still]
+                for batch in _batches(gone):
+                    _need(_store(client, batch, "-FLAGS.SILENT"), "imap_store_failed")
+                dropped.update(gone)
             unread = _unread(client)
         entry.update(confirmed=True, flagged=[uid for uid in entry["flagged"] if uid not in unread],
                      failed=[uid for uid in targets if uid in unread and uid not in dropped])
