@@ -196,6 +196,7 @@ def ocr_evidence_present(receipt):
 
 
 def code_identity():
+    from . import original_store  # decides which unsaved members acceptance allows
     from .intake import mail_wire, native_msg, native_receipt, rfc822_inventory, wire_rfc822
     return {name: enrollment.sha(Path(module.__file__).read_bytes())
             for name, module in (("enrollment", enrollment), ("routes", routes),
@@ -204,7 +205,7 @@ def code_identity():
                                  ("workbook_policy", workbook_policy), ("workbook_rows", workbook_rows),
                                  ("intake", folder), ("mail_wire", mail_wire), ("native_msg", native_msg),
                                  ("native_receipt", native_receipt), ("rfc822_inventory", rfc822_inventory),
-                                 ("wire_rfc822", wire_rfc822))} | {
+                                 ("wire_rfc822", wire_rfc822), ("original_store", original_store))} | {
         "validator": enrollment.sha(Path(__file__).read_bytes())}
 
 
