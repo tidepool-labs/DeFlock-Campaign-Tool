@@ -36,20 +36,20 @@ def _whole_quote(source, pages):
     for page, text in pages:
         if type(page) is not int or page < 1 or not isinstance(text, str):
             continue
-        before = ""
+        # Prose and blank lines do not end an item section on the page.
+        in_item_section = False
         for line in text.splitlines():
-            if not line.strip():
-                continue
+            if _HEADING.match(line):
+                in_item_section = True
             for sentence in response_items.sentences(line):
                 if not (response_items._hit(_DENIAL_CUE, sentence) and followup_route.has_numbered_citation(sentence)):
                     continue
                 # Check each occurrence before deduplicating: a repeated sentence can belong to an item.
-                if (_HEADING.match(before) or followup_route.explicit_item_reference(line)
+                if (in_item_section or followup_route.explicit_item_reference(line)
                         or followup_route.explicit_item_reference(sentence)):
                     return None, None  # item-level reply: keeps the existing denial routing
                 if len(sentence) < 400:
                     found[(page, sentence)] = None
-            before = line
     if len(found) > 1:
         return None, "multiple candidate quotes; manual"
     if not found:

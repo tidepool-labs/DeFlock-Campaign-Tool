@@ -82,12 +82,19 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(row["agency_words"], {"quote": sentence, "page": 2, "doc_sha256": "b" * 64})
         self.assertEqual(row["agency_citation"], {"text": [sentence], "label": dl.CITATION})
         self.assertEqual(row["id"], legacy[0]["id"])  # enrichment never changes the row identity
+        item_intro = "Item 2 — Policy\n\nAdditional explanation.\n"
+        for pages in ([(2, sentence + "\n" + item_intro)], [(1, item_intro), (2, sentence)]):
+            with self.subTest(pages=pages):
+                control, = dl.entries(states, doc, [], page_text={"i1": pages})
+                self.assertEqual(control["agency_words"], row["agency_words"])
         for label, pages, note in (("no page text", [], None), ("page zero", [(0, sentence)], None),
                                    ("uncited", [(1, "We deny this request.")], None),
                                    ("item reference", [(1, "Item 2 is withheld under Gov. Code section 9999.")], None),
                                    ("numbered heading", [(1, "2.\n" + sentence)], None),
                                    ("repeated under item last", [(1, f"{sentence}\nItem 2 — Policy\n\n{sentence}")], None),
                                    ("repeated under item first", [(1, f"Item 2 — Policy\n\n{sentence}\n{sentence}")], None),
+                                   ("item explanation last", [(1, f"{sentence}\n{item_intro}{sentence}")], None),
+                                   ("item explanation first", [(1, f"{item_intro}{sentence}\nWhole response\n{sentence}")], None),
                                    ("two quotes", [(1, sentence), (2, "Also denied under \u00a7 7923.600.")],
                                     "multiple candidate quotes; manual")):
             with self.subTest(label):
