@@ -65,7 +65,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from campaign_tool.records import run_orchestrator, schedule as records_schedule  # noqa: E402
-from campaign_tool.records.portal.policy import FETCH_MIN_TOTAL_BYTES  # noqa: E402
+from campaign_tool.records.portal.policy import FETCH_MIN_TOTAL_BYTES, MAX_DOCUMENT_BYTES  # noqa: E402
 
 TEMPLATES = (("run-records.sh.in", "run-records.sh", 0o700),
              ("records-run.service.in", "records-run.service", 0o600),
@@ -144,7 +144,7 @@ INTEGERS = {"RUN_UID", "DOCKER_WAIT_ATTEMPTS", "DOCKER_WAIT_DELAY", "DOCKER_WAIT
             "MIN_FREE_BYTES"}
 # PORTAL-ARGV-1: the portal engine's own bounds (portal/engine.py Limits, portal/policy.py
 # fetch_settings), checked here so a bad cap is a render refusal and not a run-time refusal.
-PORTAL_BOUNDS = {"PORTAL_MAX_ITEMS": (1, 1000), "PORTAL_MAX_BYTES": (1, 100 * 1024 ** 2),
+PORTAL_BOUNDS = {"PORTAL_MAX_ITEMS": (1, 1000), "PORTAL_MAX_BYTES": (1, MAX_DOCUMENT_BYTES),
                  "PORTAL_TOTAL_BYTES": (FETCH_MIN_TOTAL_BYTES, 1024 ** 3), "PORTAL_REQUEST_TIMEOUT": (1, 120)}
 # Free-space preflight (Fable audit F4(a)): bytes that must be available on
 # the RUNTIME_DIR filesystem before a run starts. The floor refuses values

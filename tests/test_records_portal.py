@@ -390,6 +390,17 @@ class PortalTests(unittest.TestCase):
                 self.assertEqual(self.reason(),"size_limit")
                 self.assertEqual(self.queue.status()["versions"],0)
 
+    def test_document_ceiling_is_inclusive_and_default_stays_small(self):
+        # The CLI delegates to Limits: increasing the max must neither raise
+        # the default nor let an operator configure an unbounded body.
+        cap = 256 * 1024**2
+        self.assertEqual(Limits().max_bytes, 25 * 1024**2)
+        self.run_fetch(FakeTransport(response(headers={'Content-Length': str(cap + 1)})),
+                       limits=Limits(max_bytes=cap))
+        self.assertEqual(self.reason(), 'size_limit')
+        with self.assertRaisesRegex(ValueError, '^invalid_limit$'):
+            Limits(max_bytes=cap + 1, max_total_bytes=cap + 1)
+
     def test_length_mismatch(self):
         self.run_fetch(FakeTransport(response(headers={"Content-Length":"1"})))
         self.assertEqual(self.reason(),"length_mismatch")

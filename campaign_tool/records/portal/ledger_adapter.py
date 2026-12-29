@@ -7,7 +7,7 @@ import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from .policy import PortalError, safe_ancestors, strict_json
+from .policy import MAX_DOCUMENT_BYTES, PortalError, safe_ancestors, strict_json
 from .store import check_hash, digest_bytes, sync_dir
 
 ADAPTER_VERSION = "portal-wp1-pending-1"
@@ -76,7 +76,7 @@ class WP1LedgerAdapter:
             raise PortalError("portal_receipt_shape")
         for name in ("id","item","sha256"):
             check_hash(receipt[name])
-        if type(receipt["byte_count"]) is not int or not 0<receipt["byte_count"]<=100*1024*1024 or type(receipt["attempt"]) is not int:
+        if type(receipt["byte_count"]) is not int or not 0<receipt["byte_count"]<=MAX_DOCUMENT_BYTES or type(receipt["attempt"]) is not int:
             raise PortalError("portal_receipt_shape")
         if receipt["previous_sha256"] is not None:
             check_hash(receipt["previous_sha256"])

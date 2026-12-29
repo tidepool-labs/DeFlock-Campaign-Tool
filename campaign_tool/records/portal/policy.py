@@ -16,6 +16,7 @@ class PortalError(Exception):
 
 
 FETCH_MIN_TOTAL_BYTES = 25 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 256 * 1024 * 1024
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,5 @@
 """HTTPS protocol fixtures only: socket and DNS operations are forbidden."""
 import io
-import ssl
 import unittest
 from datetime import timedelta
 from unittest.mock import patch
@@ -103,6 +102,49 @@ class HTTPSTests(unittest.TestCase):
         with self.assertRaisesRegex(PortalError,'size_limit'):list(result.chunks)
         self.assertTrue(self.sock.closed)
 
+    def test_large_body_is_streamed_and_one_byte_over_is_refused(self):
+        # A raised engine cap must not leave the HTTPS adapter at 100 MiB or
+        # let a response without Content-Length bypass the new ceiling.
+        cap = 256 * 1024**2
+        accepted = 200 * 1024**2
+
+        class GeneratedSocket(SocketFixture):
+            remaining = 0
+            block = bytes(65536)
+
+            def recv_into(self, buffer):
+                count = super().recv_into(buffer)
+                if count:
+                    return count
+                count = min(len(buffer), self.remaining)
+                buffer[:count] = self.block[:count]
+                self.remaining -= count
+                return count
+
+        for size, declared in ((accepted, True), (cap, False), (cap + 1, True), (cap + 1, False)):
+            with self.subTest(size=size, declared=declared):
+                headers = f'Content-Length: {size}\r\n'.encode() if declared else b''
+                self.sock = GeneratedSocket(b'HTTP/1.1 200 OK\r\n' + headers + b'\r\n')
+                self.sock.remaining = size
+                transport = self.transport(max_bytes=cap)
+                if size > cap and declared:
+                    with self.assertRaisesRegex(PortalError, '^size_limit$'):
+                        transport.open(URL, timeout=10)
+                    self.assertEqual(self.sock.remaining, size)
+                else:
+                    result = transport.open(URL, timeout=10)
+                    count = 0
+                    try:
+                        for chunk in result.chunks:
+                            self.assertLessEqual(len(chunk), 65536)
+                            count += len(chunk)
+                    except PortalError as error:
+                        self.assertEqual((size, str(error)), (cap + 1, 'size_limit'))
+                    else:
+                        self.assertLessEqual(size, cap)
+                    self.assertEqual(count, min(size, cap))
+                self.assertTrue(self.sock.closed)
+
     def test_ambiguous_length_and_chunking_rejected(self):
         for headers in (b'Content-Length: 1\r\nContent-Length: 2\r\n',b'Content-Length: 1\r\nTransfer-Encoding: chunked\r\n'):
             self.sock=SocketFixture(b'HTTP/1.1 200 OK\r\n'+headers+b'\r\nx')
@@ -148,7 +190,7 @@ class HTTPSTests(unittest.TestCase):
 
 class EgressNestingTests(unittest.TestCase):
     def test_deep_egress_policy_refuses_before_dns_or_connect(self):
-        import os,tempfile
+        import tempfile
         from pathlib import Path
         from tests.test_records_portal import DEEP_ARRAY,as_root_patches
         resolutions=[]
