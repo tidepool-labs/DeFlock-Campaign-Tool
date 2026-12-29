@@ -394,6 +394,19 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(result['error_code'],'PORTAL_HTTP_404')
             self.assertIn({'code':'PORTAL_HTTP_404','severity':'action','count':1},result['needs_g'])
 
+    def test_11b_size_refusal_at_the_headers_keeps_the_status(self):
+        # A declared length over the cap is refused before the body; the answer still has to be on record.
+        for status,expected in ((200,(1,0,False)),(404,(1,1,True))):
+            with self.subTest(status=status), world() as w:
+                w.fixture.routes['/documents/big']={'status':status,'body':BODY*5}
+                key=w.item('/documents/big')
+                w.fetch(limits=engine.Limits(max_bytes=len(BODY)))
+                self.assertEqual(w.item_state(key)['reason'],'size_limit')
+                evidence=json.loads(w.queue.db.execute('SELECT evidence_json FROM portal_attempts').fetchone()[0])
+                self.assertEqual(evidence[-1]['http_status'],status)
+                blocked,http_404,latest=run_stages.fetch_blocked(w.queue,w.queue.status()['items'])
+                self.assertEqual((blocked,http_404,latest is None),expected)
+
     def test_idle_accepted_blocks_are_still_held_but_not_fresh_failures(self):
         from campaign_tool.records import pipeline_health, run_coverage
         from campaign_tool.records.portal import download
