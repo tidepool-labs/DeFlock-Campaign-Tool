@@ -83,11 +83,25 @@ def _law_package():
             "revision": package.get("revision")}
 
 
+def sent_without_release(item):
+    """An explicit Sent filing is not agency evidence without independent release provenance."""
+    filing = item.get("filing")
+    if not isinstance(filing, dict) or filing.get("kind") != "sent":
+        return False
+    if item.get("message_link_held"):
+        return True
+    return item.get("release_acquired") is not True and not (
+        item.get("public_release") is True
+        and "public_release_agency_conflict" not in (item.get("diagnostics") or ()))
+
+
 def _analysis_input(item):
     """A records item, or (AGE-743) an unclassified `other` item that arrived as an agency release (portal download or
     verified document drop, never mail only) and is filed under a named request, or (AGE-6573) an `other` item with a
     verified public-release declaration, even when the same bytes also arrived by mail: the verified declaration is
     the release provenance, and release_acquired stays the plain occurrence fact. Letters keep their own kinds."""
+    if sent_without_release(item):
+        return False
     if item.get("kind") == "records":
         return True
     if item.get("kind") != "other":

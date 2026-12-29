@@ -145,6 +145,56 @@ class RatingTests(unittest.TestCase):
 
 
 class JoinTests(unittest.TestCase):
+    def test_sent_filing_needs_independent_release_provenance(self):
+        stamp = "2030-01-12T12:00:00Z"
+        day = "2030-01-27"
+        reg = register("Audit logs") | {"as_of": day}
+        sent = item(H1, release_acquired=False, filing={"kind": "sent", "basis": "placed_sent", "at": stamp,
+                                                      "agency_id": "a", "request_id": "r", "draft_id": "d",
+                                                      "revision": 1})
+        incoming = item(H2, filing={"kind": "records", "basis": "existing"})
+        pages = {H1: [(1, "Audit logs are attached. Sent copy canary.")], H2: [(2, "Audit logs attached.")]}
+        cases = (
+            ([incoming], [H2], 0),
+            ([sent], [], 0),
+            ([sent, incoming], [H2], 0),
+            ([incoming, sent], [H2], 0),
+            ([dict(sent, release_acquired=True)], [H1], 0),
+            ([dict(sent, public_release=True)], [H1], 0),
+            ([dict(sent, public_release=True, kind="other")], [], 0),
+            ([dict(sent, public_release=True, request_id=None)], [], 1),
+            ([dict(sent, request_id=None), dict(incoming, request_id=None)], [], 1),
+            ([dict(sent, release_acquired="pending", public_release="true")], [], 0),
+            ([dict(sent, public_release=True, message_link_held=True)], [], 0),
+            ([dict(sent, public_release=True, diagnostics=["public_release_agency_conflict"])], [], 0),
+        )
+        for index, (items, expected, unlinked) in enumerate(cases):
+            with self.subTest(case=index):
+                report = rs.analyse(reg, {"items": items}, pages, run_id="t")
+                self.assertEqual([i for row in report["requests"] for i in row["responses"]], expected)
+                self.assertEqual(report["unlinked_items"], unlinked)
+                self.assertTrue(report["review_required"])
+                if not expected:
+                    self.assertEqual(report["requests"], [])
+                    self.assertFalse(any(report["counts"].values()))
+                else:
+                    ask, = report["requests"][0]["asks"]
+                    self.assertEqual(ask["rating"], "answered")
+                    self.assertEqual([e["item_id"] for e in ask["evidence"]], expected)
+                if H1 not in expected:
+                    self.assertNotIn("Sent copy canary", json.dumps(report))
+
+        history, = timeline.build_timeline(reg, {"items": [sent]}, [], [], [], run_id="t")["requests"]
+        state = followup_state.classify(history | {"asked": reg["requests"][0]["asked"]}, None, day)
+        self.assertEqual((state["item_needs"]["produced"], state["open_items"]), ([], [1]))
+        self.assertIn("items_not_rated", state["flags"])
+
+    def test_sent_only_pages_are_not_loaded(self):
+        sent = item(H1, filing={"kind": "sent"})
+        with patch.object(rs._ri, "_current_units", return_value=([{"page": 2, "text": "Incoming"}], [], None)) as read:
+            self.assertEqual(rs._page_text(None, None, {"items": [sent, item(H2)]}), {H2: [(2, "Incoming")]})
+        read.assert_called_once_with(None, None, H2)
+
     def test_ongoing_search_stays_open_when_another_item_is_attached(self):
         day = "2030-01-27"
         reg = register("1. Audit logs\n2. Sharing policy") | {"as_of": day}

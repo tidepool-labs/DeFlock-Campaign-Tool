@@ -90,6 +90,31 @@ class AnalysisReadyTests(unittest.TestCase):
         self.assertEqual(ar.write_run_analysis_ready(self.project, "r1")["agencies"], [])
         self.assertEqual(json.loads((directory / "analysis-ready.json").read_text())["agencies"], [])
 
+    def test_sent_filing_needs_independent_release_provenance(self):
+        sent = dict(self.item(1), filing={"kind": "sent", "basis": "placed_sent"}, release_acquired=False)
+        incoming = self.item(2)
+        cases = (
+            ([incoming], [h(2)]),
+            ([sent], []),
+            ([sent, incoming], [h(2)]),
+            ([incoming, sent], [h(2)]),
+            ([dict(sent, release_acquired=True)], [h(1)]),
+            ([dict(sent, kind="other", public_release=True)], [h(1)]),
+            ([dict(sent, kind="denial", public_release=True)], []),
+            ([dict(sent, agency_id=None, public_release=True)], []),
+            ([dict(sent, release_acquired="pending", public_release="true")], []),
+            ([dict(sent, public_release=True, message_link_held=True)], []),
+            ([dict(sent, public_release=True, diagnostics=["public_release_agency_conflict"])], []),
+        )
+        for index, (items, expected) in enumerate(cases):
+            with self.subTest(case=index):
+                report = ar.build("r1", {"items": items}, {}, {}, {})
+                self.assertEqual([r["sha256"] for e in report["agencies"] for r in e["records"]], expected)
+                self.assertEqual([r["finding_id"] for e in report["agencies"] for r in e["comparison_rows"]],
+                                 [h(100 + int(digest, 16)) for digest in expected])
+                self.assertTrue(report["review_required"])
+                self.assertNotIn(CANARY, json.dumps(report))
+
     def test_released_unclassified_item_filed_under_a_request_is_an_analysis_input(self):
         # AGE-743: a permit PDF saved from an agency release has no cover-letter phrase, so it stays kind `other`;
         # with release provenance and a named request it is analysed like a records item. Nothing else moves.
