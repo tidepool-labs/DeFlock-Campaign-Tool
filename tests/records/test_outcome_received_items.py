@@ -100,7 +100,7 @@ class DirectSearchUpdateTests(unittest.TestCase):
                                  ("other", {"page": None, "quote": None}, [], []))
 
     def test_search_quote_spans_units_but_releases_after_closing(self):
-        for opening in ("The previous reply said “", "The previous reply stated:\n“", "The previous reply stated: “"):
+        for opening in ("The previous reply “", "The previous reply:\n“", "The previous reply: “"):
             with self.subTest(opening=opening):
                 units = [(3, 1, "p3", opening + "\nAn earlier note.\n\n"), (4, 2, "p4", SEARCH_UPDATE + "\n”")]
                 self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
@@ -120,7 +120,8 @@ class DirectSearchUpdateTests(unittest.TestCase):
             ('A colleague wrote this message.', 'A colleague sent this message.'),
             ('This responds to your request.\nThe vendor wrote:', 'This responds to your request:'),
             ('According to the vendor,\n\n', 'Further to your previous request,\n\n'),
-            ('The requester wrote:\nAn earlier note.', 'The requester wrote:\n“An earlier note.”'),
+            ('A colleague said “Hello.”', 'A colleague sent “Hello.”'),
+            ('The previous reply: An earlier note.', 'The previous reply: “An earlier note.”'),
             ('A colleague said\n\n', 'City Records Office\n\n'),
             ('You said:\n\n', 'Records update:\n\n'),
             ('The vendor\ntold us this today:', 'The vendor\nsent us this today:'),
@@ -135,16 +136,16 @@ class DirectSearchUpdateTests(unittest.TestCase):
             ('The previous\nreply: An earlier note.', 'The previous\nrequest: an earlier note.'),
             ('A colleague reported an unrelated matter.', 'A colleague raised an unrelated matter.'),
             ('A colleague reported the following update.', 'A colleague raised an unrelated matter.'),
-            ('The previous reply stated:\nAn earlier note.', 'The previous reply stated:\n“An earlier note.”'),
-            ('The previous reply stated:\nAn earlier note.\n“Quoted detail.”',
-             'The previous reply stated:\n“We can not confirm”'),
+            ('The previous reply stated: “An earlier note.”', 'The previous reply: “An earlier note.”'),
+            ('The previous reply:\nAn earlier note.\n“Quoted detail.”',
+             'The previous reply:\n“We can not confirm”'),
             ('Begin forwarded message:\nThe enclosure is 12" wide.', 'The enclosure is 12" wide.'),
             ('Labelled "2026', 'Labelled "2026".'),
             ('We cannot say whether', 'We could not locate the index.'),
             ('We cannot confirm whether “the earlier note is accurate”',
-             'The previous reply stated: “We do not know if” Here is our update:'),
-            ('The previous reply stated: “An earlier note.” We cannot say whether',
-             'We did not say this: “An earlier note.” Here is the update'),
+             'The previous reply: “We do not know if” Here is our update:'),
+            ('The previous reply: “An earlier note.” We cannot say whether',
+             'We did not send this: “An earlier note.” Here is the update'),
             ('The previous reply stated: “An earlier note.” We do not know if',
              'No prior response: “An earlier note.” Here is the update'),
         ):
