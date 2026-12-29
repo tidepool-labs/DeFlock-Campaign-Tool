@@ -36,13 +36,14 @@ class DirectSearchUpdateTests(unittest.TestCase):
         request = {"agency_key": "a1", "ledger_request_id": "r1", "request_id": "FB-17",
                    "asked": "1. Audit logs\n2. Sharing policy"}
         ack = "We have received your request."
-        for prefix in ("", ack + "\n"):
+        for prefix in ("", ack + "\n", ack + " "):
             for sep in (" ", "\n"):
-                with self.subTest(acknowledged=bool(prefix), separator=repr(sep)):
+                with self.subTest(prefix=repr(prefix), separator=repr(sep)):
                     text = prefix + SEARCH_UPDATE + sep + POLICY_DELIVERY
-                    kind, basis, _, diagnostics = ri.classify([(4, 1, "p4", text)])
-                    self.assertEqual((kind, basis, diagnostics),
-                                     ("response", {"page": 4, "quote": ack if prefix else SEARCH_UPDATE}, []))
+                    kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])
+                    quote = text.splitlines()[0] if prefix else SEARCH_UPDATE
+                    self.assertEqual((kind, basis, diagnostics), ("response", {"page": 4, "quote": quote}, []))
+                    self.assertEqual(candidates[-1]["quote"], SEARCH_UPDATE)
                     item = {"item_id": "a" * 64, "agency_id": "a1", "request_id": "r1",
                             "kind": kind, "kind_basis": basis}
                     report = rs.analyse({"requests": [request]}, {"items": [item]},
@@ -82,6 +83,14 @@ class DirectSearchUpdateTests(unittest.TestCase):
             f"The previous reply stated: “An earlier question?” We cannot say whether\n{SEARCH_UPDATE}",
             f"The previous reply stated:\n“An earlier note.\nIt ended here.” We do not know if\n{SEARCH_UPDATE}",
             f"We cannot confirm whether “the earlier note is accurate”\n{SEARCH_UPDATE}",
+            f"Please do not treat this as an update.\nThe list is attached.\n{SEARCH_UPDATE}",
+            f"It may be premature to conclude. The list is attached. {SEARCH_UPDATE}",
+            f"A colleague reported the following update.\n{SEARCH_UPDATE}",
+            f"The question was as follows. {SEARCH_UPDATE}",
+            f"Attached below\n{SEARCH_UPDATE}",
+            f"Refer to the example, e.g. {SEARCH_UPDATE}",
+            f"\"An earlier note.\n\n{SEARCH_UPDATE}\n\"",
+            f"The following is an excerpt.\n\n«An earlier note.\n\n{SEARCH_UPDATE}\n»",
             SEARCH_UPDATE.removesuffix(".") + "?",
         )
         for text in cases:
@@ -89,23 +98,30 @@ class DirectSearchUpdateTests(unittest.TestCase):
                 self.assertEqual(ri.classify([(4, 1, "p4", text + "\n" + POLICY_DELIVERY)]),
                                  ("other", {"page": None, "quote": None}, [], []))
 
-    def test_search_quote_state_spans_units_and_leaves_later_direct_text_visible(self):
+    def test_search_history_across_units_fails_closed(self):
         for opening in ("The previous reply said “", "The previous reply stated:\n“", "The previous reply stated: “"):
             with self.subTest(opening=opening):
                 units = [(3, 1, "p3", opening + "\nAn earlier note.\n\n"), (4, 2, "p4", SEARCH_UPDATE + "\n”")]
                 self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
+                # A closed quote does not establish an unambiguous current section in extracted text.
                 units.append((5, 3, "p5", SEARCH_UPDATE))
-                kind, basis, candidates, diagnostics = ri.classify(units)
-                self.assertEqual((kind, basis, diagnostics), ("response", {"page": 5, "quote": SEARCH_UPDATE}, []))
-                self.assertEqual([c["page"] for c in candidates], [5])
+                self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
 
-    def test_current_attribution_and_measurement_do_not_hide_a_direct_update(self):
+    def test_ambiguous_prefixes_stay_at_baseline_even_with_a_genuine_update(self):
         for intro in ('The department stated:', 'The enclosure is 12" wide.', 'Labelled "2026".',
                       'The previous reply stated:\n“An earlier note.”\n',
                       'The previous reply stated:\n“We can not confirm”',
                       'The previous reply stated: “We do not know if” Here is our update:'):
             with self.subTest(intro=intro):
                 text = "\n".join((intro, SEARCH_UPDATE, POLICY_DELIVERY))
+                self.assertEqual(ri.classify([(4, 1, "p4", text)]),
+                                 ("other", {"page": None, "quote": None}, [], []))
+
+    def test_search_update_after_a_plain_sentence_or_at_a_new_paragraph(self):
+        for prefix in ("The index is attached. ", "The index is attached.\n",
+                       "Enclosure index\n\n", "We may need more time.\n\n"):
+            with self.subTest(prefix=prefix):
+                text = prefix + SEARCH_UPDATE + "\n" + POLICY_DELIVERY
                 kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])
                 self.assertEqual((kind, basis, diagnostics), ("response", {"page": 4, "quote": SEARCH_UPDATE}, []))
                 self.assertEqual([c["quote"] for c in candidates], [SEARCH_UPDATE])
@@ -122,6 +138,13 @@ class DirectSearchUpdateTests(unittest.TestCase):
         kind, basis, _, diagnostics = ri.classify([(4, 1, "p4", text)])
         self.assertEqual((kind, basis, diagnostics),
                          ("other", {"page": None, "quote": None}, ["mixed_kind_candidates"]))
+
+    def test_ambiguous_search_does_not_disable_existing_receipt_cue(self):
+        ack = "We have received your request."
+        text = f'The earlier reply stated: “An earlier note.\n{SEARCH_UPDATE}\n”\n\n{ack}'
+        kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])
+        self.assertEqual((kind, basis, diagnostics), ("response", {"page": 4, "quote": ack}, []))
+        self.assertEqual([c["quote"] for c in candidates], [ack])
 
 
 class ReceivedItemsTests(unittest.TestCase):

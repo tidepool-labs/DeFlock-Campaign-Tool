@@ -82,17 +82,22 @@ PHRASES = {
         r"\bthe responsive records are (?:enclosed|attached)\b")],
 }
 # A direct, affirmative search update is a response, not evidence of delivery.
-# Match from the start of the line and cite only this sentence, not a following delivery.
-SEARCH_UPDATE = re.compile(r"^our search for responsive records"
+SEARCH_UPDATE = re.compile(r"(?<!\S)our search for responsive records"
                            r"(?: (?:about|concerning|for|regarding) (?P<topic>[\w -]{1,160}?))?"
                            r" (?:is ongoing|continues)(?:\.(?=\s|$)|$)", _I)
-# Do not read past another predicate or qualifier as though it were part of the topic.
-SEARCH_QUALIFIER = re.compile(r"\b(?:is|are|was|were|continues?|may|might|could|would|will|if|unless|not|but)\b", _I)
-SEARCH_PRIOR_INTRO = re.compile(r"\b(?:previous|prior|earlier|original|forwarded) "
-                                r"(?:reply|response|message|email|letter)"
-                                r"(?:,?\s+(?:we |they )?(?:said|stated|wrote|reads?|follows))?:", _I)
-SEARCH_QUOTE_CLOSE = {'"': '"', '“': '”', '‘': '’'}
-SEARCH_QUOTE_MARK = re.compile(r'["“”‘]|’(?!\w)')
+# Prefer unambiguous prose endings over headings, ellipses, initials and short abbreviations.
+SEARCH_FINISHED = re.compile(r"(?<![\w.])[a-z]{4,}[.!]\Z")
+SEARCH_ATTRIBUTED = re.compile(
+    r'''["“”„‟‘«»‹›]|(?<!\w)['’]|['’](?!\w)|'''
+    r"\b(?:according to|as follows|said|says?|saying|stat(?:e|es|ed|ing)|wrote|writ(?:es?|ten|ing)|"
+    r"report(?:s|ed|ing)?|claim(?:s|ed|ing)?|quot(?:e|es|ed|ing)|noted|reads?|told|"
+    r"excerpt|previous|prior|earlier|original|forwarded)\b", _I)
+SEARCH_UNCERTAIN = re.compile(
+    r"\b(?:not|no|never|cannot|without|if|unless|whether|may|might|could|would|"
+    r"possibly|perhaps|apparently|allegedly|supposedly|possible|uncertain|unclear|unlikely|unconfirmed|unknown|"
+    r"doubt|believe|assume|suppose|seems?|appears?)\b|n['’]t\b", _I)
+# Do not read past another predicate as though it were part of the topic.
+SEARCH_PREDICATE = re.compile(r"\b(?:is|are|was|were|continues?|will|but)\b", _I)
 TITLE = re.compile(r"^(?:[A-Za-z0-9&.,'()/-]+ ){0,8}(?:Policy|Contract|Agreement|Audit Log|Search Log)"
                    r"(?: [A-Za-z0-9&.,'()/-]+){0,4}$")
 NEGATION = re.compile(r"(?:\bnot\b|n't\b|\bnever\b|\bno\b|\bif\b|\bunless\b|\bwhether\b)[^.]{0,40}$", _I)
@@ -252,54 +257,39 @@ def _candidates(units):
     """units: [(page, ordinal, unit_id, text)] -> [{kind, page, quote, ...}] in source order."""
     found = []
     skip_rest = False  # a reply/forward block runs to the end of the message, across units
-    quote_end = None
-    prior_reply = None  # None: no prior block; False: awaiting its first text; True: undelimited history
+    search_allowed = True
+    search_clear = search_boundary = True
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
-        search_negated = False
         for number, raw in enumerate(text.splitlines()):
             line = raw.strip()
-            # Only the search-update cue uses this guard. Neither a blank nor a heading ends
-            # undelimited history. If the attributed text starts with a quote, its delimiter
-            # instead supplies the boundary, including when it closes in a later unit.
-            body = line
-            if (prior_reply is None and quote_end is None and not line.startswith(">")
-                    and (intro := SEARCH_PRIOR_INTRO.search(line))):
-                prior_reply = False
-                body = line[intro.end():].lstrip()
-            search_quoted = quote_end is not None or prior_reply is not None
-            if prior_reply is False and body:
-                prior_reply = None if body[0] in SEARCH_QUOTE_CLOSE else True
-            # Keep current words outside the quote for the next line's negation check, including a
-            # qualifier after the closing mark. Quoted words must not negate an independent update.
-            current_parts = []
-            current_start = 0
-            keep_context = len(line) <= MAX_LINE and prior_reply is None
-            if not line.startswith(">"):
-                for token in SEARCH_QUOTE_MARK.finditer(line):
-                    mark = token[0]
-                    if mark == quote_end:
-                        quote_end = None
-                        current_start = token.end()
-                    elif quote_end is None:
-                        # A straight mark after a number is not an opener (e.g. 12" wide).
-                        if mark != '"' or token.start() == 0 or not line[token.start() - 1].isdigit():
-                            quote_end = SEARCH_QUOTE_CLOSE.get(mark)
-                            if quote_end is not None and keep_context:
-                                current_parts.append(line[current_start:token.start()])
             if not line or len(line) > MAX_LINE:
                 prev = ""
-                search_negated = False
+                # An unread prefix may contain attribution. Only an actual blank can start a paragraph.
+                if line:
+                    search_allowed = False
+                search_clear = search_boundary = True
                 continue
             if HISTORY.match(line):
                 skip_rest = True
-            if keep_context and quote_end is None:
-                current_parts.append(line[current_start:])
-            current = " ".join(current_parts).rstrip()
-            next_search_negated = not current.endswith((".", "!", "?", ";", ":")) and _quoted(current, len(current))
+            if search_allowed and not (skip_rest or line.startswith(">")):
+                if search_clear and "?" not in line and (update := SEARCH_UPDATE.search(line)):
+                    prefix = line[:update.start()].rstrip()
+                    boundary = SEARCH_FINISHED.search(prefix) if prefix else search_boundary
+                    topic = update["topic"] or ""
+                    if (boundary and not (SEARCH_ATTRIBUTED.search(prefix) or SEARCH_UNCERTAIN.search(prefix)
+                                          or SEARCH_UNCERTAIN.search(topic) or SEARCH_PREDICATE.search(topic))):
+                        found.append({"kind": "response", "page": page, "quote": update[0], "unit_id": unit_id,
+                                      "_order": (page or 0, ordinal, number, update.start())})
+                search_boundary = SEARCH_FINISHED.search(line) is not None
+                search_clear = search_clear and not SEARCH_UNCERTAIN.search(line)
+                # Attribution and quotation can run across paragraphs and extraction units. Do not infer
+                # a return to current prose, even after a closing mark. This gate affects only SEARCH_UPDATE.
+                search_allowed = not SEARCH_ATTRIBUTED.search(line)
+            else:
+                search_allowed = False
             if skip_rest or line.startswith(">") or "?" in line:
                 prev = ""
-                search_negated = not (skip_rest or line.startswith(">")) and next_search_negated
                 continue
             # A sentence left open on the previous line (a scan may wrap a phrase or its negation) is read with this
             # line: phrases may cross the break, and the negation check always reads the whole sentence prefix.
@@ -312,12 +302,7 @@ def _candidates(units):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
                                       "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
                         break
-            if (not search_quoted and not search_negated and (update := SEARCH_UPDATE.match(line))
-                    and not SEARCH_QUALIFIER.search(update["topic"] or "")):
-                found.append({"kind": "response", "page": page, "quote": update[0], "unit_id": unit_id,
-                              "_order": (page or 0, ordinal, number, 0)})
             prev = "" if line.endswith((".", "!", ";", ":")) else line
-            search_negated = next_search_negated
             if page == 1 and number == 0 and len(line) <= 80 and not line.endswith(".") and TITLE.match(line):
                 found.append({"kind": "records", "page": page, "quote": line, "unit_id": unit_id,
                               "basis": "opening_title", "_order": (page, ordinal, number, 0)})
