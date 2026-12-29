@@ -193,6 +193,24 @@ class HostedClickTests(home.HostedDecisions):
         self.assertIn('href="' + receipt_url + '"', other_page)
         self.assertIn('Read this other letter next.', other_page)
 
+        # While the first result remains open, the next letter can fail too. With no ready letters,
+        # refreshing either receipt must still offer a route to the other's outcome.
+        status, other_receipt, _ = self.public('POST', route, token, **(fields | {'id': other, 'body': self.row(other)['body']}))
+        self.assertEqual(status, 303)
+        self.assertEqual(self.apply(), ['ALREADY', 'ALREADY', 'APPLIED'])
+        with (mock.patch.object(fake, 'append', return_value=('NO', [])),
+              mock.patch.object(mail_poll, 'connect', return_value=fake)):
+            result = mail_drafts.place(self.live, {'folder': 'Drafts', 'from_addr': 'owner@example.test'},
+                                       only_id=other, only_revision=self.row(other)['revision'])
+        self.assertEqual(result['failed'], 1)
+        self.make_export(RUN + '-4')
+        for here, next_result in ((receipt_url, other_receipt), (other_receipt, receipt_url)):
+            focused = self.public('GET', here, token)[2]
+            self.assertIn('The mail service declined the save.', focused)
+            self.assertNotIn('Continue to next letter', focused)
+            self.assertIn('href="' + next_result + '"', focused)
+            self.assertEqual(focused.count('Drafts save failed'), 1)
+
     def test_old_and_inline_editors_cannot_both_save_the_same_revision(self):
         old, inline = '/approvals/edit', '/approvals/edit-click-approve'
         cases = [(first, second, race) for first, second in ((old, inline), (inline, old)) for race in (False, True)]

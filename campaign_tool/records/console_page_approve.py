@@ -285,6 +285,7 @@ def serve(handler):
         ids = [row['id'] for row in queue]
         note = ''
         last_seen = ident if field == 'done' else None
+        other_outcomes = outcomes_note(source, rows.values(), model['mail_offices'], last_seen)
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))
             last = rows[ident]
@@ -302,11 +303,11 @@ def serve(handler):
                 if others:
                     links += ' · <a href="/approve?id=%s">Continue to next letter</a>' % esc(others[0])
                 count = '<p>%d left</p>' % len(others) if others else ''
-                return handler._send(200, console_layout.shell('Approve', '%s<h1>%s</h1>%s<p>%s</p>' % (
-                    count, esc(title), note, links), active='Approve'))
+                return handler._send(200, console_layout.shell('Approve', '%s<h1>%s</h1>%s<p>%s</p>%s' % (
+                    count, esc(title), note, links, other_outcomes), active='Approve'))
             if stay:
                 field = 'id'  # A refused choice can be made again here when the current wording is ready.
-        note += outcomes_note(source, rows.values(), model['mail_offices'], last_seen)
+        note += other_outcomes
         note += letters_note(rows.values(), model['mail_offices'], last_seen)
         blocked = held_note(rows.values(), queue, model.get('held_mail'), model.get('mail_offices'))
         saved = saved_note(rows.values(), model.get('held_mail'), model.get('mail_offices'),
