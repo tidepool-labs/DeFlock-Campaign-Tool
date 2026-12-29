@@ -96,6 +96,10 @@ SEARCH_PRIOR_INTRO = re.compile(
     r"\b(?:previous|prior|earlier|original|forwarded) (?:reply|response|message|email|letter)"
     r"(?:\s*:|,?\s+(?:we |they )?(?:said|stated|wrote|reads?|follows)(?:\s*:|(?=\s*$)))|"
     r"\b(?:said|stated|wrote|reported) the following\b[^.?!:]*[.:]|\bas follows\s*[.:]", _I)
+# A verb that hands the following words to a speaker, as in "A colleague said:".
+SEARCH_SPEAKER = re.compile(
+    r"\b(?:according to|as follows|said|says?|saying|states|stated|stating|wrote|writes|"
+    r"reported|claims|claimed|quotes|quoted|quoting|noted|reads|told|forwarded|excerpt)\b", _I)
 SEARCH_QUOTE_END = {'"': '"', "'": "'", '“': '”', '‘': '’', '«': '»', '‹': '›', '„': '“', '‟': '”'}
 SEARCH_QUOTE_MARK = re.compile(r'''["“”„‟‘«»‹›]|(?<!\w)['’]|['’](?!\w)''')
 SEARCH_UNCERTAIN = re.compile(
@@ -296,6 +300,7 @@ def _candidates(units):
     search_allowed = True
     search_boundary = True
     search_uncertain = awaiting_quote = False
+    search_spoken = False  # the unfinished sentence hands its following words to a speaker
     search_quote_ends = []
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
@@ -307,6 +312,7 @@ def _candidates(units):
                 if line:
                     search_allowed = False
                 search_boundary = True
+                awaiting_quote = awaiting_quote or search_spoken
                 continue
             if HISTORY.match(line):
                 skip_rest = True
@@ -336,6 +342,11 @@ def _candidates(units):
                 tail = prose[end:].strip()
                 search_uncertain = bool(SEARCH_UNCERTAIN.search(tail)) or (search_uncertain and not end)
                 search_boundary = closed_quote or not tail or tail.endswith(':')
+                # Someone else's words follow: hold them like a prior reply until a quotation delimits them.
+                # A quotation delimits them itself.
+                search_spoken = not search_quote_ends and (
+                    bool(SEARCH_SPEAKER.search(tail)) or (search_spoken and not (end or closed_quote)))
+                awaiting_quote = awaiting_quote or (search_spoken and tail.endswith((':', ',')))
             elif skip_rest or line.startswith(">"):
                 search_allowed = False
             if skip_rest or line.startswith(">") or "?" in line:
