@@ -87,7 +87,7 @@ class ApproveQueue(ServerCase):
             receipts[name] = cpa.receipt(source, row | change)
         source.mail_drafts.side_effect = OSError
         receipts['unreadable'] = cpa.receipt(source, row)
-        self.assertEqual(receipts['in drafts'], 'In your mail Drafts ✓ Alpha city pd (at the last check).')
+        self.assertEqual(receipts['in drafts'], 'In your Drafts. Send it when ready. (Alpha city pd, at the last check.)')
         self.assertEqual(receipts['not approved'], 'This letter is not approved yet.')
         self.assertEqual(len(set(receipts.values())), len(receipts))  # each outcome reads differently
         reply = self.draft_row | {'kind': 'reply-extension', 'request_id': 'R-1'}
@@ -326,27 +326,33 @@ class ApproveQueue(ServerCase):
         self.assertIn('<li><a href="/review?id=%s">Beta so</a>: %s</li>' % (c['id'], files), mixed)
 
     def test_empty_unknown_and_receipt_are_distinct(self):
-        from campaign_tool.records.console_page_approve import receipt
+        from campaign_tool.records.console_page_approve import _receipt as receipt
         row = self.draft_row | {'status': 'approved', 'revision': 3}
         source = mock.Mock()
         source.send_results.return_value = []
         source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 2, 'state': 'placed'}]
         unknown = 'Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.'
-        self.assertEqual(unknown, receipt(source, row))  # only an older version was saved: not known, never "not there"
+        self.assertEqual((unknown, False), receipt(source, row))  # only an older version was saved: not known
         source.mail_drafts.return_value += [{'queue_id': row['id'], 'revision': 3, 'state': 'found_existing'}]
-        self.assertIn('In your mail Drafts ✓', receipt(source, row))
+        self.assertIn('In your Drafts. Send it when ready.', receipt(source, row)[0])
+        source.mail_drafts.return_value += [{'queue_id': row['id'], 'revision': 3, 'state': 'attempt'}]
+        self.assertEqual((unknown, False), receipt(source, row))
+        source.mail_drafts.return_value.pop()
         source.mail_drafts.return_value += [{'queue_id': row['id'], 'revision': 3, 'state': 'superseded'}]
-        self.assertEqual('Approved. A newer version replaced the copy in your mail Drafts.', receipt(source, row))
+        self.assertEqual(('Approved. A newer version replaced the copy in your mail Drafts.', True), receipt(source, row))
         source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 3, 'state': 'failed'}]
-        self.assertEqual('Approved. Saving it to your mail Drafts failed.', receipt(source, row))
+        text, stay = receipt(source, row)
+        self.assertTrue(stay)
+        self.assertIn('Saving it to your mail Drafts failed. Check Drafts first', text)
         source.mail_drafts.return_value = []
-        self.assertEqual(unknown, receipt(source, row))  # no record at all (e.g. an interrupted save) stays uncertain
-        recorded = receipt(source, row | {'status': 'pending', 'pending_apply': 'pending apply: approve'})
+        self.assertEqual((unknown, False), receipt(source, row))  # an interrupted save stays uncertain
+        recorded, stay = receipt(source, row | {'status': 'pending', 'pending_apply': 'pending apply: approve'})
+        self.assertFalse(stay)
         self.assertIn('we do not know yet whether it is in your mail Drafts', recorded)
         for text in (unknown, recorded):
             self.assertNotIn('not in your mail Drafts', text)
         source.mail_drafts.side_effect = OSError
-        self.assertEqual('Approved. We could not check whether it is in your mail Drafts.', receipt(source, row))
+        self.assertEqual(('Approved. We could not check whether it is in your mail Drafts.', True), receipt(source, row))
         with mock.patch.object(console_journal.JournalSource, 'queue_rows', return_value=[]):
             self.assertIn('All caught up', self.get('/approve')[2])
         with mock.patch.object(console_journal.JournalSource, 'queue_rows', side_effect=OSError):

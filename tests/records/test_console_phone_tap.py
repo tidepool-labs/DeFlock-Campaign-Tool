@@ -159,7 +159,7 @@ class PhoneTap(Apply):
         continued = self.get(done)
         self.assertIn('The system has not checked it yet, and we do not know yet whether it is in your mail Drafts.',
                       continued)
-        self.assertNotIn('In your mail Drafts ✓', continued)
+        self.assertNotIn('In your Drafts. Send it when ready.', continued)
         # RETURN #2324: the done page shows the second pending letter with its guide, and sends G back to the
         # letter he just approved (not "this same letter" on screen) before any copying.
         self.assertIn('Another draft.', continued)

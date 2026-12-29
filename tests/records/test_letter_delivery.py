@@ -78,7 +78,8 @@ class LetterDelivery(unittest.TestCase):
                     console_review.approval_status(LETTER, histories)
                 self.assertEqual(home(histories), "in_drafts_unreadable")
                 self.assertEqual(console_review.delivery_context(histories, LETTER)[0], True)
-        self.assertIn("In your mail Drafts", console_page_approve.receipt(source([], [entry("placed"), broken]), LETTER))
+        self.assertIn("In your Drafts. Send it when ready.",
+                      console_page_approve.receipt(source([], [entry("placed"), broken]), LETTER))
         self.assertEqual(drafts_row(source([], [entry("placed", sent_from_mail=MAIL), broken])), "Sent from your mail")
 
     def test_a_copy_with_an_unknown_end_is_not_offered(self):

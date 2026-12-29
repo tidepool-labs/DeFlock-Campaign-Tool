@@ -178,7 +178,7 @@ class SentFromMail(unittest.TestCase):
         source.mail_drafts.return_value = [row()]
         self.assertIn("Approved, not sent. A copy went to your Drafts folder.",
                       console_review.approval_status(draft, source))
-        self.assertIn("In your mail Drafts", receipt(source, draft))
+        self.assertIn("In your Drafts. Send it when ready.", receipt(source, draft))
         self.assertEqual(console_review.delivery_context(source, draft)[0], True)
 
 
