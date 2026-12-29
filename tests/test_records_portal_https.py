@@ -1,6 +1,5 @@
 """HTTPS protocol fixtures only: socket and DNS operations are forbidden."""
 import io
-import ssl
 import unittest
 from datetime import timedelta
 from unittest.mock import patch
@@ -191,7 +190,7 @@ class HTTPSTests(unittest.TestCase):
 
 class EgressNestingTests(unittest.TestCase):
     def test_deep_egress_policy_refuses_before_dns_or_connect(self):
-        import os,tempfile
+        import tempfile
         from pathlib import Path
         from tests.test_records_portal import DEEP_ARRAY,as_root_patches
         resolutions=[]
