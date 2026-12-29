@@ -65,6 +65,9 @@ class DirectSearchUpdateTests(unittest.TestCase):
             f'The previous reply said "\nAn earlier note.\n\n{SEARCH_UPDATE}\n"',
             f"The previous reply stated:\n{SEARCH_UPDATE}",
             f"The previous reply stated:\n\nAn earlier note.\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\nAn earlier note.\n\n{SEARCH_UPDATE}",
+            f"In our earlier response, we wrote:\nAn earlier note.\n\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\n“An earlier note.\n\nCurrent update:\n{SEARCH_UPDATE}\n”",
             "Begin forwarded message:\n" + SEARCH_UPDATE,
             "Sharing policy",
             SEARCH_UPDATE.replace("is ongoing", "is not ongoing"),
@@ -82,12 +85,21 @@ class DirectSearchUpdateTests(unittest.TestCase):
     def test_search_quote_state_spans_units_and_leaves_later_direct_text_visible(self):
         for opening, ending in (("The previous reply said “", "\n”"), ("The previous reply stated:", "")):
             with self.subTest(opening=opening):
-                units = [(3, 1, "p3", opening), (4, 2, "p4", SEARCH_UPDATE + ending)]
+                units = [(3, 1, "p3", opening + "\nAn earlier note.\n\n"),
+                         (4, 2, "p4", SEARCH_UPDATE + ending)]
                 self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
                 units.append((5, 3, "p5", "\nCurrent update:\n" + SEARCH_UPDATE))
                 kind, basis, candidates, diagnostics = ri.classify(units)
                 self.assertEqual((kind, basis, diagnostics), ("response", {"page": 5, "quote": SEARCH_UPDATE}, []))
                 self.assertEqual([c["page"] for c in candidates], [5])
+
+    def test_current_attribution_and_measurement_do_not_hide_a_direct_update(self):
+        for intro in ('The department stated:', 'The enclosure is 12" wide.', 'Labelled "2026".'):
+            with self.subTest(intro=intro):
+                text = "\n".join((intro, SEARCH_UPDATE, POLICY_DELIVERY))
+                kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])
+                self.assertEqual((kind, basis, diagnostics), ("response", {"page": 4, "quote": SEARCH_UPDATE}, []))
+                self.assertEqual([c["quote"] for c in candidates], [SEARCH_UPDATE])
 
     def test_search_update_does_not_override_specific_kinds_or_conflicts(self):
         notices = {"denial": "We deny your request.", "fee": "The duplication fee is $5.",

@@ -88,9 +88,10 @@ SEARCH_UPDATE = re.compile(r"^our search for responsive records"
                            r" (?:is ongoing|continues)(?:\.(?=\s|$)|$)", _I)
 # Do not read past another predicate or qualifier as though it were part of the topic.
 SEARCH_QUALIFIER = re.compile(r"\b(?:is|are|was|were|continues?|may|might|could|would|will|if|unless|not|but)\b", _I)
-SEARCH_QUOTE_INTRO = re.compile(r"\b(?:said|stated|wrote|reads?|quoted|as follows|"
-                                r"(?:previous|prior|earlier|original|forwarded) "
-                                r"(?:reply|response|message|email|letter)):$", _I)
+SEARCH_PRIOR_INTRO = re.compile(r"\b(?:previous|prior|earlier|original|forwarded) "
+                                r"(?:reply|response|message|email|letter)"
+                                r"(?:,?\s+(?:we |they )?(?:said|stated|wrote|reads?|follows))?:", _I)
+SEARCH_CURRENT_HEADER = re.compile(r"(?:our )?current (?:update|response|reply|status):", _I)
 SEARCH_QUOTE_CLOSE = {'"': '"', '“': '”', '‘': '’'}
 SEARCH_QUOTE_MARK = re.compile(r'["“”‘]|’(?!\w)')
 TITLE = re.compile(r"^(?:[A-Za-z0-9&.,'()/-]+ ){0,8}(?:Policy|Contract|Agreement|Audit Log|Search Log)"
@@ -253,29 +254,28 @@ def _candidates(units):
     found = []
     skip_rest = False  # a reply/forward block runs to the end of the message, across units
     quote_end = None
-    quote_block = None  # None: no attribution; False: waiting for text; True: in an attributed paragraph
+    prior_reply = False
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
         for number, raw in enumerate(text.splitlines()):
             line = raw.strip()
-            # Only the search-update cue uses this guard. Paired quotes may cross blank lines and units;
-            # a colon attribution without delimiters covers the next paragraph.
-            search_quoted = quote_end is not None or quote_block is not None
-            if not line:
-                if quote_block:
-                    quote_block = None
-            else:
-                if quote_block is not None:
-                    quote_block = True
-                if not line.startswith(">"):
-                    for token in SEARCH_QUOTE_MARK.finditer(line):
-                        mark = token[0]
-                        if quote_end is None:
+            # Only the search-update cue uses this guard. An undelimited prior reply can span paragraphs
+            # and units; a blank line is not proof the agency has returned to its current reply.
+            if not line.startswith(">") and quote_end is None:
+                if SEARCH_CURRENT_HEADER.fullmatch(line):
+                    prior_reply = False
+                elif SEARCH_PRIOR_INTRO.search(line):
+                    prior_reply = True
+            search_quoted = quote_end is not None or prior_reply
+            if not line.startswith(">"):
+                for token in SEARCH_QUOTE_MARK.finditer(line):
+                    mark = token[0]
+                    if mark == quote_end:
+                        quote_end = None
+                    elif quote_end is None:
+                        # A straight mark after a number is not an opener (e.g. 12" wide).
+                        if mark != '"' or token.start() == 0 or not line[token.start() - 1].isdigit():
                             quote_end = SEARCH_QUOTE_CLOSE.get(mark)
-                        elif mark == quote_end:
-                            quote_end = None
-                    if not search_quoted and SEARCH_QUOTE_INTRO.search(line):
-                        quote_block = False
             if not line or len(line) > MAX_LINE:
                 prev = ""
                 continue
