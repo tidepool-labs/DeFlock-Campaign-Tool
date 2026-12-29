@@ -300,6 +300,7 @@ def _candidates(units):
     search_boundary = True
     search_uncertain = awaiting_quote = False
     search_spoken = False  # the unfinished sentence hands its following words to a speaker
+    search_heard = False  # a finished sentence named a speaker, so no later update is surely the agency's
     search_last = ""  # its last word, so a two-word phrase may wrap across a line
     search_quote_ends = []
     for page, ordinal, unit_id, text in units:
@@ -327,7 +328,8 @@ def _candidates(units):
                     # A delimited historical block ends at its matching quote; undelimited history does not reset.
                     search_allowed = body[0] in SEARCH_QUOTE_END
                     awaiting_quote = False
-                if not (in_history or search_uncertain or "?" in line) and (update := SEARCH_UPDATE.search(line)):
+                if (not (in_history or search_uncertain or search_heard or "?" in line)
+                        and (update := SEARCH_UPDATE.search(line))):
                     start, end = update.span()
                     prefix = line[:start].rstrip()
                     boundary = (any(m.end() == len(prefix) for m in SEARCH_SENTENCE_END.finditer(prefix))
@@ -340,6 +342,8 @@ def _candidates(units):
                                       "_order": (page or 0, ordinal, number, start)})
                 # A qualifier belongs to the unfinished current sentence, not to a later independent one.
                 end = max((m.end() for m in SEARCH_SENTENCE_END.finditer(prose)), default=0)
+                search_heard = search_heard or bool(
+                    end and (search_spoken or SEARCH_SPEAKER.search(carried + prose[:end])))
                 end = max(end, quote_intro_end)
                 tail = prose[end:].strip()
                 search_uncertain = bool(SEARCH_UNCERTAIN.search(tail)) or (search_uncertain and not end)
