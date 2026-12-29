@@ -121,7 +121,8 @@ class DraftHistory(unittest.TestCase):
             handler = Handler("/approve?done=" + row["id"], source)
             handler.options["run_id"] = None
             console_page_approve.serve(handler)
-            self.assertIn("In your mail Drafts ✓ " + label, handler.sent[1])
+            self.assertIn("In your Drafts. Send it when ready.", handler.sent[1])
+            self.assertIn("(" + label + ", at the last check.)", handler.sent[1])
             for view in (page, handler.sent[1]):
                 self.assertNotIn("example.test", view)
                 self.assertNotIn("alpha-pd", view)

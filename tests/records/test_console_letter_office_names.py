@@ -157,7 +157,8 @@ class Pages(unittest.TestCase):
         with mock.patch.object(console_page_approve.console_board, "load",
                                return_value={"timeline": {}, "received": {}}):
             console_page_approve.serve(handler)
-        self.assertIn("In your mail Drafts ✓ San Luis Obispo County Sheriff-Coroner", handler.sent[1])
+        self.assertIn("In your Drafts. Send it when ready. (San Luis Obispo County Sheriff-Coroner, at the last check.)",
+                      handler.sent[1])
 
     def test_past_requests_list_and_office_page_use_the_list_name(self):
         data = history(None)

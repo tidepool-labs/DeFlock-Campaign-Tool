@@ -208,6 +208,11 @@ def inbound(row, model, *, source=None):
 
 
 def receipt(source, row, office=None):
+    """Plain words for the last action on a letter."""
+    return _receipt(source, row, office)[0]
+
+
+def _receipt(source, row, office=None):
     """Return the words for the last action and whether that letter still needs the screen."""
     if row.get('letter') and row['letter']['words']:
         return row['letter']['words'], False
@@ -234,10 +239,10 @@ def receipt(source, row, office=None):
         if mail.sent:  # of this version's own mail the note knows the day
             return (mail.sent == 'mail' and mail_drafts.sent_note(mail.copy)
                     or 'This letter, or an earlier version of it, was already sent. Check Draft history before sending again.'), False
-        placement = {} if doubt else mail.sure_copy
+        placement = mail.copy  # a malformed entry for this letter is unreadable, even if delivery is uncertain
     except ERRORS:
         return 'Approved. We could not check whether it is in your mail Drafts.', True
-    state = placement.get('state')
+    state = None if doubt else placement.get('state')
     if state in COPIED:
         return ('In your Drafts. Send it when ready. (%s, at the last check.)' %
                 (office or console_layout.words(row['agency_id']))), False
@@ -283,7 +288,7 @@ def serve(handler):
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))
             last = rows[ident]
-            words, stay = receipt(source, last, office)
+            words, stay = _receipt(source, last, office)
             approved = last['status'] == 'approved' or _saved(last)
             note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter%s</a></p>' % (
                 esc(words), esc(ident), ' you just approved' if approved and not last.get('letter') else ''))

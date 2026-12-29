@@ -84,9 +84,9 @@ class ApproveQueue(ServerCase):
                 ('replaced', {}, [], ['superseded']), ('not saved', {}, [], [])):
             source.send_results.return_value = sends
             source.mail_drafts.return_value = [{'queue_id': row['id'], 'revision': 3, 'state': s} for s in placed]
-            receipts[name] = cpa.receipt(source, row | change)[0]
+            receipts[name] = cpa.receipt(source, row | change)
         source.mail_drafts.side_effect = OSError
-        receipts['unreadable'] = cpa.receipt(source, row)[0]
+        receipts['unreadable'] = cpa.receipt(source, row)
         self.assertEqual(receipts['in drafts'], 'In your Drafts. Send it when ready. (Alpha city pd, at the last check.)')
         self.assertEqual(receipts['not approved'], 'This letter is not approved yet.')
         self.assertEqual(len(set(receipts.values())), len(receipts))  # each outcome reads differently
@@ -123,7 +123,7 @@ class ApproveQueue(ServerCase):
         self.assertEqual([row['id'] for row in cpa.pending(rows, model, today)], [held['id'], saved_edit['id']])
         source = mock.Mock()
         self.assertEqual(cpa.receipt(source, edited), cpa.receipt(source, base | {'pending_apply': 'pending apply: approve'}))
-        self.assertEqual(cpa.receipt(source, saved_edit), ('This letter is not approved yet.', True))
+        self.assertEqual(cpa.receipt(source, saved_edit), 'This letter is not approved yet.')
         self.assertIn('/approve?done=%s' % edited['id'], queue_return_link(edited))
         self.assertEqual(queue_return_link(saved_edit), '')
 
@@ -326,7 +326,7 @@ class ApproveQueue(ServerCase):
         self.assertIn('<li><a href="/review?id=%s">Beta so</a>: %s</li>' % (c['id'], files), mixed)
 
     def test_empty_unknown_and_receipt_are_distinct(self):
-        from campaign_tool.records.console_page_approve import receipt
+        from campaign_tool.records.console_page_approve import _receipt as receipt
         row = self.draft_row | {'status': 'approved', 'revision': 3}
         source = mock.Mock()
         source.send_results.return_value = []
