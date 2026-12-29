@@ -278,6 +278,44 @@ class MergeTests(unittest.TestCase):
             self.assertEqual((correction["source"]["event_id"], correction["corrects"]), ("m2", "m1"))
             self.assertEqual((promise["type"], promise["new_dates"]), ("promised date", ["2030-02-02"]))
 
+    def test_every_future_correction_waits_for_its_day(self):
+        register = {"as_of": "2030-01-27", "requests": [row(
+            deadline=clock(state="past_due_reminder", due="2030-01-17"))]}
+
+        def current(events, as_of="2030-01-27"):
+            report = only(build({**register, "as_of": as_of}, manual=events))
+            first = next(e for e in report["events"] if e["source"].get("event_id") == "m1")
+            return (report["stage"], report["closed"], report["overdue_marks"], report["next_action"],
+                    report["extension_chain"], first["superseded"])
+
+        closure = manual("m1", "closed", "2030-01-26")
+        control = current([closure])
+        for kind in ("call", "extension notice", "production"):  # a note, a later stage, a completion
+            events = [closure, manual("m2", kind, "2030-01-28", corrects="m1")]
+            with self.subTest(kind=kind):
+                self.assertEqual(current(events), control)
+                later = current(events, as_of="2030-01-28")
+                self.assertEqual((later[1], later[-1]), (False, True))
+
+    def test_future_sent_correction_keeps_the_earlier_submission(self):
+        register = {"as_of": "2030-01-27", "requests": [row(submitted_at="2030-01-02")]}
+        received = {"items": [{"item_id": "i1", "agency_id": "ag1", "request_id": "R-1", "kind": "other",
+                               "received_at": "2030-01-10T12:00:00Z",
+                               "filing": {"kind": "followup", "at": "2030-01-10T12:00:00Z", "basis": "fixture",
+                                          "agency_id": "ag1", "request_id": "R-1"}}]}
+
+        def current(events, as_of="2030-01-27"):
+            report = only(build({**register, "as_of": as_of}, received, manual=events))
+            return (report["stage"], report["closed"], report["next_action"],
+                    [e["date"] for e in report["events"] if e["summary"] == "earlier request submitted"])
+
+        note = manual("m1", "call", "2030-01-12")
+        control = current([note])
+        self.assertEqual((control[0], control[-1]), ("sent", ["2030-01-02"]))
+        events = [note, manual("m2", "sent", "2030-01-28", corrects="m1")]
+        self.assertEqual(current(events), control)
+        self.assertEqual(current(events, as_of="2030-01-28")[-1], [])
+
     def test_events_are_dated_oldest_first_and_unmatched_are_counted(self):
         stray = {"idempotency_key": "kx", "kind": "send_request", "request_id": "OTHER", "agency_id": "ag1",
                  "sent_at": "2026-10-01T00:00:00Z", "state": "sent", "message_id": None}
