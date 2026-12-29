@@ -217,6 +217,7 @@ TRACKER_ALIAS = "Tracker request reference also appears in the ledger; reconcile
 CLARIFICATION_PENDING = "The agency asked for clarification; reply to its question first"
 PRODUCTION_RECORDED = "Production is recorded; check the response before drafting a no-response reminder"
 PROMISE_DENIED = "Request marked denied; review the denial before drafting a promised-delivery reminder"
+PROMISE_PRODUCED = "Delivery is recorded on or after the promised date"
 
 
 def _production_hold(row, today):
@@ -322,29 +323,46 @@ def _request_key(row):
     return row["agency_key"], row["request_id"], row.get("ledger_request_id")
 
 
+def _manual_events_through(report, today):
+    # Older timeline views can omit provenance. Only explicitly manual events count.
+    for row in (report or {}).get("requests", []):
+        for event in row.get("events", []):
+            kind = event.get("type")
+            if (kind in ("closed", "production") and (event.get("source") or {}).get("kind") == "manual"
+                    and not event.get("superseded")
+                    and (day := _day(event.get("date"))) and day <= today):
+                yield _request_key(row), kind, day
+
+
 def _manual_closures(report, today):
-    # The aggregate closed flag includes future events. Older views can omit provenance;
-    # only an explicitly manual event counts here. Drafting reads the journal itself.
-    return {_request_key(row) for row in (report or {}).get("requests", [])
-            if any(event.get("type") == "closed" and (event.get("source") or {}).get("kind") == "manual"
-                   and not event.get("superseded") and (day := _day(event.get("date"))) and day <= today
-                   for event in row.get("events", []))}
+    return {key for key, kind, _ in _manual_events_through(report, today) if kind == "closed"}
 
 
-def _journal_closures(project, register, run_id):
+def _journal_holds(project, register, run_id):
     path = checked_path(os.path.join(project, "manual-events.jsonl"), existing=False)
     manual = timeline.read_manual_events(path)
+    closed, production = set(), {}
     if not manual:
-        return set()
+        return closed, production
     # No timeline file exists yet in a fresh outputs run. Reuse its pure alias and correction rules.
     report = timeline.build_timeline(register, None, [], [], manual, run_id=run_id)
-    return _manual_closures(report, _day(register["as_of"]))
+    for key, kind, day in _manual_events_through(report, _day(register["as_of"])):
+        if kind == "closed":
+            closed.add(key)
+        elif kind == "production":
+            production[key] = max(day, production.get(key, day))
+    return closed, production
 
 
-def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None, *, closed=frozenset()):
+def _promised_produced(clock_kind, clock_date, produced):
+    return clock_kind == "promised" and produced is not None and produced >= _day(clock_date)
+
+
+def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None, *, closed=frozenset(), production=None):
     """-> (drafts, counts). ``held``: an optional list that receives one {agency_key, request_id, reason} per request
     held back, for the read-only ``plan`` output; counts stay names-free."""
     today = _day(as_of)
+    production = production or {}
     approved = {(r["item_id"], r["kind"]): r for r in queue_rows if r["status"] == "approved"}
     counts = {"skipped_off": 0, "skipped_issue": 0, "not_due": 0, "skipped_answer_unrecorded": 0,
               "skipped_tie_pending": 0}
@@ -366,7 +384,8 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None,
             continue
         setting = _setting(settings, row["agency_key"])
         clocks = _clocks(row, setting, today)
-        if not clocks or _request_key(row) in closed or str(row.get("status", "")).strip().casefold() in CLOSED:
+        key = _request_key(row)
+        if not clocks or key in closed or str(row.get("status", "")).strip().casefold() in CLOSED:
             counts["not_due"] += 1
             continue
         if setting["autonomy"] != "draft":
@@ -382,6 +401,9 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None,
         for clock_kind, clock_date, reminder in clocks:
             if _promised_denied(row, clock_kind):
                 clock_hold = clock_hold or PROMISE_DENIED
+                continue
+            if _promised_produced(clock_kind, clock_date, production.get(key)):
+                clock_hold = clock_hold or PROMISE_PRODUCED
                 continue
             ident = item_id(row["agency_key"], row["request_id"], clock_kind, clock_date)
             kinds = [reminder]
@@ -538,7 +560,9 @@ def _add_open_draft(project, register, run_id, candidate, body, evidence):
     # The writer of the in-project manual journal holds this same lock. Recheck after
     # preparation and keep the lock through the queue append; do not nest add_draft's lock.
     with approval_queue._Store(project, True) as store:
-        if _request_key(candidate["row"]) in _journal_closures(project, register, run_id):
+        closed, production = _journal_holds(project, register, run_id)
+        key = _request_key(candidate["row"])
+        if key in closed or _promised_produced(candidate["clock_kind"], candidate["clock_date"], production.get(key)):
             return None, False
         rows = approval_queue._fold(project, store.raw(), verify=False)
         row, created = approval_queue._add(project, store, rows, draft)
@@ -555,14 +579,15 @@ def queue_followups(project, run_id):
     register = read_register(project, run_id)
     if register is None:
         return dict(summary, register_missing=True)
-    closed = _journal_closures(project, register, run_id)  # Reader errors stop before any draft work.
+    closed, production = _journal_holds(project, register, run_id)  # Reader errors stop before any draft work.
     settings = load_settings(project)
     summary["settings_invalid"] = settings["invalid"]
     signoff = campaign_config.load(project).signoff  # invalid campaign.json refuses; it never defaults
     queue_rows = approval_queue.load_queue(project)
     waiting = tie_candidates(project)
     summary["tie_evidence_unavailable"] = waiting is None
-    candidates, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, closed=closed)
+    candidates, counts = _plan(register, settings, queue_rows, register["as_of"], waiting,
+                               closed=closed, production=production)
     summary.update(counts)
     have = {r["id"]: r for r in queue_rows}
     from . import ask_gate
@@ -654,14 +679,15 @@ def main():
         return 1
     if args.action in ("plan", "clocks"):
         try:
-            closed = _journal_closures(args.project, register, args.run_id)
+            closed, production = _journal_holds(args.project, register, args.run_id)
         except (OSError, ValueError):
             print("manual_events_unreadable", file=sys.stderr)
             return 1
     if args.action == "plan":
         waiting = tie_candidates(args.project)
         held = []
-        found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, held, closed=closed)
+        found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, held,
+                              closed=closed, production=production)
         have = {r["id"] for r in queue_rows}
         result = [{**{k: c[k] for k in ("kind", "agency_key", "request_id", "clock_kind", "clock_date", "item_id")},
                    "queued": approval_queue.draft_id(c["item_id"], c["kind"]) in have} for c in found]
