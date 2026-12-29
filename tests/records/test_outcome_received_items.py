@@ -77,6 +77,11 @@ class DirectSearchUpdateTests(unittest.TestCase):
             SEARCH_UPDATE.replace("is ongoing", "may be ongoing"),
             SEARCH_UPDATE.replace("is ongoing", "is ongoing only if we receive approval"),
             "We cannot say whether\n" + SEARCH_UPDATE,
+            f"The previous reply stated: “An earlier note.” We cannot say whether\n{SEARCH_UPDATE}",
+            f"The previous reply stated: “An earlier note.” We do not know if\n{SEARCH_UPDATE}",
+            f"The previous reply stated: “An earlier question?” We cannot say whether\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\n“An earlier note.\nIt ended here.” We do not know if\n{SEARCH_UPDATE}",
+            f"We cannot confirm whether “the earlier note is accurate”\n{SEARCH_UPDATE}",
             SEARCH_UPDATE.removesuffix(".") + "?",
         )
         for text in cases:
@@ -97,7 +102,8 @@ class DirectSearchUpdateTests(unittest.TestCase):
     def test_current_attribution_and_measurement_do_not_hide_a_direct_update(self):
         for intro in ('The department stated:', 'The enclosure is 12" wide.', 'Labelled "2026".',
                       'The previous reply stated:\n“An earlier note.”\n',
-                      'The previous reply stated:\n“We can not confirm”'):
+                      'The previous reply stated:\n“We can not confirm”',
+                      'The previous reply stated: “We do not know if” Here is our update:'):
             with self.subTest(intro=intro):
                 text = "\n".join((intro, SEARCH_UPDATE, POLICY_DELIVERY))
                 kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])

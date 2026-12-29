@@ -256,7 +256,7 @@ def _candidates(units):
     prior_reply = None  # None: no prior block; False: awaiting its first text; True: undelimited history
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
-        prev_search_quoted = False
+        search_negated = False
         for number, raw in enumerate(text.splitlines()):
             line = raw.strip()
             # Only the search-update cue uses this guard. Neither a blank nor a heading ends
@@ -270,22 +270,36 @@ def _candidates(units):
             search_quoted = quote_end is not None or prior_reply is not None
             if prior_reply is False and body:
                 prior_reply = None if body[0] in SEARCH_QUOTE_CLOSE else True
+            # Keep current words outside the quote for the next line's negation check, including a
+            # qualifier after the closing mark. Quoted words must not negate an independent update.
+            current_parts = []
+            current_start = 0
+            keep_context = len(line) <= MAX_LINE and prior_reply is None
             if not line.startswith(">"):
                 for token in SEARCH_QUOTE_MARK.finditer(line):
                     mark = token[0]
                     if mark == quote_end:
                         quote_end = None
+                        current_start = token.end()
                     elif quote_end is None:
                         # A straight mark after a number is not an opener (e.g. 12" wide).
                         if mark != '"' or token.start() == 0 or not line[token.start() - 1].isdigit():
                             quote_end = SEARCH_QUOTE_CLOSE.get(mark)
+                            if quote_end is not None and keep_context:
+                                current_parts.append(line[current_start:token.start()])
             if not line or len(line) > MAX_LINE:
                 prev = ""
+                search_negated = False
                 continue
             if HISTORY.match(line):
                 skip_rest = True
+            if keep_context and quote_end is None:
+                current_parts.append(line[current_start:])
+            current = " ".join(current_parts).rstrip()
+            next_search_negated = not current.endswith((".", "!", "?", ";", ":")) and _quoted(current, len(current))
             if skip_rest or line.startswith(">") or "?" in line:
                 prev = ""
+                search_negated = not (skip_rest or line.startswith(">")) and next_search_negated
                 continue
             # A sentence left open on the previous line (a scan may wrap a phrase or its negation) is read with this
             # line: phrases may cross the break, and the negation check always reads the whole sentence prefix.
@@ -298,13 +312,12 @@ def _candidates(units):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
                                       "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
                         break
-            if (not search_quoted and (update := SEARCH_UPDATE.match(line))
-                    and (prev_search_quoted or not _quoted(context, offset))
+            if (not search_quoted and not search_negated and (update := SEARCH_UPDATE.match(line))
                     and not SEARCH_QUALIFIER.search(update["topic"] or "")):
                 found.append({"kind": "response", "page": page, "quote": update[0], "unit_id": unit_id,
                               "_order": (page or 0, ordinal, number, 0)})
             prev = "" if line.endswith((".", "!", ";", ":")) else line
-            prev_search_quoted = search_quoted or quote_end is not None
+            search_negated = next_search_negated
             if page == 1 and number == 0 and len(line) <= 80 and not line.endswith(".") and TITLE.match(line):
                 found.append({"kind": "records", "page": page, "quote": line, "unit_id": unit_id,
                               "basis": "opening_title", "_order": (page, ordinal, number, 0)})
