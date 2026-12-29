@@ -216,6 +216,7 @@ TIE_EVIDENCE_UNAVAILABLE = "Pending message ties could not be checked"
 TRACKER_ALIAS = "Tracker request reference also appears in the ledger; reconcile it before drafting"
 CLARIFICATION_PENDING = "The agency asked for clarification; reply to its question first"
 PRODUCTION_RECORDED = "Production is recorded; check the response before drafting a no-response reminder"
+PROMISE_DENIED = "Request marked denied; review the denial before drafting a promised-delivery reminder"
 
 
 def _production_hold(row, today):
@@ -258,6 +259,10 @@ def _clarification_hold_reason(row):
     if str(row.get("status", "")).strip().casefold() in ("clarification requested", "needs clarification", "clarify"):
         return CLARIFICATION_PENDING
     return None
+
+
+def _promised_denied(row, clock_kind):
+    return clock_kind == "promised" and str(row.get("status", "")).strip().casefold() == "denied"
 
 
 def _tie_hold_reason(row, waiting):
@@ -347,13 +352,14 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
         if row.get("issues"):
             counts["skipped_issue"] += 1
             continue
+        clock_hold = None
         if any(kind == "determination" for kind, _, _ in clocks) and _production_hold(row, today):
             clocks = [clock for clock in clocks if clock[0] != "determination"]
-            counts["skipped_issue"] += 1
-            if held is not None:
-                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"],
-                             "reason": PRODUCTION_RECORDED})
+            clock_hold = PRODUCTION_RECORDED
         for clock_kind, clock_date, reminder in clocks:
+            if _promised_denied(row, clock_kind):
+                clock_hold = clock_hold or PROMISE_DENIED
+                continue
             ident = item_id(row["agency_key"], row["request_id"], clock_kind, clock_date)
             kinds = [reminder]
             prior = approved.get((ident, reminder))
@@ -365,6 +371,10 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
                               "clock_kind": clock_kind, "clock_date": clock_date, "item_id": ident, "row": row,
                               "signature": setting.get("signature"),
                               "reminder_date": changed.isoformat() if changed else None})
+        if clock_hold:
+            counts["skipped_issue"] += 1
+            if held is not None:
+                held.append({"agency_key": row["agency_key"], "request_id": row["request_id"], "reason": clock_hold})
     return found, counts
 
 
@@ -412,6 +422,8 @@ def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset(
                 reason = "Request needs checking before a reminder can be drafted"
             elif kind == "determination" and _production_hold(row, today):
                 reason = PRODUCTION_RECORDED
+            elif _promised_denied(row, kind):
+                reason = PROMISE_DENIED
             elif match:
                 state = {"pending": "drafted", "approved": "approved", "rejected": "rejected"}.get(match["status"])
                 reason = {"drafted": "Draft ready", "approved": "Approved", "rejected": "Rejected"}.get(
