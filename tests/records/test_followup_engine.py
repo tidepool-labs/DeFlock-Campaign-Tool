@@ -171,6 +171,68 @@ class EngineTests(Base):
                 self.assertEqual(result["queued"], 0)
                 self.assertEqual(self.snapshot(), before)
 
+    def paired_fixture(self, sources, *, timeline_ref="ledger-1", ratings_ref="ledger-1", bound=True,
+                       extra_rating=False):
+        data = items(ask(1, "ALPR search logs", "missing"), ask(2, "Vendor agreement", "answered"))
+        if ratings_ref is not None:
+            data["ledger_request_id"] = ratings_ref
+        out = self.fixture(data=data, received=sources)
+        path = out.parent / fc.REGISTER_NAME
+        register = json.loads(path.read_text())
+        register["requests"][0]["ledger_request_id"] = "ledger-1"
+        path.write_text(json.dumps(register))
+        path = out / "timeline.json"
+        report = json.loads(path.read_text())
+        report["requests"][0]["ledger_request_id"] = timeline_ref
+        if bound:
+            report["register_sha256"] = timeline.register_sha256(register)
+        path.write_text(json.dumps(report))
+        if extra_rating:
+            path = out / "response-items.json"
+            report = json.loads(path.read_text())
+            report["requests"].append(dict(data, request_id="OTHER"))
+            path.write_text(json.dumps(report))
+
+    def test_reply_selects_latest_incoming_under_either_verified_reference(self):
+        self.settings()
+        public, ledger = self.source(), self.source(request_id="ledger-1")
+        older = self.source(received_at=DAY + "T11:00:00Z", item_id="a" * 64)
+        sent = self.source(request_id="ledger-1", received_at=DAY + "T13:00:00Z", filing={"kind": "sent"})
+        cases = (
+            ("public", [public], "lookup_stub"),
+            ("ledger", [ledger], "lookup_stub"),
+            ("mixed", [ledger, older, sent], "lookup_stub"),
+            ("other agency", [dict(ledger, agency_id="beta-pd")], "no_source_message"),
+            ("unrelated", [dict(ledger, request_id="OTHER")], "no_source_message"),
+            ("mixed tie", [public, dict(ledger, item_id="b" * 64)], "ambiguous_source_message"),
+            ("mixed undated", [public, dict(ledger, received_at=None)], "source_message_date_invalid"),
+        )
+        for name, sources, reason in cases:
+            with self.subTest(name=name), mock.patch.object(md, "find_thread", return_value=(None, "lookup_stub")) as find:
+                self.paired_fixture(sources)
+                result = fe.run(self.project, "r1")
+                self.assertEqual((result["queued"], result["would_queue"], result["manual_reasons"]), (0, 0, {reason: 1}))
+                calls = [mock.call(self.project, public["item_id"])] if reason == "lookup_stub" else []
+                self.assertEqual(find.call_args_list, calls)
+
+    def test_reply_does_not_expand_an_unproved_or_conflicting_pair(self):
+        self.settings()
+        public, ledger = self.source(), self.source(request_id="ledger-1")
+        cases = (
+            ("missing rating alias", [ledger], {"ratings_ref": None}, "no_source_message"),
+            ("unbound pair", [ledger], {"bound": False}, "no_source_message"),
+            ("rating disagrees", [public, ledger], {"ratings_ref": "other"}, "request_identity_ambiguous"),
+            ("both disagree with register", [public, ledger], {"timeline_ref": "other", "ratings_ref": "other"},
+             "request_identity_ambiguous"),
+            ("rating claims alias twice", [public, ledger], {"extra_rating": True}, "request_identity_ambiguous"),
+        )
+        for name, sources, options, reason in cases:
+            with self.subTest(name=name), mock.patch.object(md, "find_thread") as find:
+                self.paired_fixture(sources, **options)
+                result = fe.run(self.project, "r1")
+                self.assertEqual((result["queued"], result["would_queue"], result["manual_reasons"]), (0, 0, {reason: 1}))
+                find.assert_not_called()
+
     def two_messages(self):
         self.build_ledger(eml_headers="From: old@agency.example.test\r\n"
                           "Message-ID: <old@agency.example.test>\r\n\r\nold\r\n")
