@@ -181,6 +181,43 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(only(build(reg(row(action="record answer", action_reason=reason)), drafts=[draft]))
                          ["next_action"]["owner"], "G")
 
+    def test_closed_request_keeps_reminder_history_without_a_draft_action(self):
+        close = manual("m1", "closed", "2026-11-03")
+        sent = {"idempotency_key": "s1", "kind": "send_request", "request_id": "L-1", "agency_id": "ag1",
+                "sent_at": "2026-10-20T00:00:00Z", "state": "sent"}
+        draft = {"id": "d1", "kind": "reminder-no-response", "agency_id": "ag1", "request_id": "L-1",
+                 "created_at": "2026-11-01T00:00:00Z"}
+        for status, events in (("closed", []), ("withdrawn", []), ("completed", []), ("open", [close])):
+            register = reg(row(status=status, deadline=clock(state="past_due_reminder")))
+            baseline = only(build(register, outbox=[sent], manual=events))
+            self.assertEqual(baseline["next_action"]["owner"], "none")
+            for state in ("pending", "approved"):
+                with self.subTest(status=status, draft_state=state):
+                    report = build(register, drafts=[{**draft, "status": state}], outbox=[sent], manual=events)
+                    view = only(report)
+                    self.assertTrue(view["closed"])
+                    self.assertEqual(view["next_action"], baseline["next_action"])
+                    self.assertEqual(view["overdue_marks"], [])
+                    drafts = [e for e in view["events"] if e["type"] == "draft"]
+                    self.assertEqual([(e["source"]["draft_id"], e["draft_status"]) for e in drafts], [("d1", state)])
+                    self.assertEqual([e for e in view["events"] if e["type"] != "draft"], baseline["events"])
+                    self.assertEqual(report["unmatched"]["draft"], 0)
+
+    def test_corrected_closure_restores_matching_reminder_action_only(self):
+        events = [manual("m1", "closed", "2026-11-03"), manual("m2", "hand note", "2026-11-04", corrects="m1")]
+        register = reg(row(action="follow up", deadline=clock(state="past_due_reminder")))
+        draft = {"id": "d1", "kind": "reminder-no-response", "status": "pending", "agency_id": "ag1",
+                 "request_id": "L-1", "created_at": "2026-11-01T00:00:00Z"}
+        view = only(build(register, drafts=[draft], manual=events))
+        self.assertFalse(view["closed"])
+        self.assertEqual(view["next_action"], only(build(register, drafts=[draft]))["next_action"])
+        self.assertEqual(view["next_action"]["owner"], "G")
+        self.assertTrue(next(e for e in view["events"] if e["type"] == "closed")["superseded"])
+        self.assertEqual([m["kind"] for m in view["overdue_marks"]], ["statutory_date_passed"])
+        unrelated = build(register, drafts=[{**draft, "request_id": "L-2"}], manual=events)
+        self.assertEqual(unrelated["unmatched"]["draft"], 1)
+        self.assertEqual(only(unrelated), only(build(register, manual=events)))
+
     def test_several_drafts_for_one_request_do_not_break_the_timeline(self):
         base = {"kind": "fee-reply", "status": "pending", "agency_id": "ag1", "request_id": "L-1",
                 "created_at": "2026-11-01T00:00:00Z"}
