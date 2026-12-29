@@ -8,7 +8,7 @@ import re
 from email import policy
 from unittest import mock
 
-from campaign_tool.records import console_journal, console_snapshot, draft_import, mail_drafts, mail_poll
+from campaign_tool.records import approval_queue, console_journal, console_snapshot, draft_import, mail_drafts, mail_poll
 from tests.records.test_console_journal import set_manifest
 from tests.records.test_draft_import import document
 from tests.records.test_mail_drafts import FakeIMAP
@@ -85,7 +85,10 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(len(self.lines()), 2)
 
     def test_inline_edit_waits_for_its_own_check_and_never_approves_the_previous_words(self):
+        approval_queue.reject(self.live, self.pending_id, 'operator', 'fixture')
         ident = self.import_letter()
+        other = self.import_letter(draft_key='next', agency_id='next-office', request_id='req-2',
+                                   body='The next letter has different words.')
         self.make_export()
         self.up()
         token = self.key.token()
@@ -111,6 +114,8 @@ class HostedClickTests(home.HostedDecisions):
         receipt = self.public('GET', '/approve?done=' + ident, token)[2]
         self.assertIn('Edit saved for review', receipt)
         self.assertNotIn('Open the letter you just approved', receipt)
+        self.assertNotIn('The next letter has different words.', receipt)
+        self.assertIn('href="/approve?id=' + other + '">Continue to next letter', receipt)
         self.assertEqual(self.apply(), ['APPLIED'])
         row = self.row(ident)
         self.assertEqual((row['status'], row['body'], row['revision']), ('pending', changed, 1))
@@ -134,8 +139,52 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(result['placed'], 1)
         copy, = fake.messages
         self.assertEqual(copy['folder'], '"Drafts"')
-        self.assertEqual(email.message_from_bytes(copy['raw'], policy=policy.default).get_content().replace('\r\n', '\n'),
-                         changed)
+        message = email.message_from_bytes(copy['raw'], policy=policy.default)
+        self.assertEqual(message['To'], document()['envelope']['to'])
+        self.assertEqual(message['Subject'], document()['envelope']['subject'])
+        self.assertEqual(message.get_content().replace('\r\n', '\n'), changed)
+        self.make_export(RUN + '-3')
+        receipt = self.public('GET', '/approve?done=' + ident, token)[2]
+        self.assertIn('In your Drafts. Send it when ready.', receipt)
+        self.assertIn('The next letter has different words.', receipt)
+
+    def test_refused_choice_and_failed_drafts_copy_keep_the_letter_in_focus(self):
+        approval_queue.reject(self.live, self.pending_id, 'operator', 'fixture')
+        ident = self.import_letter()
+        other = self.import_letter(draft_key='next', agency_id='next-office', request_id='req-2',
+                                   body='Read this other letter next.')
+        self.make_export()
+        self.up()
+        token = self.key.token()
+        route = '/approvals/edit-click-approve'
+        fields = {'id': ident, 'body': self.row(ident)['body'], 'expected_revision': '0', 'return': 'review', 'signature': ''}
+        status, receipt_url, _ = self.public('POST', route, token, **fields)
+        self.assertEqual(status, 303)
+        changed = 'The later version is ready for a decision.'
+        approval_queue.edit(self.live, ident, 'operator', changed, expected_revision=0)
+        self.assertEqual(self.apply(), ['STALE_REVISION'])
+        self.make_export(RUN + '-2')
+        refusal = self.public('GET', receipt_url, token)[2]
+        self.assertIn('It changed after you decided. Decide again if you still want it.', refusal)
+        self.assertIn(changed, refusal)
+        self.assertNotIn('Read this other letter next.', refusal)
+        self.assertEqual(self.public('POST', route, token, **(fields | {'body': changed, 'expected_revision': '1'}))[0], 303)
+        self.assertEqual(self.apply(), ['ALREADY', 'APPLIED'])
+        fake = FakeIMAP()
+        with (mock.patch.object(fake, 'append', return_value=('NO', [])),
+              mock.patch.object(mail_poll, 'connect', return_value=fake)):
+            result = mail_drafts.place(self.live, {'folder': 'Drafts', 'from_addr': 'owner@example.test'},
+                                       only_id=ident, only_revision=self.row(ident)['revision'])
+        self.assertEqual(result['failed'], 1)
+        self.assertEqual(fake.messages, [])
+        self.make_export(RUN + '-3')
+        failure = self.public('GET', receipt_url, token)[2]
+        self.assertIn('Saving it to your mail Drafts failed. Check Drafts first', failure)
+        self.assertIn('The mail service declined the save.', failure)
+        self.assertNotIn('In your Drafts. Send it when ready.', failure)
+        self.assertNotIn('Read this other letter next.', failure)
+        self.assertIn('href="/review?id=' + ident + '">Open the letter', failure)
+        self.assertIn('href="/approve?id=' + other + '">Continue to next letter', failure)
 
     def test_old_and_inline_editors_cannot_both_save_the_same_revision(self):
         old, inline = '/approvals/edit', '/approvals/edit-click-approve'

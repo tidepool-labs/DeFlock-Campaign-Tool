@@ -726,7 +726,7 @@ class SentLetters(Panel):
             status = console_review.approval_status(row, source)
         except mail_send.MailSendError as error:
             status = "refused: " + error.code
-        return status + " | " + console_page_approve.receipt(source, row)
+        return status + " | " + console_page_approve.receipt(source, row)[0]
 
     def test_each_result_live_and_in_a_copy(self):
         unresolved = "partial follow-up: approved; sending is yours (delivery unresolved; reconcile in the outbox before any retry)"

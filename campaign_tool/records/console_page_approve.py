@@ -187,37 +187,51 @@ def inbound(row, model, *, source=None):
 
 
 def receipt(source, row, office=None):
+    """Return the words for the last action and whether that letter still needs the screen."""
     if row.get('letter') and row['letter']['words']:
-        return row['letter']['words']
+        return row['letter']['words'], False
     if row.get('approval_unverified') == 'untrusted':  # its check ran and failed, so never call it G's approval
-        return 'An approval is on record, but we could not confirm it came from you, so it was not used.'
+        return 'An approval is on record, but we could not confirm it came from you, so it was not used.', True
     if row.get('approval_unverified'):  # not verified at all: its origin is unknown
-        return 'An approval is on record, but the system cannot check whether it came from you, so it is not used yet.'
+        return 'An approval is on record, but the system cannot check whether it came from you, so it is not used yet.', True
     if row['status'] != 'approved':
-        if row.get('pending_apply') == 'pending apply: edit' and row.get('edit_pending'):
+        choice = row.get('pending_apply') or ''
+        if choice.startswith('not applied: '):
+            return console_layout.not_used(choice), True
+        if choice == 'pending apply: edit' and row.get('edit_pending'):
             return ('Edit saved for review. Nothing was approved or sent. '
-                    'Come back to Approve after an independent reader checks your changes.')
-        return ('Your approval is saved. The system has not checked it yet, and we do not know yet whether it is in '
-                'your mail Drafts.'
-                if row.get('pending_apply') in RECORDED else 'This letter is not approved yet.')
+                    'Check again after an independent reader reviews your changes.'), True
+        if choice in RECORDED:
+            return ('Your approval is saved. The system has not checked it yet, and we do not know yet whether it is in '
+                    'your mail Drafts.'), False
+        return 'This letter is not approved yet.', True
     try:
         mail = Delivery(source, row)
-        if mail.doubt == 'send':
-            return 'We do not know yet whether this letter was sent. Check Draft history before sending it.'
+        doubt = mail.doubt
+        if doubt == 'send':
+            return 'We do not know yet whether this letter was sent. Check Draft history before sending it.', True
         if mail.sent:  # of this version's own mail the note knows the day
             return (mail.sent == 'mail' and mail_drafts.sent_note(mail.copy)
-                    or 'This letter, or an earlier version of it, was already sent. Check Draft history before sending again.')
-        state = mail.copy.get('state')
+                    or 'This letter, or an earlier version of it, was already sent. Check Draft history before sending again.'), False
+        placement = {} if doubt else mail.sure_copy
     except ERRORS:
-        return 'Approved. We could not check whether it is in your mail Drafts.'
+        return 'Approved. We could not check whether it is in your mail Drafts.', True
+    state = placement.get('state')
     if state in COPIED:
-        return 'In your mail Drafts ✓ %s (at the last check).' % (office or console_layout.words(row['agency_id']))
+        return ('In your Drafts. Send it when ready. (%s, at the last check.)' %
+                (office or console_layout.words(row['agency_id']))), False
+    if state in ('failed', 'refused'):
+        reason = {'imap_append_failed': 'The mail service declined the save.',
+                  'imap_select_failed': 'The mail service could not open Drafts.',
+                  'imap_failed': 'The connection to your mail service failed.',
+                  'body_has_draft_residue': 'Remove the template notes and have the letter checked again.'}.get(
+            placement.get('code'), '')
+        return ('Approved. Saving it to your mail Drafts %s. Check Drafts first, then open the approved letter for your options.' %
+                ('failed' if state == 'failed' else 'was refused') + (' ' + reason if reason else '')), True
+    if state == 'superseded':
+        return 'Approved. A newer version replaced the copy in your mail Drafts.', True
     # A known result is said plainly. No result is not proof of absence (an interrupted save may have worked).
-    return {'failed': 'Approved. Saving it to your mail Drafts failed.',
-            'refused': 'Approved. Saving it to your mail Drafts was refused.',
-            'superseded': 'Approved. A newer version replaced the copy in your mail Drafts.'}.get(
-        state,
-        'Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.')
+    return ('Approved. We do not know yet whether it is in your mail Drafts. Look there before you save or send another copy.'), False
 
 
 def serve(handler):
@@ -241,20 +255,34 @@ def serve(handler):
         model.update(ask_ledger.mail_context(source, rows.values()))
         from .console_page_facts import letter_offices, list_names
         model['mail_offices'] = letter_offices(model['mail_offices'], list_names(options['project'], options['run_id']))
+        queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
+        ids = [row['id'] for row in queue]
         note = ''
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))
-            # The page below shows the next letter, so the guide's "this same letter" is not the one just approved.
-            letter = rows[ident].get('letter')
-            approved = rows[ident]['status'] == 'approved' or _saved(rows[ident])
+            last = rows[ident]
+            words, stay = receipt(source, last, office)
+            approved = last['status'] == 'approved' or _saved(last)
             note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter%s</a></p>' % (
-                esc(receipt(source, rows[ident], office)), esc(ident), ' you just approved' if approved and not letter else ''))
+                esc(words), esc(ident), ' you just approved' if approved and not last.get('letter') else ''))
+            if stay and (ident not in ids or last.get('edit_pending')):
+                title = 'Letter to ' + (office or console_layout.words(last['agency_id']))
+                others = [item for item in ids if item != ident]
+                hold = (model.get('held_mail') or {}).get(ident)
+                if hold and last['status'] == 'pending' and not last.get('edit_pending'):
+                    note += '<p>%s</p>' % esc(hold)
+                links = '<a href="/approve?done=%s">Check again</a>' % esc(ident)
+                if others:
+                    links += ' · <a href="/approve?id=%s">Continue to next letter</a>' % esc(others[0])
+                count = '<p>%d left</p>' % len(others) if others else ''
+                return handler._send(200, console_layout.shell('Approve', '%s<h1>%s</h1>%s<p>%s</p>' % (
+                    count, esc(title), note, links), active='Approve'))
+            if stay:
+                field = 'id'  # A refused choice can be made again here when the current wording is ready.
         note += letters_note(rows.values(), model['mail_offices'], ident if field == 'done' else None)
-        queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
         blocked = held_note(rows.values(), queue, model.get('held_mail'), model.get('mail_offices'))
         saved = saved_note(rows.values(), model.get('held_mail'), model.get('mail_offices'),
                            ident if field == 'done' else None)  # only when nothing waits: one letter at a time
-        ids = [row['id'] for row in queue]
         if field == 'id' and ident not in ids:
             return handler._fail(404)
         if not queue:
