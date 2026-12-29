@@ -26,8 +26,8 @@ personal data and private/request-status details. It is an editor's attestation,
 
 `lead` and `context` may mark bold words as `**why**`. A number card carries no source line: the caption names the
 source and links it. A Story has no caption, so a number Story is drawn only when `url` is the address on the card
-(`site`, with or without a `#part`); that page must name the source and any licence credit. Otherwise only the feed
-image is drawn and the preview says so. News and council cards name a source under each item.
+(`site`, with or without a plain `#part` anchor, and no `?` query or `#/` route); that page must name the source and
+any licence credit. Otherwise only the feed image is drawn and the preview says so. News and council cards name a source under each item.
 Text that would not fit on a card, or uses characters the bundled font lacks, is refused: shorten or reword it.
 The Morro Bay vendor and legal-claim checks read the whole caption, including `note`, `credit` and hashtags.
 

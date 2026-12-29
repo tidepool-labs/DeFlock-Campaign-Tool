@@ -158,6 +158,12 @@ class InstagramDraftTests(unittest.TestCase):
         for present in ("These are statewide numbers.", "Source: Cedar Agency", "CC BY-SA 4.0", stat["url"]):
             self.assertIn(present, draft[-1])
         self.assertNotIn("**", social_instagram._alt(draft))
+        for part, drawn in (("", True), ("#traffic-2", True), ("?documentid=123", False), ("?itemid=7", False),
+                            ("#/documents/123", False), ("/more", False)):  # a Story only for the printed page
+            with self.subTest(part=part):
+                formats = social_instagram._formats({**stat, "url": "https://cedar.example/proof" + part},
+                                                    "cedar.example/proof")
+                self.assertEqual("story" in formats, drawn)
         for key, bad, message in (("lead", "Personal plate 7AB**C123**.", "privacy lint"), ("lead", "Half **bold", "bold words"),
                                   ("context", "Morro **Bay** Flock searches.", "Motorola/Vigilant")):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, message):

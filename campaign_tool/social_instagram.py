@@ -309,10 +309,12 @@ def _text_height(category, headline, blocks, size):
 
 def _formats(row, site):
     """The images of one validated draft. A Story has no caption and a number card carries no source line, so a number
-    Story is drawn only when the address printed on it is the page the draft cites."""
+    Story is drawn only when the address printed on it is the page the draft cites. A query, or a route after #, names
+    another page that the card does not print."""
     if row["kind"] == "stat":
         cited = urlsplit(row["url"])
-        if cited.netloc.lower() + cited.path.rstrip("/") != site:
+        if (cited.netloc.lower() + cited.path.rstrip("/") != site or cited.query
+                or not re.fullmatch(r"[\w-]*", cited.fragment)):
             return {"feed": FORMATS["feed"]}
     return FORMATS
 
