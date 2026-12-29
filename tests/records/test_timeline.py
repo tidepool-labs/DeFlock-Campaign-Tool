@@ -278,6 +278,25 @@ class MergeTests(unittest.TestCase):
             self.assertEqual((correction["source"]["event_id"], correction["corrects"]), ("m2", "m1"))
             self.assertEqual((promise["type"], promise["new_dates"]), ("promised date", ["2030-02-02"]))
 
+    def test_every_future_correction_waits_for_its_day(self):
+        register = {"as_of": "2030-01-27", "requests": [row(
+            deadline=clock(state="past_due_reminder", due="2030-01-17"))]}
+
+        def current(events, as_of="2030-01-27"):
+            report = only(build({**register, "as_of": as_of}, manual=events))
+            first = next(e for e in report["events"] if e["source"].get("event_id") == "m1")
+            return (report["stage"], report["closed"], report["overdue_marks"], report["next_action"],
+                    report["extension_chain"], first["superseded"])
+
+        closure = manual("m1", "closed", "2030-01-26")
+        control = current([closure])
+        for kind in ("call", "extension notice", "production"):  # a note, a later stage, a completion
+            events = [closure, manual("m2", kind, "2030-01-28", corrects="m1")]
+            with self.subTest(kind=kind):
+                self.assertEqual(current(events), control)
+                later = current(events, as_of="2030-01-28")
+                self.assertEqual((later[1], later[-1]), (False, True))
+
     def test_events_are_dated_oldest_first_and_unmatched_are_counted(self):
         stray = {"idempotency_key": "kx", "kind": "send_request", "request_id": "OTHER", "agency_id": "ag1",
                  "sent_at": "2026-10-01T00:00:00Z", "state": "sent", "message_id": None}

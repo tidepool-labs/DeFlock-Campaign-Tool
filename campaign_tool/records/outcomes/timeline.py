@@ -108,8 +108,10 @@ def _event(day, kind, summary, source, **extra):
     return {"date": _iso(day), "type": kind, "summary": summary, "source": source, **extra}
 
 
-def _future_completion(event, today):
-    return (event["type"] in COMPLETION_TYPES and (day := _day(event["date"])) is not None and day > today)
+def _not_yet(event, today):
+    """A completion or a correction dated after today: kept in history, without effect until its day."""
+    return ((event["type"] in COMPLETION_TYPES or bool(event.get("corrects")))
+            and (day := _day(event["date"])) is not None and day > today)
 
 
 AGENCY_WIDE = "agency-wide"  # next_steps.AGENCY_WIDE: the queue label for a draft tied to no single request
@@ -318,8 +320,8 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
             event = _event(_day(m.get("date")), m["type"], m.get("summary") or m["type"],
                            {"kind": "manual", "event_id": event_id, "actor": m.get("actor")},
                            new_dates=new, superseded=False, corrects=corrects)
-            # A future completion stays in the journal but cannot supersede current evidence yet.
-            if corrects and corrects in manual_by_id and not _future_completion(event, today):
+            # A future completion or correction stays in the journal but changes nothing yet.
+            if corrects and corrects in manual_by_id and not _not_yet(event, today):
                 manual_by_id[corrects]["superseded"] = True
             manual_by_id[event_id] = event
             events.append(event)
@@ -331,9 +333,9 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                  {"kind": "register", "request": row.get("request_id")}))
         events = [e for e in events if e["date"] or e["type"] == "extension notice"]
         events.sort(key=lambda e: (e["date"] or "9999", e["type"], json.dumps(e["source"], sort_keys=True)))
-        # Keep future completions in history, not in the current stage, marks or action.
+        # Keep future completions and corrections in history, not in the current stage, marks or action.
         # Promise dates still describe obligations ahead, not events that completed the request.
-        live = [e for e in events if not e.get("superseded") and not _future_completion(e, today)]
+        live = [e for e in events if not e.get("superseded") and not _not_yet(e, today)]
         closed = any(e["type"] == "closed" for e in live) or str(row.get("status", "")).casefold() in (
             "complete", "completed", "closed", "withdrawn", "fulfilled")
         reached = {"not_started"}
