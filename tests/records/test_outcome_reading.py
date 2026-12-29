@@ -39,6 +39,30 @@ class ReadingTests(unittest.TestCase):
             self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest()[:12], text)
         self.assertEqual(text.count("PRIVATE — REVIEW REQUIRED — NOT FOR PUBLICATION"), 2)
 
+    def test_other_run_inputs_do_not_enter_current_packet(self):
+        def section(text, name):
+            return text.split(f'<section id="{name}">', 1)[1].split('</section>', 1)[0]
+
+        current = reading.render(self.directory)
+        self.assertNotIn("run_id", self.register)
+        self.assertIn("<table", section(current, "register"))
+        self.assertIn("<table", section(current, "comparison"))
+        self.assertIn("Invented Agency", section(current, "factsheets"))
+        for stale in ({"factsheets"}, {"comparison"}, {"factsheets", "comparison"}):
+            with self.subTest(stale=stale):
+                for name, report in (("factsheets", self.facts), ("comparison", self.comparison)):
+                    report["run_id"] = "fictional-prior-run" if name in stale else self.directory.name
+                self.save()
+                text = reading.render(self.directory)
+                self.assertFalse("fictional-prior-run" in text, "packet exposed the stale run ID")
+                for name in ("factsheets", "comparison", "register"):
+                    rendered = section(text, name)
+                    if name in stale:
+                        heading = section(current, name).split("</h2>", 1)[0] + "</h2>"
+                        self.assertEqual(rendered.strip(), heading + "\n<p>Unreadable (reading_run_mismatch)</p>")
+                    else:
+                        self.assertEqual(rendered, section(current, name))
+
     def test_escaping_and_accessible_structure(self):
         from html.parser import HTMLParser
         import html
