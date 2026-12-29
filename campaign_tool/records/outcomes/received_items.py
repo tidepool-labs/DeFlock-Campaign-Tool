@@ -87,19 +87,18 @@ SEARCH_UPDATE = re.compile(r"(?<!\S)our search for responsive records"
                            r" (?:is ongoing|continues)(?:\.(?=\s|$)|$)", _I)
 # Prefer unambiguous prose endings over headings, ellipses, initials and short abbreviations.
 SEARCH_SENTENCE_END = re.compile(r"(?<![\w.])[a-z]{4,}[.!?](?=\s|$)")
+SEARCH_SPEECH = (
+    r"according\s+to|as\s+follows|said|says?|saying|stat(?:e|es|ed|ing)|wrote|writ(?:es?|ten|ing)|"
+    r"report(?:s|ed|ing)?|claim(?:s|ed|ing)?|quot(?:e|es|ed|ing)|noted|reads?|told|excerpt|forwarded")
 SEARCH_ATTRIBUTED = re.compile(
     r'''["“”„‟‘«»‹›]|(?<!\w)['’]|['’](?!\w)|'''
-    r"\b(?:according to|as follows|said|says?|saying|stat(?:e|es|ed|ing)|wrote|writ(?:es?|ten|ing)|"
-    r"report(?:s|ed|ing)?|claim(?:s|ed|ing)?|quot(?:e|es|ed|ing)|noted|reads?|told|"
-    r"excerpt|previous|prior|earlier|original|forwarded)\b", _I)
+    rf"\b(?:{SEARCH_SPEECH}|previous|prior|earlier|original)\b", _I)
 SEARCH_PRIOR_INTRO = re.compile(
     r"\b(?:previous|prior|earlier|original|forwarded) (?:reply|response|message|email|letter)"
     r"(?:\s*:|,?\s+(?:we |they )?(?:said|stated|wrote|reads?|follows)(?:\s*:|(?=\s*$)))|"
     r"\b(?:said|stated|wrote|reported) the following\b[^.?!:]*[.:]|\bas follows\s*[.:]", _I)
-# A verb that hands the following words to a speaker, as in "A colleague said:".
-SEARCH_SPEAKER = re.compile(
-    r"\b(?:according to|as follows|said|says?|saying|states|stated|stating|wrote|writes|"
-    r"reported|claims|claimed|quotes|quoted|quoting|noted|reads|told|forwarded|excerpt)\b", _I)
+# A speech word that hands the following words to a speaker, as in "A colleague said:".
+SEARCH_SPEAKER = re.compile(rf"\b(?:{SEARCH_SPEECH})\b", _I)
 SEARCH_QUOTE_END = {'"': '"', "'": "'", '“': '”', '‘': '’', '«': '»', '‹': '›', '„': '“', '‟': '”'}
 SEARCH_QUOTE_MARK = re.compile(r'''["“”„‟‘«»‹›]|(?<!\w)['’]|['’](?!\w)''')
 SEARCH_UNCERTAIN = re.compile(
@@ -301,6 +300,7 @@ def _candidates(units):
     search_boundary = True
     search_uncertain = awaiting_quote = False
     search_spoken = False  # the unfinished sentence hands its following words to a speaker
+    search_last = ""  # its last word, so a two-word phrase may wrap across a line
     search_quote_ends = []
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
@@ -313,15 +313,17 @@ def _candidates(units):
                     search_allowed = False
                 search_boundary = True
                 awaiting_quote = awaiting_quote or search_spoken
+                search_last = ""
                 continue
             if HISTORY.match(line):
                 skip_rest = True
             if search_allowed and not (skip_rest or line.startswith(">")):
                 prose, closed_quote, quote_intro_end = _search_prose(line, search_quote_ends)
-                intro = None if awaiting_quote else SEARCH_PRIOR_INTRO.search(prose)
+                carried = search_last + " " if search_last else ""
+                intro = None if awaiting_quote else SEARCH_PRIOR_INTRO.search(carried + prose)
                 awaiting_quote = awaiting_quote or intro is not None
                 in_history = awaiting_quote
-                if awaiting_quote and (body := line[intro.end() if intro else 0:].lstrip()):
+                if awaiting_quote and (body := line[max(intro.end() - len(carried), 0) if intro else 0:].lstrip()):
                     # A delimited historical block ends at its matching quote; undelimited history does not reset.
                     search_allowed = body[0] in SEARCH_QUOTE_END
                     awaiting_quote = False
@@ -345,8 +347,10 @@ def _candidates(units):
                 # Someone else's words follow: hold them like a prior reply until a quotation delimits them.
                 # A quotation delimits them itself.
                 search_spoken = not search_quote_ends and (
-                    bool(SEARCH_SPEAKER.search(tail)) or (search_spoken and not (end or closed_quote)))
+                    bool(SEARCH_SPEAKER.search(tail if end else carried + tail))
+                    or (search_spoken and not (end or closed_quote)))
                 awaiting_quote = awaiting_quote or (search_spoken and tail.endswith((':', ',')))
+                search_last = tail.split()[-1] if tail else ""
             elif skip_rest or line.startswith(">"):
                 search_allowed = False
             if skip_rest or line.startswith(">") or "?" in line:
