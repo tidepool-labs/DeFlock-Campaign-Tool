@@ -773,6 +773,41 @@ class ReminderStatus(Base):
                     self.assertEqual((status_row["clock_date"], status_row["due"]), ("2030-01-12", "2030-01-13"))
         self.assertEqual(queue, [approved])
 
+    def test_explicit_denial_holds_the_promised_reminder_without_changing_history(self):
+        self.enable()
+        settings = fc.load_settings(self.root)
+        promise = {"state": "passed", "date": "2030-01-20"}
+        before = dict(row(state="determined", status="partial", promised=promise),
+                      ledger_request_id="ledger-1", production_at="2030-01-09")
+        unrelated = row(request="unrelated", state="determined", promised=promise)
+        reminder = fc.plan(doc([before]), settings, [], as_of=AS_OF)[0]
+        prior = {"id": "prior-reminder", "item_id": reminder["item_id"],
+                 "kind": fc.REMINDERS[1], "status": "approved", "updated_at": "2030-01-21"}
+        queue = [prior.copy()]
+        self.assertEqual([c["kind"] for c in fc.plan(doc([before]), settings, queue, as_of=AS_OF)],
+                         [fc.REMINDERS[1], fc.NOTICE])
+
+        for status in ("denied", "  DeNiEd  "):
+            with self.subTest(status=status):
+                denied = before | {"status": status}
+                report = doc([denied, unrelated])
+                held = []
+                planned, _ = fc._plan(report, settings, queue, AS_OF, held=held)
+                self.assertEqual([(c["request_id"], c["kind"]) for c in planned],
+                                 [("unrelated", fc.REMINDERS[1])])
+                result = fc.reminder_status(report, settings, queue, as_of=AS_OF)[0]
+                self.assertEqual(held, [{"agency_key": "ag1", "request_id": "req-1", "reason": result["reason"]}])
+                self.assertIn("review the denial", result["reason"].casefold())
+                self.assertIsNone(result["state"])
+                self.assertNotIn("queue_id", result)
+                self.assertEqual((result["clock_date"], result["due"]), ("2030-01-20", "2030-01-21"))
+                tied = fc.reminder_status(report, settings, queue, as_of=AS_OF, waiting={("ag1", "ledger-1")})[0]
+                self.assertEqual(tied["reason"], fc.TIE_PENDING)
+                unrecorded = denied | {"answer_arrived": {"state": "arrived_unrecorded"}}
+                self.assertEqual(fc.reminder_status(doc([unrecorded]), settings, queue, as_of=AS_OF)[0]["reason"],
+                                 fc.RECORD_FIRST)
+        self.assertEqual(queue, [prior])
+
     def test_six_states_identity_and_purity(self):
         self.enable()
         settings = fc.load_settings(self.root)
