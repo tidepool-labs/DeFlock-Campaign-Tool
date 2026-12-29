@@ -328,7 +328,8 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
         # A mailbox follow-up can prove the latest contact without being the original submission.
         # Keep the register's original day on the board when no dated Sent event already covers it.
         if (any(e.get("mail_kind") == "followup" for e in events) and _day(row.get("submitted_at"))
-                and not any(e["type"] == "sent" and e["date"] and not e.get("superseded") for e in events)):
+                and not any(e["type"] == "sent" and e["date"] and not e.get("superseded") and not _not_yet(e, today)
+                            for e in events)):
             events.append(_event(_day(row["submitted_at"]), "sent", "earlier request submitted",
                                  {"kind": "register", "request": row.get("request_id")}))
         events = [e for e in events if e["date"] or e["type"] == "extension notice"]
