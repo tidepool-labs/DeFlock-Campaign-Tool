@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 from . import approval_queue, ask_ledger, console_board, console_layout, console_review, letter_send, mail_drafts, mail_send
 from .ask_gate import MAIL as MAIL_KINDS
-from .console_snapshot import COPIED, Delivery
+from .console_snapshot import COPIED, Delivery, deliveries
 from .outcomes.reading import esc
 
 REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missing-records'}
@@ -142,6 +142,27 @@ def letters_note(rows, offices=None, skip=None):
             if items else '')
 
 
+def outcomes_note(source, rows, offices, skip):
+    """Keep late refusals and failed placement visible after the operator has opened another letter."""
+    rows = [r for r in rows if r['id'] != skip and r['kind'] in MAIL_KINDS and not r.get('letter')]
+    refused = [r for r in rows if r['status'] == 'pending' and (r.get('pending_apply') or '').startswith('not applied: ')]
+    approved = [r for r in rows if r['status'] == 'approved' and not r.get('approval_unverified')]
+    failed = []
+    try:
+        if approved:
+            failed = [r for r, mail in zip(approved, deliveries(source, approved))
+                      if not mail.sent and not mail.doubt and mail.sure_copy.get('state') in ('failed', 'refused')]
+    except ERRORS:
+        pass  # An unreadable history is not evidence of a failure for any particular letter.
+    if not (refused or failed):
+        return ''
+    items = []
+    for row, label in [(r, 'Choice declined') for r in refused] + [(r, 'Drafts save failed') for r in failed]:
+        name = offices.get(row['id'], (None, None))[1] or console_layout.words(row['agency_id'])
+        items.append('<li><a href="/approve?done=%s">%s</a> · %s</li>' % (esc(row['id']), esc(name), label))
+    return '<section class="draft" aria-label="Letters to check"><ul class="named">%s</ul></section>' % ''.join(items)
+
+
 def pending(rows, model, today):
     """Exact agency/request match; unknown deadlines do not outrank known overdue ones."""
     from . import console_home
@@ -258,6 +279,7 @@ def serve(handler):
         queue = pending(rows.values(), model, datetime.now(ZoneInfo('America/Los_Angeles')).date())
         ids = [row['id'] for row in queue]
         note = ''
+        last_seen = ident if field == 'done' else None
         if field == 'done':
             _, office = model['mail_offices'].get(ident, (None, None))
             last = rows[ident]
@@ -279,10 +301,11 @@ def serve(handler):
                     count, esc(title), note, links), active='Approve'))
             if stay:
                 field = 'id'  # A refused choice can be made again here when the current wording is ready.
-        note += letters_note(rows.values(), model['mail_offices'], ident if field == 'done' else None)
+        note += outcomes_note(source, rows.values(), model['mail_offices'], last_seen)
+        note += letters_note(rows.values(), model['mail_offices'], last_seen)
         blocked = held_note(rows.values(), queue, model.get('held_mail'), model.get('mail_offices'))
         saved = saved_note(rows.values(), model.get('held_mail'), model.get('mail_offices'),
-                           ident if field == 'done' else None)  # only when nothing waits: one letter at a time
+                           last_seen)  # only when nothing waits: one letter at a time
         if field == 'id' and ident not in ids:
             return handler._fail(404)
         if not queue:

@@ -168,6 +168,9 @@ class HostedClickTests(home.HostedDecisions):
         self.assertIn('It changed after you decided. Decide again if you still want it.', refusal)
         self.assertIn(changed, refusal)
         self.assertNotIn('Read this other letter next.', refusal)
+        other_page = self.public('GET', '/approve?id=' + other, token)[2]
+        self.assertIn('Choice declined', other_page)
+        self.assertIn('href="' + receipt_url + '"', other_page)
         self.assertEqual(self.public('POST', route, token, **(fields | {'body': changed, 'expected_revision': '1'}))[0], 303)
         self.assertEqual(self.apply(), ['ALREADY', 'APPLIED'])
         fake = FakeIMAP()
@@ -185,6 +188,10 @@ class HostedClickTests(home.HostedDecisions):
         self.assertNotIn('Read this other letter next.', failure)
         self.assertIn('href="/review?id=' + ident + '">Open the letter', failure)
         self.assertIn('href="/approve?id=' + other + '">Continue to next letter', failure)
+        other_page = self.public('GET', '/approve?id=' + other, token)[2]
+        self.assertIn('Drafts save failed', other_page)
+        self.assertIn('href="' + receipt_url + '"', other_page)
+        self.assertIn('Read this other letter next.', other_page)
 
     def test_old_and_inline_editors_cannot_both_save_the_same_revision(self):
         old, inline = '/approvals/edit', '/approvals/edit-click-approve'
