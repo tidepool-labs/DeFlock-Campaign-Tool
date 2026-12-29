@@ -265,6 +265,40 @@ class EventsImport(unittest.TestCase):
         self.assertEqual(result["unmapped"], [])
         self.assertEqual(len(result["events"][0]["summary"]), 200)
 
+    def test_composed_id_must_fit_correction_field_without_truncation(self):
+        for agency in ("a1", "fable-bay", "longer-fictional-office"):
+            request_map = {("REF-1", agency): "req-1"}
+            prefix = f"tsv-{agency}-"
+            for length in (127, 128, 129):
+                with self.subTest(agency=agency, length=length):
+                    source_id = "r" * (length - len(prefix))
+                    result = ei.plan(tsv([row(source_id, "closed")]), request_map, agency)
+                    if length <= 128:
+                        self.assertEqual([event["event_id"] for event in result["events"]],
+                                         [prefix + source_id])
+                        self.assertEqual(result["refused"], [])
+                    else:
+                        self.assertEqual(result["events"], [])
+                        self.assertEqual(result["refused"], [source_id])
+
+    def test_overlong_id_preview_blocks_mixed_batch_and_preserves_history(self):
+        self.stage_rows([row("old", "call")])
+        self.assertEqual(self.command("--apply")[0], 0)
+        before = self.journal.read_bytes()
+        long_id = "r" * (129 - len("tsv-alpha-pd-"))
+        self.stage_rows([row("old", "call"), row("new", "closed"),
+                         row(long_id, "closed", what_happened="Do not print this summary"),
+                         row("missing", "call", "REF-404")])
+        for flags in ((), ("--apply", "--allow-unmapped")):
+            with self.subTest(flags=flags):
+                code, output = self.command(*flags)
+                result = json.loads(output)
+                self.assertEqual((code, result["blocked"], result["refused"]), (1, True, [long_id]))
+                self.assertEqual((result["added"], result["already_present"]), (0, 1))
+                self.assertEqual(result["unmapped"], ["missing"])
+                self.assertNotIn("Do not print", output)
+                self.assertEqual(self.journal.read_bytes(), before)
+
     def test_refused_rows_never_print_content_or_apply_even_when_allowed(self):
         for changes in ({"what_happened": "private > content"}, {"source": "private < content"},
                         {"date": "2026-02-30"}, {"date": "2026-11-05extra"},
