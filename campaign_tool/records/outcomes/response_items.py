@@ -23,6 +23,7 @@ import stat
 
 from ..understanding.evidence import read_pinned, sha
 from . import received_items as _ri
+from .analysis_ready import sent_without_release
 
 SCHEMA = "records-response-items-v1"
 MAX_INPUT_BYTES = 64 * 1024 * 1024
@@ -215,7 +216,8 @@ def analyse(register, received, page_text, *, run_id):
     received-items.json; page_text: {item_id: [(page, text), ...]}."""
     items = {}
     for item in received.get("items", []):
-        items.setdefault(item["item_id"], item)
+        if not sent_without_release(item):
+            items.setdefault(item["item_id"], item)
     unlinked = 0
     joined = {}
     for item_id in sorted(items):
@@ -299,7 +301,8 @@ def _parse(raw):
 def _page_text(db, processing, received):
     out = {}
     for item in received.get("items", []):
-        if item.get("kind") in RESPONSE_KINDS and item.get("agency_id") and item.get("request_id"):
+        if (item.get("kind") in RESPONSE_KINDS and not sent_without_release(item)
+                and item.get("agency_id") and item.get("request_id")):
             units, _, _ = _ri._current_units(db, processing, item["original_sha256"])
             out[item["item_id"]] = [(u["page"], u["text"]) for u in units]
     return out
