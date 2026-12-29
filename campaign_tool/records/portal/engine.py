@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from .notice import DOCUMENT_LINK
-from .policy import PortalError, url_parts
+from .policy import MAX_DOCUMENT_BYTES, PortalError, url_parts
 from .store import digest_bytes
 
 COLLECTION_REQUEST = "collection-page-v1"  # rows of an older engine; never fetched as documents
@@ -70,7 +70,7 @@ class Limits:
     run_timeout: float = 1200
 
     def __post_init__(self):
-        caps = {"max_total_bytes":1024*1024*1024,"max_bytes":100*1024*1024,"max_items":1000,"max_redirects":10,
+        caps = {"max_total_bytes":1024*1024*1024,"max_bytes":MAX_DOCUMENT_BYTES,"max_items":1000,"max_redirects":10,
                 "max_attempts":10,"zip_members":10000,"zip_expanded":1024*1024*1024,"zip_ratio":1000}
         for name, cap in caps.items():
             value = getattr(self,name)

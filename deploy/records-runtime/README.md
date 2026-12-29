@@ -271,7 +271,7 @@ before anything runs:
 | --- | --- | --- |
 | `PORTAL_EGRESS_FILE` | absolute in-container path of the root-owned `independent-portal-egress` policy (docs/RECORDS-PORTAL.md) | absolute, shell-safe |
 | `PORTAL_MAX_ITEMS` | documents fetched per run | 1 to 1000 |
-| `PORTAL_MAX_BYTES` | largest single body | 1 to 100 MiB, not above the total |
+| `PORTAL_MAX_BYTES` | largest single body | 1 byte to 256 MiB, not above the total; 25 MiB without a plan override |
 | `PORTAL_TOTAL_BYTES` | bytes fetched per run | 25 MiB to 1 GiB |
 | `PORTAL_REQUEST_TIMEOUT` | seconds per request | 1 to 120 |
 

@@ -1387,19 +1387,22 @@ class RendererTests(unittest.TestCase):
                 ("LIVE", str(RUNTIME / "targets" / template))]
 
     def test_live_portal_plan_adds_only_the_portal_download_argv(self):
-        # PORTAL-ARGV-1: same as the LIVE plan except the portal stage's download flags and caps.
+        # PORTAL-ARGV-1: the renderer and stage must both accept the maximum body,
+        # without changing any other stage or adding flags to the plain LIVE plan.
+        cap = 256 * 1024**2
+        values = dict(self.PORTAL, PORTAL_MAX_BYTES=str(cap), PORTAL_TOTAL_BYTES=str(cap))
         phase1 = {s["name"]: s for s in self.render_ocr_plan(
             "live-container.json.in", self.ocr_container_values(), out=self.tmp / "out-p1")["stages"]}
         plan = self.render_ocr_plan("live-portal-container.json.in",
-                                    self.ocr_container_values(**self.PORTAL), out=self.tmp / "out-p2")
+                                    self.ocr_container_values(**values), out=self.tmp / "out-p2")
         stages = {s["name"]: s for s in plan["stages"]}
         self.assertEqual(list(stages), list(phase1))
         portal = stages.pop("portal")
         self.assertEqual(portal["argv"], phase1["portal"]["argv"] + [
             "--portal-egress-file", "/srv/flock-live/portal-egress.json",
-            "--portal-max-bytes", "5242880", "--portal-request-timeout", "25"])
+            "--portal-max-bytes", str(cap), "--portal-request-timeout", "25"])
         self.assertEqual(plan["portal"], {"fetch": {"apply": True, "max_items": 5,
-                                                   "max_bytes_total": 31457280}})
+                                                   "max_bytes_total": cap}})
         self.assertEqual({k: portal[k] for k in ("timeout_seconds", "on_fail")},
                          {k: phase1["portal"][k] for k in ("timeout_seconds", "on_fail")})
         for name, stage in stages.items():
@@ -1408,12 +1411,12 @@ class RendererTests(unittest.TestCase):
         from campaign_tool.records import run_stages  # noqa: PLC0415
         argv = self.render.run_orchestrator.stage_argv(plan, portal)
         self.assertEqual(argv[-5:], ["--portal-download", "--portal-max-items", "5",
-                                     "--portal-total-bytes", "31457280"])
+                                     "--portal-total-bytes", str(cap)])
         args = run_stages.parser().parse_args(argv[argv.index("campaign_tool.records.run_stages") + 1:])
         self.assertFalse(run_stages.config_invalid(args))
         self.assertEqual((args.portal_download, args.portal_max_items, args.portal_max_bytes,
                           args.portal_request_timeout, args.portal_egress_file),
-                         (True, 5, 5242880, 25, "/srv/flock-live/portal-egress.json"))
+                         (True, 5, cap, 25, "/srv/flock-live/portal-egress.json"))
         # The plain LIVE plan has no portal block: the engine adds no download flag.
         plain = self.render_ocr_plan("live-container.json.in", self.ocr_container_values(),
                                      out=self.tmp / "out-p3")
@@ -1443,7 +1446,7 @@ class RendererTests(unittest.TestCase):
                                    ("PORTAL_MAX_ITEMS", "1001", "expected 1 to 1000"),
                                    ("PORTAL_MAX_ITEMS", "five", "non-negative integer"),
                                    ("PORTAL_MAX_ITEMS", "05", "leading zeros"),
-                                   ("PORTAL_MAX_BYTES", "104857601", "expected 1 to"),
+                                   ("PORTAL_MAX_BYTES", "268435457", "expected 1 to 268435456"),
                                    ("PORTAL_TOTAL_BYTES", "1073741825", "expected 26214400 to"),
                                    ("PORTAL_TOTAL_BYTES", "26214399", "expected 26214400 to"),
                                    ("PORTAL_REQUEST_TIMEOUT", "121", "expected 1 to 120"),

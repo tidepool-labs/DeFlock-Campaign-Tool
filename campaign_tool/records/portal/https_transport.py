@@ -13,7 +13,7 @@ import stat
 import time
 from datetime import datetime,timezone
 from .engine import Response
-from .policy import PortalError,hostname,safe_ancestors,url_parts,strict_json
+from .policy import MAX_DOCUMENT_BYTES,PortalError,hostname,safe_ancestors,url_parts,strict_json
 
 
 def _dns_worker(host,pipe):
@@ -166,7 +166,7 @@ class StdlibHTTPS:
     def __init__(self,*,apply=False,approval_loader=None,egress_loader=None,origin_host=None,
                  max_bytes=25*1024*1024,resolver=None,connector=None,clock=time.monotonic,
                  wall=lambda:datetime.now(timezone.utc), run_budget=None):
-        if type(max_bytes) is not int or not 1<=max_bytes<=100*1024*1024:
+        if type(max_bytes) is not int or not 1<=max_bytes<=MAX_DOCUMENT_BYTES:
             raise ValueError("invalid_limit")
         self.apply=apply;self.approval_loader=approval_loader;self.egress_loader=egress_loader
         self.origin=origin_host;self.max_bytes=max_bytes
