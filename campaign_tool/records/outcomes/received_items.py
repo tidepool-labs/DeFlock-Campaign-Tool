@@ -81,6 +81,13 @@ PHRASES = {
         r"\battached are (?:the )?responsive records\b",
         r"\bthe responsive records are (?:enclosed|attached)\b")],
 }
+# A direct, affirmative search update is a response, not evidence of delivery.
+# Match from the start of the line and cite only this sentence, not a following delivery.
+SEARCH_UPDATE = re.compile(r"^our search for responsive records"
+                           r"(?: (?:about|concerning|for|regarding) (?P<topic>[\w -]{1,160}?))?"
+                           r" (?:is ongoing|continues)(?:\.(?=\s|$)|$)", _I)
+# Do not read past another predicate or qualifier as though it were part of the topic.
+SEARCH_QUALIFIER = re.compile(r"\b(?:is|are|was|were|continues?|may|might|could|would|will|if|unless|not|but)\b", _I)
 TITLE = re.compile(r"^(?:[A-Za-z0-9&.,'()/-]+ ){0,8}(?:Policy|Contract|Agreement|Audit Log|Search Log)"
                    r"(?: [A-Za-z0-9&.,'()/-]+){0,4}$")
 NEGATION = re.compile(r"(?:\bnot\b|n't\b|\bnever\b|\bno\b|\bif\b|\bunless\b|\bwhether\b)[^.]{0,40}$", _I)
@@ -263,6 +270,10 @@ def _candidates(units):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
                                       "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
                         break
+            if ((update := SEARCH_UPDATE.match(line)) and not _quoted(context, offset)
+                    and not SEARCH_QUALIFIER.search(update["topic"] or "")):
+                found.append({"kind": "response", "page": page, "quote": update[0], "unit_id": unit_id,
+                              "_order": (page or 0, ordinal, number, 0)})
             prev = "" if line.endswith((".", "!", ";", ":")) else line
             if page == 1 and number == 0 and len(line) <= 80 and not line.endswith(".") and TITLE.match(line):
                 found.append({"kind": "records", "page": page, "quote": line, "unit_id": unit_id,

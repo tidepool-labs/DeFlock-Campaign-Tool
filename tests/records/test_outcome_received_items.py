@@ -27,6 +27,65 @@ CALTRANS = ["Caltrans District 5\nWe have received your public records request.\
             "We will respond to your request by November 30."]
 ATASCADERO = ["Page %d scanned text, nothing actionable." % n for n in range(1, 26)]
 ATASCADERO[2] = "The duplication fee is $12.00 for these pages."
+SEARCH_UPDATE = "Our search for responsive records concerning audit logs is ongoing."
+POLICY_DELIVERY = "The sharing policy is attached."
+
+
+class DirectSearchUpdateTests(unittest.TestCase):
+    def test_direct_and_acknowledged_updates_reach_item_review(self):
+        request = {"agency_key": "a1", "ledger_request_id": "r1", "request_id": "FB-17",
+                   "asked": "1. Audit logs\n2. Sharing policy"}
+        ack = "We have received your request."
+        for prefix in ("", ack + "\n"):
+            for sep in (" ", "\n"):
+                with self.subTest(acknowledged=bool(prefix), separator=repr(sep)):
+                    text = prefix + SEARCH_UPDATE + sep + POLICY_DELIVERY
+                    kind, basis, _, diagnostics = ri.classify([(4, 1, "p4", text)])
+                    self.assertEqual((kind, basis, diagnostics),
+                                     ("response", {"page": 4, "quote": ack if prefix else SEARCH_UPDATE}, []))
+                    item = {"item_id": "a" * 64, "agency_id": "a1", "request_id": "r1",
+                            "kind": kind, "kind_basis": basis}
+                    report = rs.analyse({"requests": [request]}, {"items": [item]},
+                                        {item["item_id"]: [(4, text)]}, run_id="fictional")
+                    self.assertTrue(report["review_required"])
+                    row, = report["requests"]
+                    logs, policy = row["asks"]
+                    self.assertEqual((logs["rating"], logs["evidence"]), ("missing", []))
+                    self.assertEqual(policy["rating"], "answered")
+                    self.assertEqual(policy["evidence"], [{"item_id": item["item_id"], "page": 4,
+                                                           "quote": POLICY_DELIVERY}])
+
+    def test_search_history_and_non_assertions_do_not_supply_candidates(self):
+        cases = (
+            "> " + SEARCH_UPDATE,
+            f'“{SEARCH_UPDATE}”',
+            "The original reply said: " + SEARCH_UPDATE,
+            "Begin forwarded message:\n" + SEARCH_UPDATE,
+            "Sharing policy",
+            SEARCH_UPDATE.replace("is ongoing", "is not ongoing"),
+            SEARCH_UPDATE.replace("is ongoing", "is not ongoing but our policy review is ongoing"),
+            SEARCH_UPDATE.replace("is ongoing", "may be ongoing"),
+            SEARCH_UPDATE.replace("is ongoing", "is ongoing only if we receive approval"),
+            "We cannot say whether\n" + SEARCH_UPDATE,
+            SEARCH_UPDATE.removesuffix(".") + "?",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(ri.classify([(4, 1, "p4", text + "\n" + POLICY_DELIVERY)]),
+                                 ("other", {"page": None, "quote": None}, [], []))
+
+    def test_search_update_does_not_override_specific_kinds_or_conflicts(self):
+        notices = {"denial": "We deny your request.", "fee": "The duplication fee is $5.",
+                   "extension": "We invoke an extension.", "records": "Enclosed are responsive records."}
+        for expected, notice in notices.items():
+            with self.subTest(kind=expected):
+                kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", SEARCH_UPDATE + "\n" + notice)])
+                self.assertEqual((kind, basis, diagnostics), (expected, {"page": 4, "quote": notice}, []))
+                self.assertEqual({c["kind"] for c in candidates}, {"response", expected})
+        text = "\n".join((SEARCH_UPDATE, notices["denial"], notices["fee"]))
+        kind, basis, _, diagnostics = ri.classify([(4, 1, "p4", text)])
+        self.assertEqual((kind, basis, diagnostics),
+                         ("other", {"page": None, "quote": None}, ["mixed_kind_candidates"]))
 
 
 class ReceivedItemsTests(unittest.TestCase):
