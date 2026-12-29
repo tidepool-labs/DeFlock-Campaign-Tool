@@ -105,7 +105,7 @@ def _constant(_):
     raise ValueError("reading_json_invalid")
 
 
-def _load(fd, name, schema, key):
+def _load(fd, name, schema, key, *, expected_run=None):
     try:
         source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except FileNotFoundError:
@@ -130,6 +130,8 @@ def _load(fd, name, schema, key):
     if (type(report) is not dict or report.get("schema") != schema
             or type(report.get(key)) is not list or any(type(row) is not dict for row in report[key])):
         raise ValueError("reading_schema_invalid")
+    if expected_run is not None and "run_id" in report and report["run_id"] != expected_run:
+        raise ValueError("reading_run_mismatch")
     try:
         body = _section(report, key)
     except (ValueError, TypeError, RecursionError):
@@ -154,7 +156,8 @@ def _render(fd, run_id):
     output.append('</nav></header><main id="content" tabindex="-1">')
     for identity, title, name, schema, key in INPUTS:
         try:
-            body, status = _load(fd, name, schema, key)
+            body, status = _load(fd, name, schema, key,
+                                 expected_run=run_id if identity in ("factsheets", "comparison") else None)
         except ValueError as error:
             body, status = None, "Unreadable (" + str(error) + ")"
         except OSError:
