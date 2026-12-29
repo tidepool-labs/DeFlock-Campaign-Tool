@@ -199,7 +199,6 @@ class LoadTests(unittest.TestCase):
             out = root / "run-outputs/run1/outcomes"
             out.mkdir(parents=True)
             _, doc = fixtures()
-            req = doc["requests"][0]
             (out / "response-items.json").write_text(json.dumps(doc))
             timeline = {"schema": "records-timeline-v1", "run_id": "run1", "as_of": "2026-11-06", "requests": [
                 {"agency_key": "alpha-pd", "request_id": "r1", "events": [{"type": "denial", "date": "2026-11-04", "source": {"item_id": "i1"}}]}]}

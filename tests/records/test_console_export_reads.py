@@ -285,7 +285,10 @@ class Guard(CopyReads):
         aq.add_draft(self.live, item_id="6" * 64, kind="followup-playbook", agency_id="alpha-pd", request_id="R-2",
                      body="Please say which items you refuse.", source_run_id=RUN, evidence={
                          "pattern": "vague_answer", "asks_for": [1], "thread_item_id": "i-2", "vague_answer": {"entries": [
-                             {"denial_id": denial["id"], "page": 1, "doc_sha256": self.refusal}]}})
+                             {"denial_id": denial["id"], "page": 1, "doc_sha256": self.refusal,
+                              "quote": denial["agency_words"]["quote"]}]}})
+        matched = next(e for e in denial_log.load(self.live, RUN)["entries"] if e["id"] == denial["id"])
+        self.assertEqual(matched["reply"], "drafted")  # with the source text, the draft is verifiable
         self.make_export(RUN, self.fill)
         self.up()
         text, problems = PageText(self.live / "processing-v1"), []
