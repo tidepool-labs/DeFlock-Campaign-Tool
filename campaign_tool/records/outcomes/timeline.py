@@ -181,6 +181,9 @@ def _marks(row, today, events, closed):
 
 
 def _next_action(row, stage, drafts, closed, marks):
+    if closed:
+        return {"owner": "none", "action": "nothing: recorded closed"}
+
     def order(d):
         return (str(d.get("draft_kind")), str(d.get("draft_id")))
     pending = sorted((d for d in drafts if d["status"] == "pending"), key=order)
@@ -190,8 +193,6 @@ def _next_action(row, stage, drafts, closed, marks):
     if approved:
         return {"owner": "G", "action": f"send the approved {approved[0]['draft_kind']} draft yourself "
                                         "(sending stays manual)"}
-    if closed:
-        return {"owner": "none", "action": "nothing: recorded closed"}
     action = row.get("next_action")
     if action == "clarify":
         return {"owner": "coordinator", "action": "resolve missing or conflicting scope, identity or dates"}
