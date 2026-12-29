@@ -610,6 +610,153 @@ class Cli(Base):
         code, _, err = self.run_cli("plan", "--project", str(self.root), "--run-id", "run-missing")
         self.assertEqual((code, err.strip()), (1, "register_missing"))
 
+    def test_unreadable_manual_journal_refuses_plan_and_drafting(self):
+        from campaign_tool.records import ask_gate
+
+        self.enable()
+        self.put_register([row()])
+        journal = self.root / "manual-events.jsonl"
+        journal.write_text('{"incomplete":', encoding="utf-8")
+        before = self.snapshot()
+        with mock.patch.object(ask_gate, "drafting_data") as prepare, mock.patch.object(aq, "_add") as add:
+            with self.assertRaisesRegex(ValueError, "timeline_input_json"):
+                fc.queue_followups(self.root, "run-1")
+            prepare.assert_not_called()
+            add.assert_not_called()
+        for command in ("plan", "clocks"):
+            result = self.run_cli(command, "--project", str(self.root), "--run-id", "run-1")
+            self.assertEqual(result, (1, "", "manual_events_unreadable\n"))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_clocks_uses_journal_before_timeline_and_over_stale_timeline(self):
+        from campaign_tool.records.console_manual_events import append_events
+
+        today = "2030-01-27"
+        entry = dict(row(), ledger_request_id="ledger-1")
+        self.enable()
+        self.put_register([entry], as_of=today)
+        old_queue = [dict(item_id=fc.item_id("ag1", "req-1", "determination", "2030-01-12"),
+                          status="approved", kind=fc.REMINDERS[0], updated_at="2030-01-16")]
+        event = dict(agency_id="ag1", request_id="ledger-1", actor="test", event_id="one",
+                     type="closed", date=today)
+        path = self.root / "run-outputs/run-1/outcomes/timeline.json"
+
+        def check(expected):
+            before = self.snapshot()
+            with mock.patch.object(aq, "load_queue", return_value=old_queue):
+                code, out, err = self.run_cli("clocks", "--project", str(self.root), "--run-id", "run-1")
+            self.assertEqual((code, err), (0, ""))
+            clock, = json.loads(out)
+            self.assertIs(clock["closed"], expected)
+            self.assertEqual(len(clock["followup_due"]), 0 if expected else 1)
+            self.assertEqual(clock["notice_due"], None if expected else "2030-01-26")
+            self.assertEqual(self.snapshot(), before)
+
+        append_events(self.root, [event])
+        check(True)
+        path.parent.mkdir()
+        reg = doc([entry], as_of=today)
+        path.write_text(json.dumps(tl.build_timeline(reg, None, [], [], [], run_id="run-1")), encoding="utf-8")
+        check(True)
+        path.write_text(json.dumps(tl.build_timeline(reg, None, [], [], [event], run_id="run-1")), encoding="utf-8")
+        append_events(self.root, [dict(event, event_id="two", type="determination", corrects="one")])
+        check(False)
+
+
+class ManualClosure(Base):
+    def test_closure_committed_during_preparation_prevents_queue_write(self):
+        from campaign_tool.records.console_manual_events import append_events
+
+        today = "2030-01-27"
+        self.enable()
+        self.put_register([dict(row(promised={"state": "passed", "date": "2030-01-17"}), ledger_request_id="ledger-1"),
+                           row(request="unrelated")], as_of=today)
+        prior = dict(item_id=fc.item_id("ag1", "req-1", "determination", "2030-01-12"),
+                     kind=fc.REMINDERS[0], status="approved", updated_at="2030-01-16", id="prior")
+        closed = dict(agency_id="ag1", request_id="ledger-1", actor="test", event_id="close",
+                      type="closed", date=today)
+        rendered, real_render = [], fc._render
+
+        def append_while_preparing(candidate, *args):
+            if candidate["request_id"] == "req-1":
+                if not rendered:
+                    self.assertEqual(append_events(self.root, [closed])["added"], 1)
+                rendered.append(candidate["kind"])
+            return real_render(candidate, *args)
+
+        # Feed the planner an approved reminder so the same interleaving also reaches a formal notice.
+        with mock.patch.object(aq, "load_queue", return_value=[prior]), \
+                mock.patch.object(fc, "_render", side_effect=append_while_preparing):
+            result = fc.queue_followups(self.root, "run-1")
+        self.assertCountEqual(rendered, [*fc.REMINDERS, fc.NOTICE])
+        self.assertEqual(result["created"], 1)
+        self.assertEqual([draft["request_id"] for draft in self.queued()], ["unrelated"])
+        self.assertEqual(tl.read_manual_events(self.root / "manual-events.jsonl"), [closed])
+
+    def test_clock_view_does_not_require_source_on_older_events(self):
+        reg = doc([row()])
+        settings = fc.load_settings(self.root)
+        older = {"type": "closed", "date": "2030-01-22", "superseded": False}
+        for events, expected in (([older], False), ([older, dict(older, source={"kind": "manual"})], True)):
+            history = {"requests": [dict(reg["requests"][0], closed=True, events=events)]}
+            clock, = fc.clock_table(reg, settings, [], history, as_of=AS_OF)
+            self.assertIs(clock["closed"], expected)
+            self.assertEqual(len(clock["followup_due"]), 0 if expected else 1)
+
+    def test_manual_closure_stops_dates_and_drafting_before_timeline_write(self):
+        from campaign_tool.records import ask_gate
+
+        today = "2030-01-27"
+        self.enable()
+        settings = fc.load_settings(self.root)
+        journal = self.root / "manual-events.jsonl"
+        closed = dict(agency_id="ag1", request_id="ledger-1", actor="test", event_id="close",
+                      type="closed", date="2030-01-22")
+        corrected = dict(closed, request_id="req-1", event_id="correction", type="determination",
+                         date="2030-01-23", corrects="close")
+        old_queue = [dict(id="old", request_id="req-1", status="approved", kind=fc.REMINDERS[0],
+                          item_id=fc.item_id("ag1", "req-1", "determination", "2030-01-12"),
+                          updated_at="2030-01-16")]
+        cases = (
+            ("open", [], "open", False),
+            ("register", [], "closed", True),
+            ("internal", [closed], "open", True),
+            ("external", [dict(closed, request_id="req-1")], "open", True),
+            ("another request", [dict(closed, request_id="other")], "open", False),
+            ("another agency", [dict(closed, agency_id="ag2")], "open", False),
+            ("corrected across aliases", [closed, corrected], "open", False),
+            ("today", [dict(closed, date=today)], "open", True),
+            ("future", [dict(closed, date="2030-02-01")], "open", False),
+        )
+
+        class BeforeDraft(Exception):
+            pass
+
+        for name, events, status, is_closed in cases:
+            with self.subTest(name=name):
+                journal.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+                reg = doc([dict(row(status=status), ledger_request_id="ledger-1")], as_of=today)
+                history = tl.build_timeline(reg, None, [], [], events, run_id="run-1")
+                before = json.dumps([reg, history, events, settings, old_queue], sort_keys=True)
+                files_before = Cli.snapshot(self)
+                clock, = fc.clock_table(reg, settings, old_queue, history, as_of=today)
+                self.assertIs(clock["closed"], is_closed)
+                self.assertEqual(len(clock["followup_due"]), 0 if is_closed else 1)
+                self.assertEqual(clock["notice_due"], None if is_closed else "2030-01-26")
+                with mock.patch.object(fc, "read_register", return_value=reg), \
+                        mock.patch.object(aq, "load_queue", return_value=old_queue), \
+                        mock.patch.object(ask_gate, "drafting_data", side_effect=BeforeDraft) as prepare, \
+                        mock.patch.object(aq, "_add") as add:
+                    if is_closed:
+                        self.assertEqual(fc.queue_followups(self.root, "run-1")["created"], 0)
+                        prepare.assert_not_called()
+                    else:
+                        with self.assertRaises(BeforeDraft):
+                            fc.queue_followups(self.root, "run-1")
+                    add.assert_not_called()
+                self.assertEqual(json.dumps([reg, history, events, settings, old_queue], sort_keys=True), before)
+                self.assertEqual(Cli.snapshot(self), files_before)
+
 
 class DueClocks(Base):
     run_cli = Cli.run_cli

@@ -1,9 +1,9 @@
 """No-response follow-ups: when a request clock passes, queue a DRAFT reminder. Nothing here sends.
 
 Inputs are one run's ``CURRENT-REQUEST-REGISTER.json`` (the register already computed each request's
-statutory determination reminder date and the agency's promised date), an optional per-agency settings
-file and the approval queue. A past clock yields a pending draft in the queue; approval stays with a
-human. Autonomy is ``off`` (default) or ``draft``; there is no sending value. The campaign project
+statutory determination reminder date and the agency's promised date), the manual event journal,
+an optional per-agency settings file and the approval queue. A past clock can yield a pending draft;
+approval stays with a human. Autonomy is ``off`` (default) or ``draft``; there is no sending value. The campaign project
 directory, agency keys and the register's own law wording are inputs, never constants here.
 Every day here is on the register's Pacific calendar: a reminder approved at 00:30Z counts from the
 previous Pacific day, and the formal-notice wait adds ``notice_after_days`` calendar days to that day.
@@ -318,7 +318,30 @@ def tie_candidates(project):
     return frozenset(offered | recomputed)
 
 
-def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None):
+def _request_key(row):
+    return row["agency_key"], row["request_id"], row.get("ledger_request_id")
+
+
+def _manual_closures(report, today):
+    # The aggregate closed flag includes future events. Older views can omit provenance;
+    # only an explicitly manual event counts here. Drafting reads the journal itself.
+    return {_request_key(row) for row in (report or {}).get("requests", [])
+            if any(event.get("type") == "closed" and (event.get("source") or {}).get("kind") == "manual"
+                   and not event.get("superseded") and (day := _day(event.get("date"))) and day <= today
+                   for event in row.get("events", []))}
+
+
+def _journal_closures(project, register, run_id):
+    path = checked_path(os.path.join(project, "manual-events.jsonl"), existing=False)
+    manual = timeline.read_manual_events(path)
+    if not manual:
+        return set()
+    # No timeline file exists yet in a fresh outputs run. Reuse its pure alias and correction rules.
+    report = timeline.build_timeline(register, None, [], [], manual, run_id=run_id)
+    return _manual_closures(report, _day(register["as_of"]))
+
+
+def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None, *, closed=frozenset()):
     """-> (drafts, counts). ``held``: an optional list that receives one {agency_key, request_id, reason} per request
     held back, for the read-only ``plan`` output; counts stay names-free."""
     today = _day(as_of)
@@ -343,7 +366,7 @@ def _plan(register, settings, queue_rows, as_of, waiting=frozenset(), held=None)
             continue
         setting = _setting(settings, row["agency_key"])
         clocks = _clocks(row, setting, today)
-        if not clocks or str(row.get("status", "")).strip().casefold() in CLOSED:
+        if not clocks or _request_key(row) in closed or str(row.get("status", "")).strip().casefold() in CLOSED:
             counts["not_due"] += 1
             continue
         if setting["autonomy"] != "draft":
@@ -433,19 +456,21 @@ def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset(
     return out
 
 
-def clock_table(register, settings, queue_rows, timeline=None, *, as_of):
+def clock_table(register, settings, queue_rows, timeline=None, *, as_of, journal_closed=None):
     """All request clocks, on our records; not a legal finding. Pure, with no IO."""
     today = _day(as_of)
     if today is None:
         raise ValueError("as_of_invalid")
     chains = {(r["agency_key"], r["request_id"]): r.get("extension_chain") or {}
               for r in (timeline or {}).get("requests", [])}
+    manual_closed = _manual_closures(timeline, today) if journal_closed is None else journal_closed
     approved = {(r["item_id"], r["kind"]): r for r in queue_rows if r["status"] == "approved"}
     out = []
     for row in register.get("requests", []):
         setting = _setting(settings, row["agency_key"])
         deadline, promise = row.get("deadline") or {}, row.get("promised") or {}
-        followups = followup_due(row, setting)
+        closed = _request_key(row) in manual_closed or str(row.get("status", "")).strip().casefold() in CLOSED
+        followups = [] if closed else followup_due(row, setting)
         notices = []
         for kind, clock_date, _ in followups:
             ident = item_id(row["agency_key"], row["request_id"], kind, clock_date)
@@ -460,7 +485,7 @@ def clock_table(register, settings, queue_rows, timeline=None, *, as_of):
                  "notice_due": min(notices) if notices else None,
                  "extension_limit_exceeded": chains.get((row["agency_key"], row["request_id"]), {}).get("exceeds_14_days"),
                  "autonomy": setting["autonomy"], "issues": list(row.get("issues") or []),
-                 "closed": str(row.get("status", "")).strip().casefold() in CLOSED}
+                 "closed": closed}
         out.append(entry)
 
     def order(entry):
@@ -506,6 +531,21 @@ def read_register(project, run_id, read=None):
     return doc
 
 
+def _add_open_draft(project, register, run_id, candidate, body, evidence):
+    draft = dict(item_id=candidate["item_id"], kind=candidate["kind"], agency_id=candidate["agency_key"],
+                 request_id=candidate["request_id"], body=body, evidence=evidence, source_run_id=run_id)
+    approval_queue._check_draft(**draft)
+    # The writer of the in-project manual journal holds this same lock. Recheck after
+    # preparation and keep the lock through the queue append; do not nest add_draft's lock.
+    with approval_queue._Store(project, True) as store:
+        if _request_key(candidate["row"]) in _journal_closures(project, register, run_id):
+            return None, False
+        rows = approval_queue._fold(project, store.raw(), verify=False)
+        row, created = approval_queue._add(project, store, rows, draft)
+        verified = approval_queue._fold(project, store.raw())
+        return approval_queue._public(verified[row["id"]]), created
+
+
 def queue_followups(project, run_id):
     """Queue pending drafts for this run's register. Returns counts only (no bodies, names or dates).
     A request that a pending message-tie decision lists as a candidate gets no draft until that tie is decided."""
@@ -515,13 +555,14 @@ def queue_followups(project, run_id):
     register = read_register(project, run_id)
     if register is None:
         return dict(summary, register_missing=True)
+    closed = _journal_closures(project, register, run_id)  # Reader errors stop before any draft work.
     settings = load_settings(project)
     summary["settings_invalid"] = settings["invalid"]
     signoff = campaign_config.load(project).signoff  # invalid campaign.json refuses; it never defaults
     queue_rows = approval_queue.load_queue(project)
     waiting = tie_candidates(project)
     summary["tie_evidence_unavailable"] = waiting is None
-    candidates, counts = _plan(register, settings, queue_rows, register["as_of"], waiting)
+    candidates, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, closed=closed)
     summary.update(counts)
     have = {r["id"]: r for r in queue_rows}
     from . import ask_gate
@@ -550,12 +591,12 @@ def queue_followups(project, run_id):
                 evidence["limits"] = found
         elif isinstance(old.get("evidence"), dict) and "limits" in old["evidence"]:
             evidence["limits"] = old["evidence"]["limits"]  # keep identity stable against the stored advice
-        row = approval_queue.add_draft(project, item_id=candidate["item_id"], kind=candidate["kind"],
-                                       agency_id=candidate["agency_key"], request_id=candidate["request_id"], body=body,
-                                       evidence=evidence, source_run_id=run_id)
-        if isinstance(row, dict) and row.get("id"):
-            have[row["id"]] = row
-        summary["existing" if old is not None else "created"] += 1
+        row, created = _add_open_draft(project, register, run_id, candidate, body, evidence)
+        if row is None:
+            summary["not_due"] += 1
+            continue
+        have[row["id"]] = row
+        summary["created" if created else "existing"] += 1
     return summary
 
 
@@ -611,10 +652,16 @@ def main():
     except approval_queue.ApprovalQueueError as error:
         print(error.code, file=sys.stderr)
         return 1
+    if args.action in ("plan", "clocks"):
+        try:
+            closed = _journal_closures(args.project, register, args.run_id)
+        except (OSError, ValueError):
+            print("manual_events_unreadable", file=sys.stderr)
+            return 1
     if args.action == "plan":
         waiting = tie_candidates(args.project)
         held = []
-        found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, held)
+        found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, held, closed=closed)
         have = {r["id"] for r in queue_rows}
         result = [{**{k: c[k] for k in ("kind", "agency_key", "request_id", "clock_kind", "clock_date", "item_id")},
                    "queued": approval_queue.draft_id(c["item_id"], c["kind"]) in have} for c in found]
@@ -637,7 +684,7 @@ def main():
                 if not isinstance(timeline, dict) or timeline.get("schema") != SCHEMA or timeline.get("run_id") != args.run_id \
                         or not isinstance(timeline.get("requests"), list):
                     raise ValueError("timeline_shape")
-            result = clock_table(register, settings, queue_rows, timeline, as_of=register["as_of"])
+            result = clock_table(register, settings, queue_rows, timeline, as_of=register["as_of"], journal_closed=closed)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             print("timeline_unreadable", file=sys.stderr)
             return 1
