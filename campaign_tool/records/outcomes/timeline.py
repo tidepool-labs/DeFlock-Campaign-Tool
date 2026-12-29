@@ -14,7 +14,7 @@ Manual events (append-only, read here, written by the console): ``<project>/manu
 one JSON object per line: ``{"event_id", "agency_id", "request_id", "type", "date", "summary",
 "actor"}`` plus optional ``"new_date"`` (extension notices and promised dates) and ``"corrects"``
 (an event_id earlier in the journal for the same request; both stay listed, the earlier one is
-marked superseded).
+marked superseded when the correction takes effect).
 """
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ STAGES = ("not_started", "drafted", "sent", "acknowledged", "extended", "determi
 EVENT_STAGE = {"sent": "sent", "acknowledged": "acknowledged", "extension notice": "extended",
                "determination": "determined", "production": "produced", "denial": "denied",
                "no records": "no_records", "our follow-up sent": "follow_up_sent"}
+COMPLETION_TYPES = frozenset({"closed", "determination", "production", "denial", "no records"})
 ITEM_EVENT = {"response": "acknowledged", "extension": "extension notice", "denial": "denial",
               "fee": "fee estimate", "records": "production", "other": "received"}
 FOLLOW_UP_KINDS = frozenset({"followup-missing-records", "appeal-denial", "reply-extension", "fee-reply", "followup-playbook"})
@@ -105,6 +106,10 @@ def register_sha256(register):
 
 def _event(day, kind, summary, source, **extra):
     return {"date": _iso(day), "type": kind, "summary": summary, "source": source, **extra}
+
+
+def _future_completion(event, today):
+    return (event["type"] in COMPLETION_TYPES and (day := _day(event["date"])) is not None and day > today)
 
 
 AGENCY_WIDE = "agency-wide"  # next_steps.AGENCY_WIDE: the queue label for a draft tied to no single request
@@ -309,13 +314,13 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                 continue
             event_id, corrects = m.get("event_id"), m.get("corrects")
             matched.add(("manual", event_id))
-            # Resolve against this row's earlier journal entries, before sorting by date.
-            if corrects and corrects in manual_by_id:
-                manual_by_id[corrects]["superseded"] = True
             new = [m["new_date"]] if _day(m.get("new_date")) else []
             event = _event(_day(m.get("date")), m["type"], m.get("summary") or m["type"],
                            {"kind": "manual", "event_id": event_id, "actor": m.get("actor")},
                            new_dates=new, superseded=False, corrects=corrects)
+            # A future completion stays in the journal but cannot supersede current evidence yet.
+            if corrects and corrects in manual_by_id and not _future_completion(event, today):
+                manual_by_id[corrects]["superseded"] = True
             manual_by_id[event_id] = event
             events.append(event)
         # A mailbox follow-up can prove the latest contact without being the original submission.
@@ -326,7 +331,9 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                  {"kind": "register", "request": row.get("request_id")}))
         events = [e for e in events if e["date"] or e["type"] == "extension notice"]
         events.sort(key=lambda e: (e["date"] or "9999", e["type"], json.dumps(e["source"], sort_keys=True)))
-        live = [e for e in events if not e.get("superseded")]
+        # Keep future completions in history, not in the current stage, marks or action.
+        # Promise dates still describe obligations ahead, not events that completed the request.
+        live = [e for e in events if not e.get("superseded") and not _future_completion(e, today)]
         closed = any(e["type"] == "closed" for e in live) or str(row.get("status", "")).casefold() in (
             "complete", "completed", "closed", "withdrawn", "fulfilled")
         reached = {"not_started"}

@@ -8,6 +8,7 @@ import unittest
 
 from campaign_tool import outbox as outbox_mod
 from campaign_tool.records import approval_queue
+from campaign_tool.records.followup_state import classify
 from campaign_tool.records.outcomes import register as outcome_register
 from campaign_tool.records.outcomes import timeline as tl
 
@@ -118,6 +119,9 @@ class MergeTests(unittest.TestCase):
         answered = only(build(reg(row()), manual=[manual("m1", "promised date", "2026-10-30", new_date="2026-11-04"),
                                                   manual("m2", "production", "2026-11-03")]))
         self.assertEqual(answered["overdue_marks"], [])
+        pending = only(build(reg(row()), manual=[manual("m1", "promised date", "2026-10-30", new_date="2026-11-04"),
+                                                 manual("m2", "production", "2026-11-06")]))
+        self.assertEqual(pending["overdue_marks"], past["overdue_marks"])
 
     def test_extension_chain_flag_and_corrected_notice(self):
         got = only(build(reg(row()), manual=[manual("m1", "extension notice", "2026-11-02", new_date="2026-11-23"),
@@ -234,6 +238,46 @@ class MergeTests(unittest.TestCase):
                                             manual("m2", "call", "2026-11-03", corrects="m1")]))
         self.assertEqual(out["overdue_marks"][0]["kind"], "statutory_date_passed")
 
+    def test_completion_updates_current_history_only_on_or_after_its_day(self):
+        register = {"as_of": "2030-01-27", "requests": [row(
+            deadline=clock(state="past_due_reminder", due="2030-01-17"))]}
+
+        def current(events=(), as_of="2030-01-27"):
+            report = only(build({**register, "as_of": as_of}, manual=events))
+            return (report["stage"], report["closed"], [m["kind"] for m in report["overdue_marks"]],
+                    classify(report, None, as_of)["state"], report["next_action"])
+
+        control = current()
+        self.assertEqual(control[:4], ("not_started", False, ["statutory_date_passed"], "silence"))
+        for kind, stage, state in (("closed", "not_started", "closed"), ("production", "produced", "unknown"),
+                                   ("determination", "determined", "unknown"), ("denial", "denied", "unknown"),
+                                   ("no records", "no_records", "no_records")):
+            expected = (stage, kind == "closed", [], state)
+            for day in ("2030-01-26", "2030-01-27"):
+                with self.subTest(kind=kind, day=day):
+                    self.assertEqual(current([manual("m1", kind, day)])[:4], expected)
+            future = [manual("m1", kind, "2030-01-28")]
+            with self.subTest(kind=kind, day="2030-01-28"):
+                self.assertEqual(current(future), control)
+                self.assertEqual(current(future, as_of="2030-01-28")[:4], expected)
+        pair = [manual("m1", "closed", "2030-01-28"), manual("m2", "production", "2030-01-28")]
+        self.assertEqual(current(pair), control)
+        self.assertEqual(current(pair, as_of="2030-01-28")[:4], ("produced", True, [], "closed"))
+
+    def test_future_completion_keeps_promise_and_correction_history(self):
+        register = {"as_of": "2030-01-27", "requests": [row(
+            promised={"state": "upcoming", "date": "2030-02-02"})]}
+        events = [manual("m1", "production", "2030-01-26"),
+                  manual("m2", "production", "2030-01-28", corrects="m1")]
+        now = only(build(register, manual=events))
+        later = only(build({**register, "as_of": "2030-01-28"}, manual=events))
+        self.assertEqual((now["stage"], later["stage"]), ("produced", "produced"))
+        for report, superseded in ((now, False), (later, True)):
+            first, correction, promise = report["events"]
+            self.assertEqual((first["source"]["event_id"], first["superseded"]), ("m1", superseded))
+            self.assertEqual((correction["source"]["event_id"], correction["corrects"]), ("m2", "m1"))
+            self.assertEqual((promise["type"], promise["new_dates"]), ("promised date", ["2030-02-02"]))
+
     def test_events_are_dated_oldest_first_and_unmatched_are_counted(self):
         stray = {"idempotency_key": "kx", "kind": "send_request", "request_id": "OTHER", "agency_id": "ag1",
                  "sent_at": "2026-10-01T00:00:00Z", "state": "sent", "message_id": None}
@@ -287,7 +331,7 @@ class ProductionAdmissionTests(unittest.TestCase):
             self.assertEqual(out["stage"], "produced")
         # Independent event sources keep their own contract.
         manual_prod = only(build(reg(row(request_date="2026-10-20", production_at="2026-11-06")),
-                                 manual=[manual("m1", "production", "2026-11-06")]))
+                                 manual=[manual("m1", "production", AS_OF)]))
         self.assertEqual(manual_prod["stage"], "produced")
         received = {"items": [{"agency_id": "ag1", "request_id": "L-1", "item_id": "i1", "kind": "records",
                                "received_at": "2026-10-10", "deadlines": []}]}
