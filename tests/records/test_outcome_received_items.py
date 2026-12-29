@@ -60,6 +60,11 @@ class DirectSearchUpdateTests(unittest.TestCase):
             "> " + SEARCH_UPDATE,
             f'“{SEARCH_UPDATE}”',
             "The original reply said: " + SEARCH_UPDATE,
+            f"The previous reply said “\n{SEARCH_UPDATE}\n”",
+            f"The previous reply said ‘\nIt's an earlier note.\n{SEARCH_UPDATE}\n’",
+            f'The previous reply said "\nAn earlier note.\n\n{SEARCH_UPDATE}\n"',
+            f"The previous reply stated:\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\n\nAn earlier note.\n{SEARCH_UPDATE}",
             "Begin forwarded message:\n" + SEARCH_UPDATE,
             "Sharing policy",
             SEARCH_UPDATE.replace("is ongoing", "is not ongoing"),
@@ -73,6 +78,16 @@ class DirectSearchUpdateTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(ri.classify([(4, 1, "p4", text + "\n" + POLICY_DELIVERY)]),
                                  ("other", {"page": None, "quote": None}, [], []))
+
+    def test_search_quote_state_spans_units_and_leaves_later_direct_text_visible(self):
+        for opening, ending in (("The previous reply said “", "\n”"), ("The previous reply stated:", "")):
+            with self.subTest(opening=opening):
+                units = [(3, 1, "p3", opening), (4, 2, "p4", SEARCH_UPDATE + ending)]
+                self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
+                units.append((5, 3, "p5", "\nCurrent update:\n" + SEARCH_UPDATE))
+                kind, basis, candidates, diagnostics = ri.classify(units)
+                self.assertEqual((kind, basis, diagnostics), ("response", {"page": 5, "quote": SEARCH_UPDATE}, []))
+                self.assertEqual([c["page"] for c in candidates], [5])
 
     def test_search_update_does_not_override_specific_kinds_or_conflicts(self):
         notices = {"denial": "We deny your request.", "fee": "The duplication fee is $5.",
