@@ -97,7 +97,7 @@ SEARCH_PRIOR_INTRO = re.compile(
     r"\b(?:previous|prior|earlier|original|forwarded) (?:reply|response|message|email|letter)"
     r"(?:\s*:|,?\s+(?:we |they )?(?:said|stated|wrote|reads?|follows)(?:\s*:|(?=\s*$)))|"
     r"\b(?:said|stated|wrote|reported) the following\b[^.?!:]*[.:]|\bas follows\s*[.:]", _I)
-# A speech word that hands the following words to a speaker, as in "A colleague said:".
+# A speech word may hand later words to a speaker, so it holds every later search update in the message.
 SEARCH_SPEAKER = re.compile(rf"\b(?:{SEARCH_SPEECH})\b", _I)
 SEARCH_QUOTE_END = {'"': '"', "'": "'", '“': '”', '‘': '’', '«': '»', '‹': '›', '„': '“', '‟': '”'}
 SEARCH_QUOTE_MARK = re.compile(r'''["“”„‟‘«»‹›]|(?<!\w)['’]|['’](?!\w)''')
@@ -299,8 +299,7 @@ def _candidates(units):
     search_allowed = True
     search_boundary = True
     search_uncertain = awaiting_quote = False
-    search_spoken = False  # the unfinished sentence hands its following words to a speaker
-    search_heard = False  # a finished sentence named a speaker, so no later update is surely the agency's
+    search_heard = False  # an earlier line named a speaker, so no later update is surely the agency's
     search_last = ""  # its last word, so a two-word phrase may wrap across a line
     search_quote_ends = []
     for page, ordinal, unit_id, text in units:
@@ -313,7 +312,6 @@ def _candidates(units):
                 if line:
                     search_allowed = False
                 search_boundary = True
-                awaiting_quote = awaiting_quote or search_spoken
                 search_last = ""
                 continue
             if HISTORY.match(line):
@@ -342,18 +340,11 @@ def _candidates(units):
                                       "_order": (page or 0, ordinal, number, start)})
                 # A qualifier belongs to the unfinished current sentence, not to a later independent one.
                 end = max((m.end() for m in SEARCH_SENTENCE_END.finditer(prose)), default=0)
-                search_heard = search_heard or bool(
-                    end and (search_spoken or SEARCH_SPEAKER.search(carried + prose[:end])))
                 end = max(end, quote_intro_end)
                 tail = prose[end:].strip()
                 search_uncertain = bool(SEARCH_UNCERTAIN.search(tail)) or (search_uncertain and not end)
                 search_boundary = closed_quote or not tail or tail.endswith(':')
-                # Someone else's words follow: hold them like a prior reply until a quotation delimits them.
-                # A quotation delimits them itself.
-                search_spoken = not search_quote_ends and (
-                    bool(SEARCH_SPEAKER.search(tail if end else carried + tail))
-                    or (search_spoken and not (end or closed_quote)))
-                awaiting_quote = awaiting_quote or (search_spoken and tail.endswith((':', ',')))
+                search_heard = search_heard or bool(SEARCH_SPEAKER.search(carried + line))
                 search_last = tail.split()[-1] if tail else ""
             elif skip_rest or line.startswith(">"):
                 search_allowed = False
