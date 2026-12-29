@@ -27,7 +27,7 @@ class InstagramDraftTests(unittest.TestCase):
             {"id": "traffic", "kind": "stat", "public_reviewed": True, "value": "42%", "label": "Cedar County",
              "lead": "The policy says police must record **why** they search.",
              "context": "Share of searches logged with reason 'traffic' in the sample audit period.",
-             **source, "url": "https://audit.example/traffic"},
+             **source, "url": "https://cedar.example/proof#traffic"},
             {"id": "images", "kind": "stat", "public_reviewed": True, "value": "2 million", "label": "Cedar County",
              "lead": "The policy limits how long images are kept.",
              "context": "Images stored by the agency at the time of the audit.", **source, "url": "https://audit.example/images"},
@@ -52,9 +52,14 @@ class InstagramDraftTests(unittest.TestCase):
         output = self.root / "kit/instagram/test-batch"
         preview = (output / "index.html").read_text(encoding="utf-8")
         self.assertIn("not posted", run.stdout)
-        self.assertEqual(len(list(output.iterdir())), 17)
+        self.assertEqual(len(list(output.iterdir())), 16)
+        # A Story has no caption, so a number Story is drawn only when the card's address is the cited page.
+        self.assertFalse((output / "images-story.svg").exists())
+        self.assertNotIn("images-story.svg", preview)
+        self.assertEqual(preview.count("No Story image"), 1)
         for row in self.manifest["drafts"]:
-            for name, size in (("feed", "1350"), ("story", "1920")):
+            formats = (("feed", "1350"),) if row["id"] == "images" else (("feed", "1350"), ("story", "1920"))
+            for name, size in formats:
                 filename = f"{row['id']}-{name}.svg"
                 image = ET.parse(output / filename).getroot()
                 self.assertEqual((image.get("width"), image.get("height")), ("1080", size))
@@ -153,6 +158,12 @@ class InstagramDraftTests(unittest.TestCase):
         for present in ("These are statewide numbers.", "Source: Cedar Agency", "CC BY-SA 4.0", stat["url"]):
             self.assertIn(present, draft[-1])
         self.assertNotIn("**", social_instagram._alt(draft))
+        for part, drawn in (("", True), ("#traffic-2", True), ("?documentid=123", False), ("?itemid=7", False),
+                            ("#/documents/123", False), ("/more", False)):  # a Story only for the printed page
+            with self.subTest(part=part):
+                formats = social_instagram._formats({**stat, "url": "https://cedar.example/proof" + part},
+                                                    "cedar.example/proof")
+                self.assertEqual("story" in formats, drawn)
         for key, bad, message in (("lead", "Personal plate 7AB**C123**.", "privacy lint"), ("lead", "Half **bold", "bold words"),
                                   ("context", "Morro **Bay** Flock searches.", "Motorola/Vigilant")):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, message):
@@ -192,6 +203,10 @@ class InstagramDraftTests(unittest.TestCase):
                 if height == 1350:
                     with self.subTest(card=draft[1]), self.assertRaisesRegex(ValueError, "too much text"):
                         social_instagram._svg("Cedar Campaign", "cedar.example", draft, height)
+        number = self.longest_drafts("a ")[0]
+        for site in ("cedar.example", "cedar.example/" + "p" * 16):  # brand beside the address, and above it
+            with self.subTest(site=site), self.assertRaisesRegex(ValueError, "cannot draw"):
+                social_instagram._svg("Cedar \u4e00", site, number, 1920)
         stat = self.manifest["drafts"][0]
         stat["context"] = "Cedar \u4e00"
         with self.assertRaisesRegex(ValueError, "cannot draw"):
@@ -313,9 +328,11 @@ class InstagramDraftTests(unittest.TestCase):
         with self.fake_browser(self.DRAW):
             self.assertEqual(self.build("ready", png=True), 4)
         output = self.root / "kit/instagram/ready"
-        self.assertEqual(len(list(output.iterdir())), 25)
+        self.assertEqual(len(list(output.iterdir())), 23)
+        self.assertFalse((output / "images-story.png").exists())
         for row in self.manifest["drafts"]:
-            for name, size in (("feed", 1350), ("story", 1920)):
+            formats = (("feed", 1350),) if row["id"] == "images" else (("feed", 1350), ("story", 1920))
+            for name, size in formats:
                 data = (output / f"{row['id']}-{name}.png").read_bytes()
                 self.assertEqual(struct.unpack(">II", data[16:24]), (1080, size))
                 self.assertIn((output / f"{row['id']}-{name}.svg").read_bytes(), data)  # one look: the same card is drawn
