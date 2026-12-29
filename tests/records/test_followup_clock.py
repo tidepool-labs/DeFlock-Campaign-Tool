@@ -629,6 +629,16 @@ class Cli(Base):
 
 
 class ManualClosure(Base):
+    def test_clock_view_does_not_require_source_on_older_events(self):
+        reg = doc([row()])
+        settings = fc.load_settings(self.root)
+        older = {"type": "closed", "date": "2030-01-22", "superseded": False}
+        for events, expected in (([older], False), ([older, dict(older, source={"kind": "manual"})], True)):
+            history = {"requests": [dict(reg["requests"][0], closed=True, events=events)]}
+            clock, = fc.clock_table(reg, settings, [], history, as_of=AS_OF)
+            self.assertIs(clock["closed"], expected)
+            self.assertEqual(len(clock["followup_due"]), 0 if expected else 1)
+
     def test_manual_closure_stops_dates_and_drafting_before_timeline_write(self):
         from campaign_tool.records import ask_gate
 

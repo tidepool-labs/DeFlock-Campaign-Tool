@@ -323,10 +323,11 @@ def _request_key(row):
 
 
 def _manual_closures(report, today):
-    # The timeline's aggregate closed flag also includes future events. Use the dated evidence.
+    # The aggregate closed flag includes future events. Older views can omit provenance;
+    # only an explicitly manual event counts here. Drafting reads the journal itself.
     return {_request_key(row) for row in (report or {}).get("requests", [])
-            if any(event["type"] == "closed" and event["source"]["kind"] == "manual"
-                   and not event.get("superseded") and (day := _day(event["date"])) and day <= today
+            if any(event.get("type") == "closed" and (event.get("source") or {}).get("kind") == "manual"
+                   and not event.get("superseded") and (day := _day(event.get("date"))) and day <= today
                    for event in row.get("events", []))}
 
 
