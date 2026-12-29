@@ -197,7 +197,9 @@ def read_holidays(project):
 
 def deadline(row, today, issues, holidays=()):
     """Running means a clock started with no recorded determination, even if overdue."""
-    start = _day(row.get("received_at")) or _day(row.get("submitted_at"))
+    received = _day(row.get("received_at"))
+    submitted = _day(row.get("submitted_at"))
+    start = received or submitted
     determination = _day(row.get("determination_at"))
     extension_text = _text(row.get("extension")).casefold()
     extension = extension_text in ("yes", "true", "14", "14 days", "extended")
@@ -214,6 +216,10 @@ def deadline(row, today, issues, holidays=()):
     if determination and (determination > today or (start and determination < start)):
         issues.append("determination_date_inconsistent")
         determination = None
+    if received and submitted and received < submitted:
+        issues.append("receipt_before_submission")
+        # Keep the evidence checks above; neither conflicting day can start the clock.
+        start = None
     base = _roll_weekend(start + timedelta(days=10), holidays) if start else None
     maximum = _roll_weekend(start + timedelta(days=24), holidays) if start else None
     computed = maximum if extension else base
@@ -231,7 +237,7 @@ def deadline(row, today, issues, holidays=()):
             "recorded_due": recorded.isoformat() if recorded else None,
             "determination_at": determination.isoformat() if determination else None,
             "extension_recorded": extension,
-            "basis": "recorded_receipt" if _day(row.get("received_at")) else "submission_proxy" if start else "unknown",
+            "basis": ("recorded_receipt" if received else "submission_proxy") if start else "unknown",
             "legal_timeliness": "not_assessed"}
 
 

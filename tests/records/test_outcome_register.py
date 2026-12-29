@@ -21,7 +21,7 @@ from unittest import mock
 from campaign_tool import law
 from campaign_tool.records import followup_clock, run_stages
 from campaign_tool.records.ledger.migrations import v001
-from campaign_tool.records.outcomes import register
+from campaign_tool.records.outcomes import register, timeline
 from contextlib import closing
 
 REPO = Path(__file__).resolve().parents[2]
@@ -169,6 +169,10 @@ class RegisterTests(unittest.TestCase):
                 row = register.build_register(self.data, as_of=TODAY)["requests"][0]
                 self.assertEqual(row["submitted_at"], expected)
                 self.assertEqual(row["request_date"], "2030-01-03")
+                if sent == "2030-02-01":
+                    self.assertEqual(row["next_action"], "clarify")
+                    self.assertIsNone(row["deadline"]["due"])
+                    continue
                 self.assertEqual(row["deadline"]["due"], "2030-01-14")
                 self.assertEqual(row["deadline"]["basis"], "recorded_receipt")
                 self.assertTrue(row["deadline"]["running"], "production alone never proves determination")
@@ -176,6 +180,47 @@ class RegisterTests(unittest.TestCase):
                                        register._day(TODAY), [])
         self.assertEqual(determined["state"], "determined")
         self.assertFalse(determined["running"])
+
+    def test_receipt_before_submission_withholds_only_its_determination_clock(self):
+        ledger = data()
+        ledger["requests"] = []
+        tracker = {"agency": "Fable Bay Police", "asked": "Audit logs", "status": "open",
+                   "source": {"file": "synthetic.csv", "row": 2}}
+        as_of = "2030-01-27"
+        settings = followup_clock._off()
+        settings["default"]["autonomy"] = "draft"
+        # Jan 3 at 07:59 UTC is still Jan 2 in Pacific time; 08:00 is Jan 3.
+        for submitted, received, peer in (
+                ("2030-01-20", "2030-01-01", "AA"),
+                ("2030-01-03", "2030-01-01", "ZZ"),
+                ("2030-01-03", "2030-01-03T07:59:00Z", "ZZ")):
+            with self.subTest(submitted=submitted, received=received):
+                rows = [dict(tracker, request_id="FB", submitted_at=submitted, received_at=received),
+                        dict(tracker, request_id=peer, submitted_at="2030-01-03",
+                             received_at="2030-01-03T08:00:00Z")]
+                before = copy.deepcopy((ledger, rows))
+                report = register.build_register(ledger, rows, as_of=as_of)
+                self.assertEqual((ledger, rows), before)
+                row = next(r for r in report["requests"] if r["request_id"] == "FB")
+                self.assertEqual(row["issues"], ["receipt_before_submission"])
+                self.assertEqual(row["next_action"], "clarify")
+                self.assertEqual(row["submitted_at"], submitted)
+                self.assertEqual(row["sources"], [tracker["source"]])
+                clock = row["deadline"]
+                self.assertEqual((clock["state"], clock["basis"]), ("unknown", "unknown"))
+                for field in ("base_due", "extended_due", "due", "running"):
+                    self.assertIsNone(clock[field])
+                self.assertEqual(clock["legal_timeliness"], "not_assessed")
+                history = timeline.build_timeline(report, {"items": []}, [], [], [], run_id="fictional")
+                marks = {r["request_id"]: [m["kind"] for m in r["overdue_marks"]] for r in history["requests"]}
+                self.assertEqual(marks, {"FB": ["unknown"], peer: ["statutory_date_passed"]})
+                proposals = followup_clock.plan(report, settings, [], as_of=as_of)
+                self.assertEqual([(p["request_id"], p["kind"]) for p in proposals],
+                                 [(peer, "reminder-no-response")])
+        clock = register.deadline({**rows[0], "determination_at": "2030-01-05",
+                                   "determination_due_at": "2030-01-16"}, date.fromisoformat(as_of), [])
+        self.assertEqual((clock["state"], clock["determination_at"], clock["recorded_due"], clock["due"]),
+                         ("determined", "2030-01-05", "2030-01-16", None))
 
     def test_bad_unknown_future_dates_and_extensions_clarify(self):
         for field, value, issue in (("submitted_at", "bad", "invalid_date:submitted_at"),
