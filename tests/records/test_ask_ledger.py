@@ -90,6 +90,40 @@ def stage_brief(case, *agencies):
     page.chmod(0o600)
 
 
+class WrappedNumbering(unittest.TestCase):
+    def history(self, text, first="1"):
+        agency = dict(name="Fable Bay", messages=[], asks=[], gaps=[])
+        item = dict(text=text, request="FB-17", date="2030-01-03", round=1)
+        answers = {(agency["name"], item["request"], 1, first): [("produced", "Synthetic index 1")]}
+        ledger._message(agency, item, "Sent:5", "sent", answers)
+        return agency
+
+    def test_inline_next_number_is_ambiguous_on_every_continuation(self):
+        for text in ("1. Audit logs for the full year 2. Sharing agreements",
+                     "1. Audit logs\nfor the full year 2. Sharing agreements",
+                     "1. Audit logs for the\nfull year 2. Sharing agreements",
+                     "1. Audit logs\nfor the full\nyear 2. Sharing agreements",
+                     "1. Audit logs for the full year 2.\nSharing agreements",
+                     "4. Audit logs for the\r\nfull year 5) Sharing agreements"):
+            with self.subTest(text=text):
+                history = self.history(text, first=text[0])
+                self.assertEqual(history["asks"], [])
+                self.assertEqual(history["gaps"], ["Sent:5 · ambiguous numbering"])
+                self.assertEqual(history["messages"][0]["text"], text)
+
+    def test_dates_and_line_start_items_keep_their_own_status(self):
+        for first_text in ("Audit logs from January 2. Include earlier amendments.\nAnd indexes.",
+                           "Audit logs from\nJanuary 2. Include earlier amendments.",
+                           "Audit logs from January 2.\nInclude earlier amendments."):
+            with self.subTest(first_text=first_text):
+                history = self.history(f"1. {first_text}\n2. Sharing agreements\n> 3. Prior quoted item")
+                self.assertEqual(history["gaps"], [])
+                self.assertEqual(
+                    [(a["id"], a["number"], a["text"], a["status"], a["refs"]) for a in history["asks"]],
+                    [("Sent:5#1", "1", first_text, "produced", ["Synthetic index 1"]),
+                     ("Sent:5#2", "2", "Sharing agreements", "unknown", [])])
+
+
 class Ledger(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
