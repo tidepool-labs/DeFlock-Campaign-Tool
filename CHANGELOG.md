@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `social-instagram` cards have one look, the DeFlock SLO website's: dark ground, IBM Plex Sans (bundled), logo, name and
+  web address. The input needs `site`, and a `stat` draft needs `label` and `lead`; older inputs are refused.
 - `upgrade.py` switches from an engine that still shows row 8 on `/golive`: the row is checked against that page's count and
   left out of the before-and-after comparison. Before, the switch to six stages was refused (`COMMAND_REFUSED`).
 - After you approve a newer version of a letter whose older version already went out from your own mail, Approve says that it was

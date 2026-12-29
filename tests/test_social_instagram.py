@@ -22,11 +22,13 @@ class InstagramDraftTests(unittest.TestCase):
         self.root = Path(temp.name)
         now = datetime.now(timezone(timedelta(hours=-8))).replace(microsecond=0)
         source = {"source": "Cedar Agency", "source_date": (now.date() - timedelta(days=1)).isoformat()}
-        self.manifest = {"brand": "Cedar Campaign", "drafts": [
-            {"id": "traffic", "kind": "stat", "public_reviewed": True, "value": "42%",
+        self.manifest = {"brand": "Cedar Campaign", "site": "cedar.example/proof", "drafts": [
+            {"id": "traffic", "kind": "stat", "public_reviewed": True, "value": "42%", "label": "Cedar County",
+             "lead": "The policy says police must record **why** they search.",
              "context": "Share of searches logged with reason 'traffic' in the sample audit period.",
              **source, "url": "https://audit.example/traffic"},
-            {"id": "images", "kind": "stat", "public_reviewed": True, "value": "2 million",
+            {"id": "images", "kind": "stat", "public_reviewed": True, "value": "2 million", "label": "Cedar County",
+             "lead": "The policy limits how long images are kept.",
              "context": "Images stored by the agency at the time of the audit.", **source, "url": "https://audit.example/images"},
             {"id": "roundup", "kind": "news", "public_reviewed": True, "items": [
                 {"summary": "Cedar City requested a review of its ALPR policy & contract.", **source, "url": "https://news.example/cedar"},
@@ -55,7 +57,7 @@ class InstagramDraftTests(unittest.TestCase):
                 filename = f"{row['id']}-{name}.svg"
                 image = ET.parse(output / filename).getroot()
                 self.assertEqual((image.get("width"), image.get("height")), ("1080", size))
-                self.assertIn("DRAFT FOR REVIEW", " ".join(image.itertext()))
+                self.assertIn("cedar.example/proof", " ".join(image.itertext()))
                 self.assertIn(filename, preview)
             caption = (output / f"{row['id']}.txt").read_text(encoding="utf-8")
             for source in row.get("items", [row]):
@@ -124,16 +126,39 @@ class InstagramDraftTests(unittest.TestCase):
 
     def test_a_headline_number_keeps_its_time_unit(self):
         stat, now = self.manifest["drafts"][0], datetime.now(timezone.utc)
-        for value in ("5 years", "30 days", "1 year", "18 months", "2 million", "99.9%", "472"):
+        for value in ("5 years", "30 days", "1 year", "18 months", "2 million", "99.9%", "472", "82 of 94", "1 in 3",
+                      "44 of them"):
             stat["value"] = value
             draft = social_instagram._draft(stat, 0, now, now.date())
-            self.assertTrue(draft[-1].startswith(f"{value} — "))
+            self.assertIn(f"\n{value} {stat['context']}\n", draft[-1])
             for height in social_instagram.FORMATS.values():
-                self.assertIn(f">{value}</text>", social_instagram._svg("Cedar Campaign", draft, height))
+                self.assertIn(f">{value}</h1>", social_instagram._svg("Cedar Campaign", "cedar.example", draft, height))
         for value in ("5 officers", "5 years illegally", "5years", "years"):
             stat["value"] = value
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "one aggregate number"):
                 social_instagram._draft(stat, 0, now, now.date())
+
+    def test_a_number_card_has_the_one_look_and_credit_stays_in_the_caption(self):
+        stat, now = self.manifest["drafts"][0], datetime.now(timezone.utc)
+        stat.update(note="These are statewide numbers.", credit="Logs by Cedar Watch, CC BY-SA 4.0.")
+        draft = social_instagram._draft(stat, 0, now, now.date())
+        card = social_instagram._svg("Cedar Campaign", "cedar.example/proof", draft, 1350)
+        words = " ".join(ET.fromstring(card).itertext())
+        self.assertIn("<b>why</b>", card)
+        self.assertIsNotNone(ET.fromstring(card).find(".//{http://www.w3.org/1999/xhtml}footer/{http://www.w3.org/2000/svg}svg"))
+        self.assertNotIn("**", card + draft[-1])
+        for absent in ("Cedar Agency", "CC BY-SA", "statewide"):  # no source line on the picture
+            self.assertNotIn(absent, words)
+        for present in ("These are statewide numbers.", "Source: Cedar Agency", "CC BY-SA 4.0", stat["url"]):
+            self.assertIn(present, draft[-1])
+        self.assertNotIn("**", social_instagram._alt(draft))
+        for key, bad, message in (("lead", "Personal plate 7AB**C123**.", "privacy lint"), ("lead", "Half **bold", "bold words"),
+                                  ("context", "Morro **Bay** Flock searches.", "Motorola/Vigilant")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, message):
+                social_instagram._draft({**stat, key: bad}, 0, now, now.date())
+        self.manifest["site"] = "cedar.example/?x=1"
+        with self.assertRaisesRegex(ValueError, "web address"):
+            self.build("next")
 
     def test_council_times_read_as_pacific_time_in_either_season(self):
         council = self.manifest["drafts"][-1]
@@ -217,7 +242,7 @@ class InstagramDraftTests(unittest.TestCase):
         Path(flags["--screenshot"]).write_bytes(b"\\x89PNG\\r\\n\\x1a\\n\\0\\0\\0\\rIHDR" + struct.pack(">II", width, height) + card)
         """
 
-    def test_png_package_is_sized_unmarked_and_has_alt_text_and_hashtags(self):
+    def test_png_package_is_sized_and_has_alt_text_and_hashtags(self):
         self.manifest["hashtags"] = ["#ALPR", "#CedarCity"]
         with self.fake_browser(self.DRAW):
             self.assertEqual(self.build("ready", png=True), 4)
@@ -227,11 +252,9 @@ class InstagramDraftTests(unittest.TestCase):
             for name, size in (("feed", 1350), ("story", 1920)):
                 data = (output / f"{row['id']}-{name}.png").read_bytes()
                 self.assertEqual(struct.unpack(">II", data[16:24]), (1080, size))
-                self.assertNotIn(b"DRAFT FOR REVIEW", data)
-                self.assertEqual(b"in caption" in data, name == "feed")  # a Story has no caption to point to
-                self.assertIn("DRAFT FOR REVIEW", (output / f"{row['id']}-{name}.svg").read_text(encoding="utf-8"))
+                self.assertIn((output / f"{row['id']}-{name}.svg").read_bytes(), data)  # one look: the same card is drawn
             self.assertTrue((output / f"{row['id']}.txt").read_text(encoding="utf-8").endswith("\n\n#ALPR #CedarCity\n"))
-        self.assertIn("BY THE NUMBERS: 42%", (output / "traffic-alt.txt").read_text(encoding="utf-8"))
+        self.assertIn("\n42% Share of searches", (output / "traffic-alt.txt").read_text(encoding="utf-8"))
         self.assertIn("traffic-feed.png", (output / "index.html").read_text(encoding="utf-8"))
 
     def test_png_failure_leaves_no_batch_and_keeps_the_earlier_one(self):

@@ -22,7 +22,8 @@ version = {attr = "campaign_tool.__version__"}
 include = ["campaign_tool*"]
 
 [tool.setuptools.package-data]
-campaign_tool = ["_resources/data/agencies/us-ca.json",
+campaign_tool = ["assets/*.woff2", "assets/*.txt",
+                 "_resources/data/agencies/us-ca.json",
                  "_resources/schemas/agency-seed.schema.json",
                  "_resources/schemas/law-package.schema.json",
                  "_resources/jurisdictions/us-ca/package.json",

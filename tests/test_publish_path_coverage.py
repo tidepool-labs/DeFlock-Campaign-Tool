@@ -184,8 +184,9 @@ class Drivers:
         from campaign_tool.social_instagram import build_instagram
         root = self.campaign()
         source = root / "instagram.json"
-        source.write_text(json.dumps({"brand": "Cedar Campaign", "drafts": [
+        source.write_text(json.dumps({"brand": "Cedar Campaign", "site": "cedar.example", "drafts": [
             {"id": "stats", "kind": "stat", "public_reviewed": True, "value": "42%", "context": "Sample: " + value,
+             "label": "Cedar County", "lead": "The policy limits searches.",
              "url": "https://audit.example/summary", "source": "Cedar Audit", "source_date": "2024-01-01"},
         ]}), encoding="utf-8")
         try:
