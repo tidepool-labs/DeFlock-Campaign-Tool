@@ -133,9 +133,12 @@ def _proposal(number, row, as_of):
             "hint": "proposal from the register only; custodian must confirm receipt, calendar and extension notice"}
 
 
-def build_requests(comparison_path, request_inventory):
-    """Exact (agency, request) joins to register rows become timing proposals; anything else is a listed mismatch."""
+def build_requests(comparison_path, request_inventory, *, comparison_as_of):
+    """Join exact (agency, request) pairs only within a shared evidence day."""
     as_of, rows = _read_register(comparison_path)
+    if as_of != cmp._day(comparison_as_of):
+        # A different snapshot cannot establish either "made" or "pending" on the comparison day.
+        raise WorksheetError(f"register_as_of_mismatch: comparison={comparison_as_of}, register={as_of.isoformat()}")
     index = {}
     for number, row in enumerate(rows, 1):
         index.setdefault((row["agency_key"], row.get("ledger_request_id") or row["request_id"]), []).append(number)
@@ -224,7 +227,7 @@ def build_worksheet(comparison_path, facts_store):
         totals["withheld_unreviewed"] += withheld["unreviewed"]
     doc = {"schema": SCHEMA, "private": True, "review_required": True, "legal_conclusion": False, "run_id": run_id,
            "as_of": as_of, "reviewer_role": "", "review_date": "", "agencies": entries,
-           "requests": build_requests(comparison_path, inventory)}
+           "requests": build_requests(comparison_path, inventory, comparison_as_of=as_of)}
     return doc, {"agencies": len(entries), "requests": len(inventory), "fields": len(entries) * len(cmp.CRITERIA), **totals}
 
 

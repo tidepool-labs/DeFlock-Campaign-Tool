@@ -83,18 +83,18 @@ class WorksheetTest(unittest.TestCase):
         self.comparison = self.dir / "comparison.json"
         self.make([request("REQ-1", "alpha", "EXT-1")])
 
-    def make(self, reqs, inventory=None, mutate=None, extra=()):
+    def make(self, reqs, inventory=None, mutate=None, extra=(), *, as_of=TODAY, register_as_of=None):
         """Write a real producer register (and a comparison whose inventory is `inventory`) beside each other."""
         reg = data()
         reg["agencies"] = [{"id": "alpha", "name": "Alpha PD"}, {"id": "beta", "name": "Beta PD"}]
         reg["requests"] = list(reqs)
-        report = build_register(reg, list(extra), as_of=TODAY)
+        report = build_register(reg, list(extra), as_of=register_as_of or as_of)
         if mutate:
             mutate(report)
         (self.dir / REG).write_text(json.dumps(report))
         inventory = [r["id"] for r in reqs if r["agency_id"] == "alpha"] if inventory is None else inventory
         report = c.compare([self.agency("alpha", requests=[{"request_id": i} for i in inventory]), self.agency("beta-no-facts")],
-                           run_id="syn-run", as_of="2026-04-30")
+                           run_id="syn-run", as_of=as_of)
         self.comparison.write_text(json.dumps(report))
 
     def items(self, reqs, **kw):
@@ -194,7 +194,7 @@ class WorksheetTest(unittest.TestCase):
         journal.write_text("{}")
         self.assertEqual(self.run_cli(), (1, "", "comparison_worksheet_fact_store_refused\n"))
         journal.unlink()
-        report = c.compare([{"agency_id": "beta-no-facts"}], run_id="syn-run", as_of="2026-04-30")
+        report = c.compare([{"agency_id": "beta-no-facts"}], run_id="syn-run", as_of=TODAY)
         self.comparison.write_text(json.dumps(report))
         fd = os.open(self.store, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
@@ -285,6 +285,27 @@ class WorksheetTest(unittest.TestCase):
                             request("REQ-2", "alpha", "E2", determination_due_at="2030-01-09", production_at="2030-01-05")])[0]
         self.assertEqual((items["REQ-1"]["determination_state"], items["REQ-1"]["determination_on"]), ("made", "2030-01-04"))
         self.assertEqual((items["REQ-2"]["determination_state"], items["REQ-2"]["determination_on"]), ("pending", None))
+
+    # A sibling register from a different evidence day cannot establish a historical decision or pending state.
+    def test_refuses_mismatched_evidence_days_before_output(self):
+        reqs = [request("REQ-1", "alpha", "E1", determination_at="2030-01-22")]
+        for when in ("2030-01-15", "2030-01-22", "2030-01-28"):
+            with self.subTest(comparison_as_of=when):
+                self.make(reqs, as_of=when, register_as_of="2030-01-27")
+                out = self.out_dir / f"worksheet-{when}.json"
+                self.assertEqual(self.run_cli(out=out), (1, "", "comparison_worksheet_register_as_of_mismatch: "
+                                                        f"comparison={when}, register=2030-01-27\n"))
+                self.assertFalse(out.exists())
+
+    def test_matching_evidence_days_include_same_day_determination(self):
+        reqs = [request("REQ-1", "alpha", "E1", determination_at="2030-01-22")]
+        for when in ("2030-01-22", "2030-01-27"):
+            with self.subTest(as_of=when):
+                self.make(reqs, as_of=when)
+                doc, _ = ws.build_worksheet(self.comparison, self.store)
+                item, = doc["requests"]["items"]
+                self.assertEqual((doc["as_of"], item["determination_state"], item["determination_on"]),
+                                 (when, "made", "2030-01-22"))
 
     def test_no_recorded_determination_is_pending(self):
         item = self.items([request("REQ-1", "alpha", "E1", status="complete", production_at="2030-01-05")])[0]["REQ-1"]
