@@ -69,6 +69,11 @@ def plan(tsv_bytes, request_map, agency_key):
         if kind not in TYPE_MAP or not request:
             unmapped.append(ident)
             continue
+        event_id = f"tsv-{agency_key}-{ident}"
+        # The console's correction field accepts at most 128 ASCII ID characters.
+        if not ID.fullmatch(event_id):
+            refused.append(ident)
+            continue
         try:
             _need(re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["date"]))
             date.fromisoformat(row["date"])
@@ -78,7 +83,7 @@ def plan(tsv_bytes, request_map, agency_key):
         except ValueError:
             refused.append(ident)
             continue
-        event = dict(event_id="tsv-" + agency_key + "-" + ident, agency_id=agency_key,
+        event = dict(event_id=event_id, agency_id=agency_key,
                      request_id=request, type=TYPE_MAP[kind], date=row["date"],
                      actor="events.tsv import", summary=row["what_happened"][:200])
         if kind == "promised_date":
