@@ -26,6 +26,8 @@ personal data and private/request-status details. It is an editor's attestation,
 
 `lead` and `context` may mark bold words as `**why**`. A number card carries no source line: the caption names the
 source and links it, and the page at `site` should too. News and council cards name a source under each item.
+Text that would not fit on a card, or uses characters the bundled font lacks, is refused: shorten or reword it.
+The Morro Bay vendor and legal-claim checks read the whole caption, including `note`, `credit` and hashtags.
 
 Use source names, ISO dates (`YYYY-MM-DD`), and stable public HTTPS links. Only a numeric `DocumentId`
 or `ItemId` query, or an eScribe `Meeting.aspx?Id=…` agenda link, is accepted; do not use signed, private or expiring links.

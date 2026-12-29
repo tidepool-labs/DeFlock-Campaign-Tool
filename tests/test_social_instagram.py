@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -159,6 +160,71 @@ class InstagramDraftTests(unittest.TestCase):
         self.manifest["site"] = "cedar.example/?x=1"
         with self.assertRaisesRegex(ValueError, "web address"):
             self.build("next")
+
+    def test_the_whole_printed_caption_passes_the_wording_checks(self):
+        stat, now = self.manifest["drafts"][0], datetime.now(timezone.utc)
+        for key in ("note", "credit"):
+            for bad, message in (("Morro Bay Flock camera searches.", "Motorola/Vigilant"),
+                                 ("The city violated state law.", "neutral wording")):
+                with self.subTest(key=key, bad=bad), self.assertRaisesRegex(ValueError, message):
+                    social_instagram._draft({**stat, key: bad}, 0, now, now.date())
+        with self.assertRaisesRegex(ValueError, "Motorola/Vigilant"):  # the card names one half, the caption the other
+            social_instagram._draft({**stat, "label": "Morro Bay", "note": "Flock logs."}, 0, now, now.date())
+        with self.assertRaisesRegex(ValueError, "Motorola/Vigilant"):
+            social_instagram._draft(stat, 0, now, now.date(), "#MorroBay #FlockSafety")
+
+    def longest_drafts(self, word):
+        """Every drawn field at its accepted length, filled with ``word``."""
+        def fill(length):
+            return (word * length)[:length].strip()
+
+        stat, _, roundup, council = json.loads(json.dumps(self.manifest["drafts"]))
+        stat.update(label=fill(30), lead=fill(80), context=fill(90), value="1,000,000 of 2000000")
+        roundup["items"] = [{**roundup["items"][0], "summary": fill(126), "source": fill(56), "url": f"https://news.example/{n}"}
+                            for n in range(3)]
+        council.update(meeting=fill(60), item=fill(112), how_to_comment=fill(125), source=fill(56))
+        now = datetime.now(timezone.utc)
+        return [social_instagram._draft(row, 0, now, now.date()) for row in (stat, roundup, council)]
+
+    def test_text_that_cannot_fit_is_refused_in_both_formats(self):
+        for draft in self.longest_drafts("WWWWWWWWW "):
+            for height in social_instagram.FORMATS.values():
+                if height == 1350:
+                    with self.subTest(card=draft[1]), self.assertRaisesRegex(ValueError, "too much text"):
+                        social_instagram._svg("Cedar Campaign", "cedar.example", draft, height)
+        stat = self.manifest["drafts"][0]
+        stat["context"] = "Cedar \u4e00"
+        with self.assertRaisesRegex(ValueError, "cannot draw"):
+            self.build("next")
+        self.assertFalse((self.root / "kit").exists())
+
+    @unittest.skipUnless(any(map(shutil.which, social_instagram.BROWSERS)), "needs a browser to lay the cards out")
+    def test_accepted_text_stays_on_the_card_in_a_real_browser(self):
+        cards = []
+        for word in ("search ", "x", "W", "m. ", "Records ! "):
+            for draft in self.longest_drafts(word):
+                for height in social_instagram.FORMATS.values():
+                    for brand, site in (("Cedar Campaign", "cedar.example/proof"), ("W" * 20, "m" * 26 + ".org")):
+                        try:
+                            cards.append(social_instagram._svg(brand, site, draft, height))
+                        except ValueError as error:
+                            self.assertIn("too much text", str(error))
+        self.assertTrue(any("search search" in card for card in cards))  # ordinary text at the limits is drawn
+        script = """<script>document.fonts.load("500 40px 'Campaign Plex'").then(()=>
+            document.fonts.load("700 40px 'Campaign Plex'")).then(()=>{const bad=[];
+            document.querySelectorAll('div.card').forEach((card,i)=>{const box=card.getBoundingClientRect();
+            const foot=card.querySelector('footer').getBoundingClientRect();
+            card.querySelectorAll('h2,h1,p,small,footer,footer span').forEach(el=>{const r=el.getBoundingClientRect();
+            if(el.scrollWidth>el.clientWidth+1&&el.clientWidth||r.right>box.right-83||
+               !el.closest('footer')&&r.bottom>foot.top)bad.push(i+' '+el.tagName)})});
+            document.title='checked '+document.querySelectorAll('div.card').length+' bad: '+bad.join()})</script>"""
+        page = self.root / "cards.html"
+        page.write_text('<!doctype html><meta charset="utf-8"><body>' + "".join(cards) + script, encoding="utf-8")
+        browser = next(filter(None, map(shutil.which, social_instagram.BROWSERS)))
+        out = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run",
+                              f"--user-data-dir={self.root}/profile", "--virtual-time-budget=10000", "--dump-dom",
+                              page.as_uri()], capture_output=True, text=True, timeout=60, check=True).stdout
+        self.assertIn(f"<title>checked {len(cards)} bad: </title>", out)
 
     def test_council_times_read_as_pacific_time_in_either_season(self):
         council = self.manifest["drafts"][-1]
