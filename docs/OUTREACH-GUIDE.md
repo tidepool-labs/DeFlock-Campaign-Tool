@@ -25,7 +25,9 @@ personal data and private/request-status details. It is an editor's attestation,
 | `council` | `meeting`, `status` (`scheduled`), `item`, `starts_at`, `how_to_comment`, `comment_deadline`, `source`, `source_date`, `url` (official agenda) |
 
 `lead` and `context` may mark bold words as `**why**`. A number card carries no source line: the caption names the
-source and links it, and the page at `site` should too. News and council cards name a source under each item.
+source and links it. A Story has no caption, so a number Story is drawn only when `url` is the address on the card
+(`site`, with or without a `#part`); that page must name the source and any licence credit. Otherwise only the feed
+image is drawn and the preview says so. News and council cards name a source under each item.
 Text that would not fit on a card, or uses characters the bundled font lacks, is refused: shorten or reword it.
 The Morro Bay vendor and legal-claim checks read the whole caption, including `note`, `credit` and hashtags.
 
@@ -37,7 +39,7 @@ freshness: before any use, recheck that news is recent, the agenda is current, a
 the period and population in the source rather than implying misconduct or a current count.
 Keep the review batch private. The preview page says the cards are not posted.
 
-Add `--png` to also draw each card as a 1080 × 1350 feed PNG and a 1080 × 1920 Story PNG
+Add `--png` to also draw each card as a PNG (1080 × 1350 feed, 1080 × 1920 Story)
 for a person to post by hand after approving that exact card and caption. It needs Google Chrome or
 Chromium installed locally; if a card cannot be drawn at the right size, no batch is written. Each draft also
 has `ID.txt` (caption with source links) and `ID-alt.txt` (alt text). An optional top-level `hashtags` list

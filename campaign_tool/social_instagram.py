@@ -307,15 +307,25 @@ def _text_height(category, headline, blocks, size):
     return total + sum(45.6 * _lines(main, 38) + 36 * _lines(note, 30) + 36 for main, note in blocks)
 
 
+def _formats(row, site):
+    """The images of one validated draft. A Story has no caption and a number card carries no source line, so a number
+    Story is drawn only when the address printed on it is the page the draft cites."""
+    if row["kind"] == "stat":
+        cited = urlsplit(row["url"])
+        if cited.netloc.lower() + cited.path.rstrip("/") != site:
+            return {"feed": FORMATS["feed"]}
+    return FORMATS
+
+
 def _svg(brand, site, draft, height):
     """One self-contained card. The browser wraps the text; text that would reach the footer is refused."""
     ident, category, headline, blocks, _ = draft
     top, bottom = (84, 64) if height == 1350 else (270, 270)  # keep Story text out of the app's overlays
     size = 262 if len(headline) < 7 else 226 if len(headline) < 9 else min(172, int(912 / (0.61 * len(headline))))
     # The footer is one row (logo, brand, address) or, when the address does not fit beside them, rows below.
-    address = _lines(site, 38)
-    one_row = 104 + 38 * sum(ADVANCE[char] for char in site) + 38 * sum(ADVANCE.get(char, 1) for char in brand) <= 912
-    footer = 97 if one_row else 53 + 64 * _lines(brand, 38, 828) + 46 * address
+    address, name = _lines(site, 38), _lines(brand, 38, 828)  # either refuses what the font cannot draw
+    one_row = 104 + 38 * sum(ADVANCE[char] for char in site + brand) <= 912
+    footer = 97 if one_row else 53 + 64 * name + 46 * address
     if _text_height(category, headline, blocks, size) > height - top - bottom - footer - 16:
         raise ValueError(f"{ident}: too much text for the card; shorten it")
     if not blocks[0][1]:
@@ -360,12 +370,14 @@ def _png(browser, svg, height):
     return data
 
 
-def _preview(drafts, suffix):
+def _preview(drafts, shapes, suffix):
     sections = []
-    for draft in drafts:
+    for draft, formats in zip(drafts, shapes):
         ident, category, headline, _, caption = draft
         images = "".join(f'<figure><figcaption>{fmt.title()}</figcaption>'
-                         f'<img src="{ident}-{fmt}.{suffix}" alt="{escape(_alt(draft))}"></figure>' for fmt in FORMATS)
+                         f'<img src="{ident}-{fmt}.{suffix}" alt="{escape(_alt(draft))}"></figure>' for fmt in formats)
+        if "story" not in formats:
+            images += '<p>No Story image: a Story has no caption, so the draft’s url must be the address on the card.</p>'
         sections.append(f'<section><h2>{escape(category)}: {escape(headline)}</h2>{images}'
                         f'<pre>{escape(caption)}</pre></section>')
     return ('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -398,16 +410,17 @@ def build_instagram(root, input_path, batch, *, png=False, now=None):
         raise ValueError("Instagram input: duplicate draft id")
 
     # Fully validate and render before writing. An existing batch (even a partial one) is never overwritten.
-    files = {f"{draft[0]}-{fmt}.svg": _svg(brand, site, draft, height) for draft in drafts for fmt, height in FORMATS.items()}
+    shapes = [_formats(row, site) for row in document["drafts"]]
+    cards = [(f"{draft[0]}-{fmt}", draft, height) for draft, formats in zip(drafts, shapes) for fmt, height in formats.items()]
+    files = {f"{name}.svg": _svg(brand, site, draft, height) for name, draft, height in cards}
     files.update({f"{draft[0]}.txt": draft[-1] for draft in drafts})
     files.update({f"{draft[0]}-alt.txt": _alt(draft) for draft in drafts})
-    if len(files) != len(drafts) * (len(FORMATS) + 2):
+    if len(files) != len(cards) + 2 * len(drafts):
         raise ValueError("Instagram input: two draft ids would share a file name")
     images = {}
     if png:
         browser = _browser()
-        images = {f"{draft[0]}-{fmt}.png": _png(browser, _svg(brand, site, draft, height), height)
-                  for draft in drafts for fmt, height in FORMATS.items()}
+        images = {f"{name}.png": _png(browser, files[f"{name}.svg"], height) for name, _, height in cards}
     parent = Path(root) / "kit" / "instagram"
     _kit_folder(parent.parent)
     _kit_folder(parent)
@@ -420,5 +433,5 @@ def build_instagram(root, input_path, batch, *, png=False, now=None):
         _write_text(output / name, text)
     for name, data in images.items():
         (output / name).write_bytes(data)
-    _write_text(output / "index.html", _preview(drafts, "png" if png else "svg"))  # complete batch marker; written last
+    _write_text(output / "index.html", _preview(drafts, shapes, "png" if png else "svg"))  # complete batch marker; written last
     return len(drafts)
