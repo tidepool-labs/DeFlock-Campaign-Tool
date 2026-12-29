@@ -758,6 +758,80 @@ class ManualClosure(Base):
                 self.assertEqual(Cli.snapshot(self), files_before)
 
 
+class ManualProduction(Base):
+    def test_promise_plan_uses_effective_manual_delivery_without_changing_history(self):
+        from campaign_tool.records import ask_gate
+
+        today, promised = "2030-01-27", "2030-01-17"
+        self.enable()
+        entry = dict(row(state="determined", promised={"state": "passed", "date": promised}),
+                     ledger_request_id="ledger-1")
+        self.put_register([entry], as_of=today)
+        reg = doc([entry], as_of=today)
+        delivery = dict(agency_id="ag1", request_id="ledger-1", actor="test", event_id="delivery",
+                        type="production", date=promised)
+        correction = dict(delivery, event_id="correction", request_id="req-1", type="determination",
+                          date="2030-01-20", corrects="delivery")
+        approved = [dict(id="prior", status="approved", kind=fc.REMINDERS[1], updated_at=promised,
+                         item_id=fc.item_id("ag1", "req-1", "promised", promised))]
+        cases = (
+            ("none", [], False),
+            ("internal", [delivery], True),
+            ("external", [dict(delivery, request_id="req-1")], True),
+            ("after promise", [dict(delivery, date="2030-01-18")], True),
+            ("on run day", [dict(delivery, date=today)], True),
+            ("other request", [dict(delivery, request_id="other")], False),
+            ("other agency", [dict(delivery, agency_id="ag2")], False),
+            ("corrected", [delivery, correction], False),
+            ("future correction", [delivery, dict(correction, date="2030-01-28")], True),
+            ("future delivery", [dict(delivery, date="2030-01-28")], False),
+            ("earlier installment", [dict(delivery, date="2030-01-15")], False),
+        )
+        for name, manual, held in cases:
+            with self.subTest(name=name), mock.patch.object(tl, "read_manual_events", return_value=manual), \
+                    mock.patch.object(fc, "read_register", return_value=reg), \
+                    mock.patch.object(aq, "load_queue", return_value=approved), \
+                    mock.patch.object(ask_gate, "drafting_data", return_value=None) as prepare, \
+                    mock.patch.object(fc, "_add_open_draft", return_value=({"id": "fake"}, True)) as add:
+                before = json.dumps([reg, manual, approved], sort_keys=True)
+                files_before = Cli.snapshot(self)
+                code, out, err = Cli.run_cli(self, "plan", "--project", str(self.root), "--run-id", "run-1")
+                self.assertEqual((code, err), (0, ""))
+                planned = json.loads(out)
+                kinds = [] if held else [fc.REMINDERS[1], fc.NOTICE]
+                self.assertEqual([c["kind"] for c in planned["candidates"]], kinds)
+                self.assertEqual(fc.queue_followups(self.root, "run-1")["created"], len(kinds))
+                self.assertEqual([call.args[3]["kind"] for call in add.call_args_list], kinds)
+                self.assertEqual(prepare.called, not held)
+                self.assertEqual(json.dumps([reg, manual, approved], sort_keys=True), before)
+                self.assertEqual(Cli.snapshot(self), files_before)
+
+    def test_delivery_committed_after_planning_holds_only_promised_draft(self):
+        from campaign_tool.records.console_manual_events import append_events
+
+        today, promised = "2030-01-27", "2030-01-17"
+        self.enable()
+        self.put_register([dict(row(promised={"state": "passed", "date": promised}), ledger_request_id="ledger-1")],
+                          as_of=today)
+        delivery = dict(agency_id="ag1", request_id="ledger-1", actor="test", event_id="delivery",
+                        type="production", date=today)
+        rendered, real_render = [], fc._render
+
+        def append_while_preparing(candidate, *args):
+            if not rendered:
+                self.assertEqual(append_events(self.root, [delivery])["added"], 1)
+            rendered.append(candidate["kind"])
+            return real_render(candidate, *args)
+
+        with mock.patch.object(fc, "_render", side_effect=append_while_preparing):
+            result = fc.queue_followups(self.root, "run-1")
+        self.assertEqual(rendered, list(fc.REMINDERS))
+        self.assertEqual(result["created"], 1)
+        self.assertEqual([draft["kind"] for draft in self.queued()], [fc.REMINDERS[0]])
+        self.assertEqual(tl.read_manual_events(self.root / "manual-events.jsonl"), [delivery])
+        self.assertFalse((self.root / "run-outputs/run-1/outcomes/timeline.json").exists())
+
+
 class DueClocks(Base):
     run_cli = Cli.run_cli
     snapshot = Cli.snapshot
