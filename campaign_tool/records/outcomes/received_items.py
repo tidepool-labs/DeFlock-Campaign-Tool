@@ -91,7 +91,6 @@ SEARCH_QUALIFIER = re.compile(r"\b(?:is|are|was|were|continues?|may|might|could|
 SEARCH_PRIOR_INTRO = re.compile(r"\b(?:previous|prior|earlier|original|forwarded) "
                                 r"(?:reply|response|message|email|letter)"
                                 r"(?:,?\s+(?:we |they )?(?:said|stated|wrote|reads?|follows))?:", _I)
-SEARCH_CURRENT_HEADER = re.compile(r"(?:our )?current (?:update|response|reply|status):", _I)
 SEARCH_QUOTE_CLOSE = {'"': '"', '“': '”', '‘': '’'}
 SEARCH_QUOTE_MARK = re.compile(r'["“”‘]|’(?!\w)')
 TITLE = re.compile(r"^(?:[A-Za-z0-9&.,'()/-]+ ){0,8}(?:Policy|Contract|Agreement|Audit Log|Search Log)"
@@ -254,19 +253,23 @@ def _candidates(units):
     found = []
     skip_rest = False  # a reply/forward block runs to the end of the message, across units
     quote_end = None
-    prior_reply = False
+    prior_reply = None  # None: no prior block; False: awaiting its first text; True: undelimited history
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
+        prev_search_quoted = False
         for number, raw in enumerate(text.splitlines()):
             line = raw.strip()
-            # Only the search-update cue uses this guard. An undelimited prior reply can span paragraphs
-            # and units; a blank line is not proof the agency has returned to its current reply.
-            if not line.startswith(">") and quote_end is None:
-                if SEARCH_CURRENT_HEADER.fullmatch(line):
-                    prior_reply = False
-                elif SEARCH_PRIOR_INTRO.search(line):
-                    prior_reply = True
-            search_quoted = quote_end is not None or prior_reply
+            # Only the search-update cue uses this guard. Neither a blank nor a heading ends
+            # undelimited history. If the attributed text starts with a quote, its delimiter
+            # instead supplies the boundary, including when it closes in a later unit.
+            body = line
+            if (prior_reply is None and quote_end is None and not line.startswith(">")
+                    and (intro := SEARCH_PRIOR_INTRO.search(line))):
+                prior_reply = False
+                body = line[intro.end():].lstrip()
+            search_quoted = quote_end is not None or prior_reply is not None
+            if prior_reply is False and body:
+                prior_reply = None if body[0] in SEARCH_QUOTE_CLOSE else True
             if not line.startswith(">"):
                 for token in SEARCH_QUOTE_MARK.finditer(line):
                     mark = token[0]
@@ -295,11 +298,13 @@ def _candidates(units):
                         found.append({"kind": kind, "page": page, "quote": line, "unit_id": unit_id,
                                       "_order": (page or 0, ordinal, number, max(hit.start() - offset, 0))})
                         break
-            if (not search_quoted and (update := SEARCH_UPDATE.match(line)) and not _quoted(context, offset)
+            if (not search_quoted and (update := SEARCH_UPDATE.match(line))
+                    and (prev_search_quoted or not _quoted(context, offset))
                     and not SEARCH_QUALIFIER.search(update["topic"] or "")):
                 found.append({"kind": "response", "page": page, "quote": update[0], "unit_id": unit_id,
                               "_order": (page or 0, ordinal, number, 0)})
             prev = "" if line.endswith((".", "!", ";", ":")) else line
+            prev_search_quoted = search_quoted or quote_end is not None
             if page == 1 and number == 0 and len(line) <= 80 and not line.endswith(".") and TITLE.match(line):
                 found.append({"kind": "records", "page": page, "quote": line, "unit_id": unit_id,
                               "basis": "opening_title", "_order": (page, ordinal, number, 0)})
