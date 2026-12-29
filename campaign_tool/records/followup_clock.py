@@ -456,14 +456,14 @@ def reminder_status(register, settings, queue_rows, *, as_of, waiting=frozenset(
     return out
 
 
-def clock_table(register, settings, queue_rows, timeline=None, *, as_of):
+def clock_table(register, settings, queue_rows, timeline=None, *, as_of, journal_closed=None):
     """All request clocks, on our records; not a legal finding. Pure, with no IO."""
     today = _day(as_of)
     if today is None:
         raise ValueError("as_of_invalid")
     chains = {(r["agency_key"], r["request_id"]): r.get("extension_chain") or {}
               for r in (timeline or {}).get("requests", [])}
-    manual_closed = _manual_closures(timeline, today)
+    manual_closed = _manual_closures(timeline, today) if journal_closed is None else journal_closed
     approved = {(r["item_id"], r["kind"]): r for r in queue_rows if r["status"] == "approved"}
     out = []
     for row in register.get("requests", []):
@@ -531,6 +531,21 @@ def read_register(project, run_id, read=None):
     return doc
 
 
+def _add_open_draft(project, register, run_id, candidate, body, evidence):
+    draft = dict(item_id=candidate["item_id"], kind=candidate["kind"], agency_id=candidate["agency_key"],
+                 request_id=candidate["request_id"], body=body, evidence=evidence, source_run_id=run_id)
+    approval_queue._check_draft(**draft)
+    # The writer of the in-project manual journal holds this same lock. Recheck after
+    # preparation and keep the lock through the queue append; do not nest add_draft's lock.
+    with approval_queue._Store(project, True) as store:
+        if _request_key(candidate["row"]) in _journal_closures(project, register, run_id):
+            return None, False
+        rows = approval_queue._fold(project, store.raw(), verify=False)
+        row, created = approval_queue._add(project, store, rows, draft)
+        verified = approval_queue._fold(project, store.raw())
+        return approval_queue._public(verified[row["id"]]), created
+
+
 def queue_followups(project, run_id):
     """Queue pending drafts for this run's register. Returns counts only (no bodies, names or dates).
     A request that a pending message-tie decision lists as a candidate gets no draft until that tie is decided."""
@@ -576,12 +591,12 @@ def queue_followups(project, run_id):
                 evidence["limits"] = found
         elif isinstance(old.get("evidence"), dict) and "limits" in old["evidence"]:
             evidence["limits"] = old["evidence"]["limits"]  # keep identity stable against the stored advice
-        row = approval_queue.add_draft(project, item_id=candidate["item_id"], kind=candidate["kind"],
-                                       agency_id=candidate["agency_key"], request_id=candidate["request_id"], body=body,
-                                       evidence=evidence, source_run_id=run_id)
-        if isinstance(row, dict) and row.get("id"):
-            have[row["id"]] = row
-        summary["existing" if old is not None else "created"] += 1
+        row, created = _add_open_draft(project, register, run_id, candidate, body, evidence)
+        if row is None:
+            summary["not_due"] += 1
+            continue
+        have[row["id"]] = row
+        summary["created" if created else "existing"] += 1
     return summary
 
 
@@ -637,12 +652,13 @@ def main():
     except approval_queue.ApprovalQueueError as error:
         print(error.code, file=sys.stderr)
         return 1
-    if args.action == "plan":
+    if args.action in ("plan", "clocks"):
         try:
             closed = _journal_closures(args.project, register, args.run_id)
         except (OSError, ValueError):
             print("manual_events_unreadable", file=sys.stderr)
             return 1
+    if args.action == "plan":
         waiting = tie_candidates(args.project)
         held = []
         found, counts = _plan(register, settings, queue_rows, register["as_of"], waiting, held, closed=closed)
@@ -668,7 +684,7 @@ def main():
                 if not isinstance(timeline, dict) or timeline.get("schema") != SCHEMA or timeline.get("run_id") != args.run_id \
                         or not isinstance(timeline.get("requests"), list):
                     raise ValueError("timeline_shape")
-            result = clock_table(register, settings, queue_rows, timeline, as_of=register["as_of"])
+            result = clock_table(register, settings, queue_rows, timeline, as_of=register["as_of"], journal_closed=closed)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             print("timeline_unreadable", file=sys.stderr)
             return 1
