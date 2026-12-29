@@ -82,10 +82,19 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(row["agency_words"], {"quote": sentence, "page": 2, "doc_sha256": "b" * 64})
         self.assertEqual(row["agency_citation"], {"text": [sentence], "label": dl.CITATION})
         self.assertEqual(row["id"], legacy[0]["id"])  # enrichment never changes the row identity
+        item_intro = "Item 2 — Policy\n\nAdditional explanation.\n"
+        for pages in ([(2, sentence + "\n" + item_intro)], [(1, item_intro), (2, sentence)]):
+            with self.subTest(pages=pages):
+                control, = dl.entries(states, doc, [], page_text={"i1": pages})
+                self.assertEqual(control["agency_words"], row["agency_words"])
         for label, pages, note in (("no page text", [], None), ("page zero", [(0, sentence)], None),
                                    ("uncited", [(1, "We deny this request.")], None),
                                    ("item reference", [(1, "Item 2 is withheld under Gov. Code section 9999.")], None),
                                    ("numbered heading", [(1, "2.\n" + sentence)], None),
+                                   ("repeated under item last", [(1, f"{sentence}\nItem 2 — Policy\n\n{sentence}")], None),
+                                   ("repeated under item first", [(1, f"Item 2 — Policy\n\n{sentence}\n{sentence}")], None),
+                                   ("item explanation last", [(1, f"{sentence}\n{item_intro}{sentence}")], None),
+                                   ("item explanation first", [(1, f"{item_intro}{sentence}\nWhole response\n{sentence}")], None),
                                    ("two quotes", [(1, sentence), (2, "Also denied under \u00a7 7923.600.")],
                                     "multiple candidate quotes; manual")):
             with self.subTest(label):
@@ -197,7 +206,6 @@ class LoadTests(unittest.TestCase):
             out = root / "run-outputs/run1/outcomes"
             out.mkdir(parents=True)
             _, doc = fixtures()
-            req = doc["requests"][0]
             (out / "response-items.json").write_text(json.dumps(doc))
             timeline = {"schema": "records-timeline-v1", "run_id": "run1", "as_of": "2026-11-06", "requests": [
                 {"agency_key": "alpha-pd", "request_id": "r1", "events": [{"type": "denial", "date": "2026-11-04", "source": {"item_id": "i1"}}]}]}
@@ -227,6 +235,37 @@ class LoadTests(unittest.TestCase):
 
 
 class EngineReplies(unittest.TestCase):
+    def test_vague_reply_requires_current_exact_quote_and_active_draft(self):
+        states, doc = fixtures()
+        doc["requests"][0]["asks"] = []
+        sentence = "We deny this request under Gov. Code section 9999."
+        pages = {"i1": [(2, sentence)]}
+        row, = dl.entries(states, doc, [], page_text=pages)
+        proof = dict(row["agency_words"], denial_id=row["id"])
+
+        def reply(entries, status="approved", page_text=pages, copy=False):
+            draft = queue(status, kind="followup-playbook", source_run_id="run1", evidence={
+                "pattern": "vague_answer", "vague_answer": {"entries": entries}})
+            row, = dl.entries(states, doc, [draft], page_text=page_text, copy=copy)
+            return row["reply"], row["queue_id"]
+
+        for status, expected in (("pending", "drafted"), ("approved", "approved"),
+                                 ("rejected", "rejected"), ("sent", "sent")):
+            with self.subTest(status=status):
+                self.assertEqual(reply([proof], status), (expected, "q1"))
+        for change in ({"quote": sentence.replace("9999", "8888")}, {"quote": None},
+                       {"doc_sha256": "a" * 64}, {"page": 3}, {"page": 2.0}, {"denial_id": "different"}):
+            with self.subTest(change=change):
+                self.assertEqual(reply([proof | change]), ("not_drafted", None))
+        with self.subTest("legacy proof lacking a quote"):
+            self.assertEqual(reply([{k: v for k, v in proof.items() if k != "quote"}]), ("not_drafted", None))
+        for status in ("cancelled", "expired", "unknown"):
+            with self.subTest(status=status):
+                self.assertEqual(reply([proof], status), ("not_drafted", None))
+                self.assertEqual(reply([proof], status, page_text={}, copy=True), ("not_drafted", None))
+        self.assertEqual(reply([proof], page_text={"i1": []}), ("not_drafted", None))
+        self.assertEqual(reply([proof], page_text={}, copy=True), ("not_known", None))
+
     def test_engine_pattern_coverage_scope_lifecycle_and_ambiguity(self):
         states, doc = fixtures()
         engine = queue(kind="followup-playbook", source_run_id="run1", evidence={

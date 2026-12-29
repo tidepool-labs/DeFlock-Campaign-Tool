@@ -36,17 +36,20 @@ def _whole_quote(source, pages):
     for page, text in pages:
         if type(page) is not int or page < 1 or not isinstance(text, str):
             continue
-        lines = [ln for ln in text.splitlines()]
-        for sentence in response_items.sentences(text):
-            if not (response_items._hit(_DENIAL_CUE, sentence) and followup_route.has_numbered_citation(sentence)):
-                continue
-            where = next((i for i, ln in enumerate(lines) if sentence in ln), None)
-            before = next((ln for ln in reversed(lines[:where or 0]) if ln.strip()), "") if where is not None else ""
-            if (followup_route.explicit_item_reference(sentence) or _HEADING.match(before)
-                    or (where is not None and followup_route.explicit_item_reference(lines[where]))):
-                return None, None  # item-level reply: keeps the existing denial routing
-            if len(sentence) < 400:
-                found[(page, sentence)] = None
+        # Prose and blank lines do not end an item section on the page.
+        in_item_section = False
+        for line in text.splitlines():
+            if _HEADING.match(line):
+                in_item_section = True
+            for sentence in response_items.sentences(line):
+                if not (response_items._hit(_DENIAL_CUE, sentence) and followup_route.has_numbered_citation(sentence)):
+                    continue
+                # Check each occurrence before deduplicating: a repeated sentence can belong to an item.
+                if (in_item_section or followup_route.explicit_item_reference(line)
+                        or followup_route.explicit_item_reference(sentence)):
+                    return None, None  # item-level reply: keeps the existing denial routing
+                if len(sentence) < 400:
+                    found[(page, sentence)] = None
     if len(found) > 1:
         return None, "multiple candidate quotes; manual"
     if not found:
@@ -128,17 +131,21 @@ def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZON
             for q in queue_rows:
                 if q.get("agency_id") != key[0] or q.get("request_id") not in (key[1], req.get("ledger_request_id") or key[1]):
                     continue
+                if q.get("status") not in ("pending", "approved", "rejected", "sent"):
+                    continue
                 engine = q.get("kind") == "followup-playbook"
                 engine_evidence = q.get("evidence") or {}
                 if engine:
                     patterns = [engine_evidence.get("pattern"), *engine_evidence.get("extra_patterns", [])]
                     if q.get("source_run_id") != states["run_id"]:
                         continue
-                    if "vague_answer" in patterns:  # exact stored denial id and locator, never the kind or asks alone
+                    if "vague_answer" in patterns:  # exact stored denial ID, locator and agency words
                         proofs = (engine_evidence.get("vague_answer") or {}).get("entries") or []
-                        if words is not None and any(
-                                p.get("denial_id") == row_id and p.get("page") == words.get("page")
-                                and p.get("doc_sha256") == words.get("doc_sha256") for p in proofs if isinstance(p, dict)):
+                        if words is not None and words.get("doc_sha256") and any(
+                                p.get("denial_id") == row_id and type(p.get("page")) is int
+                                and p["page"] > 0 and p["page"] == words.get("page")
+                                and p.get("doc_sha256") == words["doc_sha256"] and p.get("quote") == words["quote"]
+                                for p in proofs if isinstance(p, dict)):
                             matches.append(q)
                         elif note == NOT_HERE and any(p.get("denial_id") == row_id for p in proofs if isinstance(p, dict)):
                             unsure = True  # written for this denial, but its page cannot be compared here
@@ -146,8 +153,6 @@ def entries(states, response_items_doc, queue_rows, *, time_zone=DEFAULT_TIMEZON
                     if "blanket_denial" not in patterns:
                         continue
                 elif followup_route.COVERERS.get(q.get("kind")) != "withheld":
-                    continue
-                if q.get("status") not in ("pending", "approved", "rejected", "sent"):
                     continue
                 mapped = engine_evidence.get("asks_for", []) if engine else followup_route._mapped(q, asks, sorted(set(needs + numbers)))
                 reply_source = (q.get("evidence") or {}).get("thread_item_id" if engine else "item_id")
