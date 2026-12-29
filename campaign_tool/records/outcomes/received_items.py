@@ -86,12 +86,18 @@ SEARCH_UPDATE = re.compile(r"(?<!\S)our search for responsive records"
                            r"(?: (?:about|concerning|for|regarding) (?P<topic>[\w -]{1,160}?))?"
                            r" (?:is ongoing|continues)(?:\.(?=\s|$)|$)", _I)
 # Prefer unambiguous prose endings over headings, ellipses, initials and short abbreviations.
-SEARCH_FINISHED = re.compile(r"(?<![\w.])[a-z]{4,}[.!]\Z")
+SEARCH_SENTENCE_END = re.compile(r"(?<![\w.])[a-z]{4,}[.!?](?=\s|$)")
 SEARCH_ATTRIBUTED = re.compile(
     r'''["“”„‟‘«»‹›]|(?<!\w)['’]|['’](?!\w)|'''
     r"\b(?:according to|as follows|said|says?|saying|stat(?:e|es|ed|ing)|wrote|writ(?:es?|ten|ing)|"
     r"report(?:s|ed|ing)?|claim(?:s|ed|ing)?|quot(?:e|es|ed|ing)|noted|reads?|told|"
     r"excerpt|previous|prior|earlier|original|forwarded)\b", _I)
+SEARCH_PRIOR_INTRO = re.compile(
+    r"\b(?:previous|prior|earlier|original|forwarded) (?:reply|response|message|email|letter)"
+    r"(?:\s*:|,?\s+(?:we |they )?(?:said|stated|wrote|reads?|follows)(?:\s*:|(?=\s*$)))|"
+    r"\b(?:said|stated|wrote|reported) the following\b[^.?!:]*[.:]|\bas follows\s*[.:]", _I)
+SEARCH_QUOTE_END = {'"': '"', "'": "'", '“': '”', '‘': '’', '«': '»', '‹': '›', '„': '“', '‟': '”'}
+SEARCH_QUOTE_MARK = re.compile(r'''["“”„‟‘«»‹›]|(?<!\w)['’]|['’](?!\w)''')
 SEARCH_UNCERTAIN = re.compile(
     r"\b(?:not|no|never|cannot|without|if|unless|whether|may|might|could|would|"
     r"possibly|perhaps|apparently|allegedly|supposedly|possible|uncertain|unclear|unlikely|unconfirmed|unknown|"
@@ -253,12 +259,44 @@ def _mail_part(payload):
     return label if isinstance(label, str) and _PART.fullmatch(label) and label.strip() else None
 
 
+def _search_prose(line, ends):
+    """Mask quotation spans at their original offsets; carry the delimiter stack across units."""
+    parts = []
+    start = visible = introduced = 0
+    closed = False
+    for token in SEARCH_QUOTE_MARK.finditer(line):
+        mark, pos = token[0], token.start()
+        if ends and mark == ends[-1]:
+            ends.pop()
+            if not ends:
+                visible = token.end()
+                parts.append(' ' * (visible - start))
+                closed = True
+        elif mark in SEARCH_QUOTE_END:
+            # A numeric straight mark is a measurement, unless it closes an open quote above.
+            if mark in ('"', "'") and pos and line[pos - 1].isdigit():
+                continue
+            if mark == "'" and pos and line[pos - 1].isalnum():  # possessive apostrophe
+                continue
+            if not ends:
+                parts.append(line[visible:pos])
+                start = pos
+                prefix = line[visible:pos].rstrip()
+                if prefix.endswith(':') and not re.search(r"\b(?:if|unless|whether):$", prefix, _I):
+                    introduced = pos  # the preceding colon introduces the quoted object, not later prose
+            ends.append(SEARCH_QUOTE_END[mark])
+    parts.append(' ' * (len(line) - start) if ends else line[visible:])
+    return ''.join(parts), closed, introduced
+
+
 def _candidates(units):
     """units: [(page, ordinal, unit_id, text)] -> [{kind, page, quote, ...}] in source order."""
     found = []
     skip_rest = False  # a reply/forward block runs to the end of the message, across units
     search_allowed = True
-    search_clear = search_boundary = True
+    search_boundary = True
+    search_uncertain = awaiting_quote = False
+    search_quote_ends = []
     for page, ordinal, unit_id, text in units:
         prev = ""  # previous line of this unit while its sentence is still open (a scan may wrap a phrase)
         for number, raw in enumerate(text.splitlines()):
@@ -268,25 +306,37 @@ def _candidates(units):
                 # An unread prefix may contain attribution. Only an actual blank can start a paragraph.
                 if line:
                     search_allowed = False
-                search_clear = search_boundary = True
+                search_boundary = True
                 continue
             if HISTORY.match(line):
                 skip_rest = True
             if search_allowed and not (skip_rest or line.startswith(">")):
-                if search_clear and "?" not in line and (update := SEARCH_UPDATE.search(line)):
-                    prefix = line[:update.start()].rstrip()
-                    boundary = SEARCH_FINISHED.search(prefix) if prefix else search_boundary
+                prose, closed_quote, quote_intro_end = _search_prose(line, search_quote_ends)
+                intro = None if awaiting_quote else SEARCH_PRIOR_INTRO.search(prose)
+                awaiting_quote = awaiting_quote or intro is not None
+                in_history = awaiting_quote
+                if awaiting_quote and (body := line[intro.end() if intro else 0:].lstrip()):
+                    # A delimited historical block ends at its matching quote; undelimited history does not reset.
+                    search_allowed = body[0] in SEARCH_QUOTE_END
+                    awaiting_quote = False
+                if not (in_history or search_uncertain or "?" in line) and (update := SEARCH_UPDATE.search(line)):
+                    start, end = update.span()
+                    prefix = line[:start].rstrip()
+                    boundary = (any(m.end() == len(prefix) for m in SEARCH_SENTENCE_END.finditer(prefix))
+                                if prefix else search_boundary)
                     topic = update["topic"] or ""
-                    if (boundary and not (SEARCH_ATTRIBUTED.search(prefix) or SEARCH_UNCERTAIN.search(prefix)
-                                          or SEARCH_UNCERTAIN.search(topic) or SEARCH_PREDICATE.search(topic))):
+                    if (boundary and prose[:end] == line[:end]
+                            and not (SEARCH_ATTRIBUTED.search(prefix) or SEARCH_UNCERTAIN.search(prefix)
+                                     or SEARCH_UNCERTAIN.search(topic) or SEARCH_PREDICATE.search(topic))):
                         found.append({"kind": "response", "page": page, "quote": update[0], "unit_id": unit_id,
-                                      "_order": (page or 0, ordinal, number, update.start())})
-                search_boundary = SEARCH_FINISHED.search(line) is not None
-                search_clear = search_clear and not SEARCH_UNCERTAIN.search(line)
-                # Attribution and quotation can run across paragraphs and extraction units. Do not infer
-                # a return to current prose, even after a closing mark. This gate affects only SEARCH_UPDATE.
-                search_allowed = not SEARCH_ATTRIBUTED.search(line)
-            else:
+                                      "_order": (page or 0, ordinal, number, start)})
+                # A qualifier belongs to the unfinished current sentence, not to a later independent one.
+                end = max((m.end() for m in SEARCH_SENTENCE_END.finditer(prose)), default=0)
+                end = max(end, quote_intro_end)
+                tail = prose[end:].strip()
+                search_uncertain = bool(SEARCH_UNCERTAIN.search(tail)) or (search_uncertain and not end)
+                search_boundary = closed_quote or not tail or tail.endswith(':')
+            elif skip_rest or line.startswith(">"):
                 search_allowed = False
             if skip_rest or line.startswith(">") or "?" in line:
                 prev = ""

@@ -69,6 +69,7 @@ class DirectSearchUpdateTests(unittest.TestCase):
             f"The previous reply stated:\nAn earlier note.\n\n{SEARCH_UPDATE}",
             f"The previous reply stated:\nAn earlier note.\n\nCurrent update:\n{SEARCH_UPDATE}",
             f"The previous reply stated:\nAn earlier note.\n“Quoted detail.”\n\n{SEARCH_UPDATE}",
+            f"The previous reply said\n\n{SEARCH_UPDATE}",
             f"In our earlier response, we wrote:\nAn earlier note.\n\n{SEARCH_UPDATE}",
             f"The previous reply stated:\n“An earlier note.\n\nCurrent update:\n{SEARCH_UPDATE}\n”",
             "Begin forwarded message:\n" + SEARCH_UPDATE,
@@ -83,7 +84,7 @@ class DirectSearchUpdateTests(unittest.TestCase):
             f"The previous reply stated: “An earlier question?” We cannot say whether\n{SEARCH_UPDATE}",
             f"The previous reply stated:\n“An earlier note.\nIt ended here.” We do not know if\n{SEARCH_UPDATE}",
             f"We cannot confirm whether “the earlier note is accurate”\n{SEARCH_UPDATE}",
-            f"Please do not treat this as an update.\nThe list is attached.\n{SEARCH_UPDATE}",
+            f"Please do not treat this as an update. The list is attached. {SEARCH_UPDATE}",
             f"It may be premature to conclude. The list is attached. {SEARCH_UPDATE}",
             f"A colleague reported the following update.\n{SEARCH_UPDATE}",
             f"The question was as follows. {SEARCH_UPDATE}",
@@ -98,24 +99,49 @@ class DirectSearchUpdateTests(unittest.TestCase):
                 self.assertEqual(ri.classify([(4, 1, "p4", text + "\n" + POLICY_DELIVERY)]),
                                  ("other", {"page": None, "quote": None}, [], []))
 
-    def test_search_history_across_units_fails_closed(self):
+    def test_search_quote_spans_units_but_releases_after_closing(self):
         for opening in ("The previous reply said “", "The previous reply stated:\n“", "The previous reply stated: “"):
             with self.subTest(opening=opening):
                 units = [(3, 1, "p3", opening + "\nAn earlier note.\n\n"), (4, 2, "p4", SEARCH_UPDATE + "\n”")]
                 self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
-                # A closed quote does not establish an unambiguous current section in extracted text.
                 units.append((5, 3, "p5", SEARCH_UPDATE))
-                self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
+                kind, basis, candidates, diagnostics = ri.classify(units)
+                self.assertEqual((kind, basis, diagnostics), ("response", {"page": 5, "quote": SEARCH_UPDATE}, []))
+                self.assertEqual([c["page"] for c in candidates], [5])
 
-    def test_ambiguous_prefixes_stay_at_baseline_even_with_a_genuine_update(self):
-        for intro in ('The department stated:', 'The enclosure is 12" wide.', 'Labelled "2026".',
-                      'The previous reply stated:\n“An earlier note.”\n',
-                      'The previous reply stated:\n“We can not confirm”',
-                      'The previous reply stated: “We do not know if” Here is our update:'):
-            with self.subTest(intro=intro):
-                text = "\n".join((intro, SEARCH_UPDATE, POLICY_DELIVERY))
-                self.assertEqual(ri.classify([(4, 1, "p4", text)]),
-                                 ("other", {"page": None, "quote": None}, [], []))
+    def test_search_context_distinguishes_open_from_finished_prefixes(self):
+        for blocked, admitted in (
+            ('“An earlier note.', '“An earlier note.”'),
+            ('“An earlier note with ‘a detail’', '“An earlier note with ‘a detail’.”'),
+            ('“An earlier note with ‘a detail”', '“An earlier note with ‘a detail’.”'),
+            ('The previous reply stated:', 'The department stated:'),
+            ('A colleague reported the following update.', 'A colleague reported an unrelated matter.'),
+            ('The previous reply stated:\nAn earlier note.', 'The previous reply stated:\n“An earlier note.”'),
+            ('The previous reply stated:\nAn earlier note.\n“Quoted detail.”',
+             'The previous reply stated:\n“We can not confirm”'),
+            ('Begin forwarded message:\nThe enclosure is 12" wide.', 'The enclosure is 12" wide.'),
+            ('Labelled "2026', 'Labelled "2026".'),
+            ('We cannot say whether', 'We could not locate the index.'),
+            ('We cannot confirm whether “the earlier note is accurate”',
+             'The previous reply stated: “We do not know if” Here is our update:'),
+            ('The previous reply stated: “An earlier note.” We cannot say whether',
+             'We did not say this: “An earlier note.” Here is the update'),
+            ('The previous reply stated: “An earlier note.” We do not know if',
+             'No prior response: “An earlier note.” Here is the update'),
+        ):
+            for intro, expected in ((blocked, "other"), (admitted, "response")):
+                for separate in (False, True):
+                    with self.subTest(intro=intro, expected=expected, separate=separate):
+                        body = SEARCH_UPDATE + "\n" + POLICY_DELIVERY
+                        units = ([(3, 1, "p3", intro), (4, 2, "p4", body)] if separate
+                                 else [(4, 1, "p4", intro + "\n" + body)])
+                        kind, basis, candidates, diagnostics = ri.classify(units)
+                        if expected == "response":
+                            self.assertEqual((kind, basis, diagnostics), (expected, {"page": 4, "quote": SEARCH_UPDATE}, []))
+                            self.assertEqual([(c["page"], c["quote"]) for c in candidates], [(4, SEARCH_UPDATE)])
+                        else:
+                            self.assertEqual((kind, basis, candidates, diagnostics),
+                                             (expected, {"page": None, "quote": None}, [], []))
 
     def test_search_update_after_a_plain_sentence_or_at_a_new_paragraph(self):
         for prefix in ("The index is attached. ", "The index is attached.\n",
