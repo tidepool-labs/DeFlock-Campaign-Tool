@@ -6,14 +6,14 @@ import hashlib
 import json
 import re
 import sys
-from functools import cache
+from functools import cache, partial
 from operator import call
 from typing import cast
 
 from . import approval_queue as aq, campaign_config, case_builder, followup_advisories, followup_clock, followup_drafter
 from . import ask_gate, followup_findings
 from . import followup_route, followup_state as fs, mail_drafts, playbook
-from .outcomes import received_items
+from .outcomes import received_items, timeline
 
 KIND = "followup-playbook"
 
@@ -28,15 +28,28 @@ def _receipt_instant(value):
     return parsed.astimezone(timezone.utc)
 
 
-def _thread(project, route, items):
+def _reply_refs(key, history, ratings, original, ambiguous):
+    """Expand the exact public reference only with an agreed, uniquely owned pair."""
+    present = [row["ledger_request_id"] for row in (history, ratings, original)
+               if row.get("ledger_request_id") is not None]
+    if any(not isinstance(ref, str) or not ref for ref in present):
+        return ()
+    if len(set(present)) > 1 or key in ambiguous or any((key[0], ref) in ambiguous for ref in present):
+        return ()
+    return (key[1], present[0]) if len(present) == 3 else (key[1],)
+
+
+def _thread(project, route, items, *, refs=None):
     vehicle = route["vehicle"]
     if vehicle == "new_request":
         return None, "new request: no thread; recipient filled by G", None
     if vehicle != "reply_in_thread":
         raise ValueError("vehicle_unknown")
+    if refs is None:
+        refs = (route["request_id"],)
     candidates = []
     for row in items:
-        if (row.get("agency_id"), row.get("request_id")) != (route["agency_key"], route["request_id"]):
+        if row.get("agency_id") != route["agency_key"] or row.get("request_id") not in refs:
             continue
         filing = row.get("filing")
         if isinstance(filing, dict) and filing.get("kind") == "sent":
@@ -104,6 +117,14 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
         raise ValueError("followup_engine_ratings_stale")
     by_items = fs._index(ratings["requests"], omit=holds)
     by_state = fs._index(states["requests"], omit=holds)
+    # classify_run already verified the binding. Use the same cached register bytes
+    # as the route; a legacy timeline without a binding cannot authorize an alias.
+    originals = {}
+    if "register_sha256" in report:
+        register = followup_clock.read_register(project, run_id, partial(ask, fs.response_items._read_bytes))
+        originals = fs._index(register["requests"], omit=holds)
+    ambiguous = (timeline.ambiguous_request_aliases(report["requests"])
+                 | timeline.ambiguous_request_aliases(ratings["requests"]))
     try:
         received = ask(fs._read, root / "received-items.json")
     except FileNotFoundError:
@@ -132,7 +153,13 @@ def run(project, run_id, *, apply=False, as_of=None, analysis_root=None):
         if followup_clock._setting(settings, key[0])["autonomy"] != "draft":
             summary["autonomy_off"] += 1
             continue
-        thread_id, basis, reason = _thread(project, route, received["items"])
+        refs = None
+        if route["vehicle"] == "reply_in_thread":
+            refs = _reply_refs(key, requests[key], by_items[key], originals.get(key, {}), ambiguous)
+        if refs == ():
+            thread_id, basis, reason = None, None, fs.IDENTITY_HOLD
+        else:
+            thread_id, basis, reason = _thread(project, route, received["items"], refs=refs)
         if reason:
             summary["provenance_unresolved"] += 1
             summary["manual_reasons"][reason] += 1
