@@ -27,6 +27,150 @@ CALTRANS = ["Caltrans District 5\nWe have received your public records request.\
             "We will respond to your request by November 30."]
 ATASCADERO = ["Page %d scanned text, nothing actionable." % n for n in range(1, 26)]
 ATASCADERO[2] = "The duplication fee is $12.00 for these pages."
+SEARCH_UPDATE = "Our search for responsive records concerning audit logs is ongoing."
+POLICY_DELIVERY = "The sharing policy is attached."
+
+
+class DirectSearchUpdateTests(unittest.TestCase):
+    def test_direct_and_acknowledged_updates_reach_item_review(self):
+        request = {"agency_key": "a1", "ledger_request_id": "r1", "request_id": "FB-17",
+                   "asked": "1. Audit logs\n2. Sharing policy"}
+        ack = "We have received your request."
+        for prefix in ("", ack + "\n", ack + " "):
+            for sep in (" ", "\n"):
+                with self.subTest(prefix=repr(prefix), separator=repr(sep)):
+                    text = prefix + SEARCH_UPDATE + sep + POLICY_DELIVERY
+                    kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])
+                    quote = text.splitlines()[0] if prefix else SEARCH_UPDATE
+                    self.assertEqual((kind, basis, diagnostics), ("response", {"page": 4, "quote": quote}, []))
+                    self.assertEqual(candidates[-1]["quote"], SEARCH_UPDATE)
+                    item = {"item_id": "a" * 64, "agency_id": "a1", "request_id": "r1",
+                            "kind": kind, "kind_basis": basis}
+                    report = rs.analyse({"requests": [request]}, {"items": [item]},
+                                        {item["item_id"]: [(4, text)]}, run_id="fictional")
+                    self.assertTrue(report["review_required"])
+                    row, = report["requests"]
+                    logs, policy = row["asks"]
+                    self.assertEqual((logs["rating"], logs["evidence"]), ("missing", []))
+                    self.assertEqual(policy["rating"], "answered")
+                    self.assertEqual(policy["evidence"], [{"item_id": item["item_id"], "page": 4,
+                                                           "quote": POLICY_DELIVERY}])
+
+    def test_search_history_and_non_assertions_do_not_supply_candidates(self):
+        cases = (
+            "> " + SEARCH_UPDATE,
+            f'“{SEARCH_UPDATE}”',
+            "The original reply said: " + SEARCH_UPDATE,
+            f"The previous reply said “\n{SEARCH_UPDATE}\n”",
+            f"The previous reply said ‘\nIt's an earlier note.\n{SEARCH_UPDATE}\n’",
+            f'The previous reply said "\nAn earlier note.\n\n{SEARCH_UPDATE}\n"',
+            f"The previous reply stated:\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\n\nAn earlier note.\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\nAn earlier note.\n\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\nAn earlier note.\n\nCurrent update:\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\nAn earlier note.\n“Quoted detail.”\n\n{SEARCH_UPDATE}",
+            f"The previous reply said\n\n{SEARCH_UPDATE}",
+            f"In our earlier response, we wrote:\nAn earlier note.\n\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\n“An earlier note.\n\nCurrent update:\n{SEARCH_UPDATE}\n”",
+            "Begin forwarded message:\n" + SEARCH_UPDATE,
+            "Sharing policy",
+            SEARCH_UPDATE.replace("is ongoing", "is not ongoing"),
+            SEARCH_UPDATE.replace("is ongoing", "is not ongoing but our policy review is ongoing"),
+            SEARCH_UPDATE.replace("is ongoing", "may be ongoing"),
+            SEARCH_UPDATE.replace("is ongoing", "is ongoing only if we receive approval"),
+            "We cannot say whether\n" + SEARCH_UPDATE,
+            f"The previous reply stated: “An earlier note.” We cannot say whether\n{SEARCH_UPDATE}",
+            f"The previous reply stated: “An earlier note.” We do not know if\n{SEARCH_UPDATE}",
+            f"The previous reply stated: “An earlier question?” We cannot say whether\n{SEARCH_UPDATE}",
+            f"The previous reply stated:\n“An earlier note.\nIt ended here.” We do not know if\n{SEARCH_UPDATE}",
+            f"We cannot confirm whether “the earlier note is accurate”\n{SEARCH_UPDATE}",
+            f"Please do not treat this as an update. The list is attached. {SEARCH_UPDATE}",
+            f"It may be premature to conclude. The list is attached. {SEARCH_UPDATE}",
+            f"A colleague reported the following update.\n{SEARCH_UPDATE}",
+            f"The question was as follows. {SEARCH_UPDATE}",
+            f"Attached below\n{SEARCH_UPDATE}",
+            f"Refer to the example, e.g. {SEARCH_UPDATE}",
+            f"\"An earlier note.\n\n{SEARCH_UPDATE}\n\"",
+            f"The following is an excerpt.\n\n«An earlier note.\n\n{SEARCH_UPDATE}\n»",
+            SEARCH_UPDATE.removesuffix(".") + "?",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(ri.classify([(4, 1, "p4", text + "\n" + POLICY_DELIVERY)]),
+                                 ("other", {"page": None, "quote": None}, [], []))
+
+    def test_search_quote_spans_units_but_releases_after_closing(self):
+        for opening in ("The previous reply said “", "The previous reply stated:\n“", "The previous reply stated: “"):
+            with self.subTest(opening=opening):
+                units = [(3, 1, "p3", opening + "\nAn earlier note.\n\n"), (4, 2, "p4", SEARCH_UPDATE + "\n”")]
+                self.assertEqual(ri.classify(units), ("other", {"page": None, "quote": None}, [], []))
+                units.append((5, 3, "p5", SEARCH_UPDATE))
+                kind, basis, candidates, diagnostics = ri.classify(units)
+                self.assertEqual((kind, basis, diagnostics), ("response", {"page": 5, "quote": SEARCH_UPDATE}, []))
+                self.assertEqual([c["page"] for c in candidates], [5])
+
+    def test_search_context_distinguishes_open_from_finished_prefixes(self):
+        for blocked, admitted in (
+            ('“An earlier note.', '“An earlier note.”'),
+            ('“An earlier note with ‘a detail’', '“An earlier note with ‘a detail’.”'),
+            ('“An earlier note with ‘a detail”', '“An earlier note with ‘a detail’.”'),
+            ('The previous reply stated:', 'The department stated:'),
+            ('A colleague reported the following update.', 'A colleague reported an unrelated matter.'),
+            ('The previous reply stated:\nAn earlier note.', 'The previous reply stated:\n“An earlier note.”'),
+            ('The previous reply stated:\nAn earlier note.\n“Quoted detail.”',
+             'The previous reply stated:\n“We can not confirm”'),
+            ('Begin forwarded message:\nThe enclosure is 12" wide.', 'The enclosure is 12" wide.'),
+            ('Labelled "2026', 'Labelled "2026".'),
+            ('We cannot say whether', 'We could not locate the index.'),
+            ('We cannot confirm whether “the earlier note is accurate”',
+             'The previous reply stated: “We do not know if” Here is our update:'),
+            ('The previous reply stated: “An earlier note.” We cannot say whether',
+             'We did not say this: “An earlier note.” Here is the update'),
+            ('The previous reply stated: “An earlier note.” We do not know if',
+             'No prior response: “An earlier note.” Here is the update'),
+        ):
+            for intro, expected in ((blocked, "other"), (admitted, "response")):
+                for separate in (False, True):
+                    with self.subTest(intro=intro, expected=expected, separate=separate):
+                        body = SEARCH_UPDATE + "\n" + POLICY_DELIVERY
+                        units = ([(3, 1, "p3", intro), (4, 2, "p4", body)] if separate
+                                 else [(4, 1, "p4", intro + "\n" + body)])
+                        kind, basis, candidates, diagnostics = ri.classify(units)
+                        if expected == "response":
+                            self.assertEqual((kind, basis, diagnostics), (expected, {"page": 4, "quote": SEARCH_UPDATE}, []))
+                            self.assertEqual([(c["page"], c["quote"]) for c in candidates], [(4, SEARCH_UPDATE)])
+                        else:
+                            self.assertEqual((kind, basis, candidates, diagnostics),
+                                             (expected, {"page": None, "quote": None}, [], []))
+
+    def test_search_update_after_a_plain_sentence_or_at_a_new_paragraph(self):
+        for prefix in ("The index is attached. ", "The index is attached.\n",
+                       "Enclosure index\n\n", "We may need more time.\n\n"):
+            with self.subTest(prefix=prefix):
+                text = prefix + SEARCH_UPDATE + "\n" + POLICY_DELIVERY
+                kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])
+                self.assertEqual((kind, basis, diagnostics), ("response", {"page": 4, "quote": SEARCH_UPDATE}, []))
+                self.assertEqual([c["quote"] for c in candidates], [SEARCH_UPDATE])
+
+    def test_search_update_does_not_override_specific_kinds_or_conflicts(self):
+        notices = {"denial": "We deny your request.", "fee": "The duplication fee is $5.",
+                   "extension": "We invoke an extension.", "records": "Enclosed are responsive records."}
+        for expected, notice in notices.items():
+            with self.subTest(kind=expected):
+                kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", SEARCH_UPDATE + "\n" + notice)])
+                self.assertEqual((kind, basis, diagnostics), (expected, {"page": 4, "quote": notice}, []))
+                self.assertEqual({c["kind"] for c in candidates}, {"response", expected})
+        text = "\n".join((SEARCH_UPDATE, notices["denial"], notices["fee"]))
+        kind, basis, _, diagnostics = ri.classify([(4, 1, "p4", text)])
+        self.assertEqual((kind, basis, diagnostics),
+                         ("other", {"page": None, "quote": None}, ["mixed_kind_candidates"]))
+
+    def test_ambiguous_search_does_not_disable_existing_receipt_cue(self):
+        ack = "We have received your request."
+        text = f'The earlier reply stated: “An earlier note.\n{SEARCH_UPDATE}\n”\n\n{ack}'
+        kind, basis, candidates, diagnostics = ri.classify([(4, 1, "p4", text)])
+        self.assertEqual((kind, basis, diagnostics), ("response", {"page": 4, "quote": ack}, []))
+        self.assertEqual([c["quote"] for c in candidates], [ack])
 
 
 class ReceivedItemsTests(unittest.TestCase):
