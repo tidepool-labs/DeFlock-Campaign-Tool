@@ -3,7 +3,7 @@ from datetime import datetime
 from urllib.parse import parse_qsl, quote as urlquote
 from zoneinfo import ZoneInfo
 
-from . import approval_queue, ask_ledger, console_board, console_layout, console_review, letter_send, mail_drafts, mail_send
+from . import approval_queue, ask_ledger, console_board, console_journal, console_layout, console_review, letter_send, mail_drafts, mail_send
 from .ask_gate import MAIL as MAIL_KINDS
 from .console_snapshot import COPIED, Delivery, deliveries
 from .outcomes.reading import esc
@@ -11,7 +11,8 @@ from .outcomes.reading import esc
 REPLY_KINDS = {'reply-extension', 'appeal-denial', 'fee-reply', 'followup-missing-records'}
 # G's own approval saved on this console but not yet used by a records update. Edit and approve is an approval too
 # (live 12-14: two such letters were counted "on hold").
-RECORDED = {'pending apply: approve', 'pending apply: phone_approve', 'pending apply: edit_click_approve'}
+EDIT_WAITING = 'pending apply: ' + console_journal.DRAFTS_EDIT
+RECORDED = {'pending apply: approve', 'pending apply: phone_approve', 'pending apply: edit_click_approve', EDIT_WAITING}
 ERRORS = (approval_queue.ApprovalQueueError, mail_drafts.MailDraftError, mail_send.MailSendError,
           OSError, ValueError, KeyError, TypeError)
 # AGE-894: one plain guide on the phone review page. Approval never sends; G presses Send in his own mail app.
@@ -227,6 +228,9 @@ def _receipt(source, row, office=None):
         if choice == 'pending apply: edit' and row.get('edit_pending'):
             return ('Edit saved for review. Nothing was approved or sent. '
                     'Check again after an independent reader reviews your changes.'), True
+        if choice == EDIT_WAITING:
+            return ('Edit and approval saved. This letter can go to Drafts only after an independent reader checks '
+                    'the edit and today’s checks pass. Nothing was sent.'), False
         if choice in RECORDED:
             return ('Your approval is saved. The system has not checked it yet, and we do not know yet whether it is in '
                     'your mail Drafts.'), False
@@ -252,7 +256,9 @@ def _receipt(source, row, office=None):
         reason = {'imap_append_failed': 'The mail service declined the save.',
                   'imap_select_failed': 'The mail service could not open Drafts.',
                   'imap_failed': 'The connection to your mail service failed.',
-                  'body_has_draft_residue': 'Remove the template notes and have the letter checked again.'}.get(
+                  'body_has_draft_residue': 'Remove the template notes and have the letter checked again.',
+                  'drafts_checks_not_clear': 'The letter’s current checks did not pass. No new copy was added.',
+                  'drafts_copy_unconfirmed': 'A copy may already be there, but we could not confirm its text. No new copy was added.'}.get(
             placement.get('code'), '')
         return ('Approved. Saving it to your mail Drafts %s. Check Drafts first, then open the approved letter for your options.' %
                 ('failed' if state == 'failed' else 'was refused') + (' ' + reason if reason else '')), True
@@ -292,7 +298,7 @@ def serve(handler):
             _, office = model['mail_offices'].get(ident, (None, None))
             last = rows[ident]
             words, stay = _receipt(source, last, office)
-            approved = last['status'] == 'approved' or _saved(last)
+            approved = last['status'] == 'approved' or (_saved(last) and last.get('pending_apply') != EDIT_WAITING)
             note = ('<p class="draft" role="status">%s</p><p><a href="/review?id=%s">Open the letter%s</a></p>' % (
                 esc(words), esc(ident), ' you just approved' if approved and not last.get('letter') else ''))
             if stay and (ident not in ids or last.get('edit_pending')):

@@ -133,7 +133,8 @@ def finding_value(entry):
 
 REDACTION_ACTION = "redaction_signoff"  # DF2007-08: replayed by tools/flock_redact.py signoff-apply, not by decisions-apply
 LINE_APPROVAL_ACTION = "public_update_line_approval"  # DF2007-10: applied by decisions-apply through public_updates.approve_line
-QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve")  # every choice on a letter that decisions-apply takes
+DRAFTS_EDIT = "edit_then_approve_drafts"  # only new inline taps; a legacy edit does not approve anything
+QUEUE_ACTIONS = ("approve", "reject", "edit", "phone_approve", "edit_click_approve", DRAFTS_EDIT)
 LETTER_ACTIONS = ("letter_send", "letter_sending", "letter_end")  # AGE-7652: letter_send.py alone reads and acts on these
 
 
@@ -250,7 +251,7 @@ def pending_edit(server, ident, *, pin=None):
     return ident in pending_edit_ids(server.decisions_dir, pin)
 
 
-def pending_edit_ids(journal, pin, actions=("edit", "edit_click_approve")):
+def pending_edit_ids(journal, pin, actions=("edit", "edit_click_approve", DRAFTS_EDIT)):
     """One bounded history read for all rows in a pinned page."""
     directory = os.open(pin.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:

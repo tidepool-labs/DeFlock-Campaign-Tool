@@ -9,13 +9,68 @@ import hashlib
 import io
 import json
 
-from campaign_tool.records import approval_queue as aq
+from campaign_tool.records import approval_queue as aq, ask_ledger, console_journal as cj
 from campaign_tool.records import mail_drafts as md
 from campaign_tool.records import mail_poll
+from tests.records import letter_world
 from tests.records.test_mail_drafts import CANARY, NOW, USER, Base, FakeIMAP
 from unittest import mock
 
 PLACED_ONE = {"placed": 1, "existing": 0, "failed": 0, "skipped": 0}
+
+class EditedClickPlacementTests(Base):
+    def approved_edit(self):
+        world = letter_world.World()
+        self.addCleanup(world.close)
+        row = world.rows[0]
+        body = row['body'] + '\nThank you.\n'
+        data = {'body': body, 'claims': letter_world.CLAIMS, 'letter_sha256': aq.drafts_edit_digest(row, body)}
+        cj.append(world.j, world.pin, letter_world.ACTOR, '/approvals/edit-click-approve', cj.DRAFTS_EDIT,
+                  row['id'], row['revision'], cj._canon(data))
+        self.assertTrue(world.hourly()[0].endswith(' DEFERRED'))
+        world.case.row = world.row(world.ident)
+        world.case.make_receipt()
+        world.case.file()
+        self.assertTrue(world.hourly()[0].endswith(' APPLIED'))
+        self.project = world.project
+        return world.row(world.ident)
+
+    def test_current_gate_stops_exact_and_bulk_append_but_does_not_revoke_completed_placement(self):
+        reply = self.approved_edit()
+        exact = {'only_id': reply['id'], 'only_revision': reply['revision']}
+        with mock.patch.object(ask_ledger, 'fresh', return_value=False):
+            for selection in ({}, exact):
+                self.assertEqual(self.place(**selection)['failed'], 1)
+                self.assertEqual(self.fake.messages, [])
+                self.assertEqual(md.placements(self.project)[0]['code'], 'drafts_checks_not_clear')
+        self.assertEqual(self.place(), PLACED_ONE)
+        fingerprint = md.fingerprint(self.fake.messages[0]['raw'])
+        self.assertEqual(md.placements(self.project)[0]['fingerprint'], fingerprint)
+        with mock.patch.object(ask_ledger, 'fresh', return_value=False):
+            self.assertEqual(self.place(**exact)['skipped'], 1)
+        self.assertEqual(len(self.fake.messages), 1)
+
+    def test_bulk_placement_holds_the_exact_revision_across_search_and_append(self):
+        reply = self.approved_edit()
+        search = self.fake.uid
+
+        def racing_search(*args):
+            with mock.patch.object(aq, 'LOCK_SECONDS', 0.05):
+                with self.assertRaisesRegex(aq.ApprovalQueueError, 'queue_busy'):
+                    aq.edit(self.project, reply['id'], 'editor', 'Competing text')
+            return search(*args)
+
+        with mock.patch.object(self.fake, 'uid', side_effect=racing_search):
+            self.assertEqual(self.place(), PLACED_ONE)
+        self.assertEqual(self.parsed().get_content(), reply['body'].replace('\n', '\r\n'))
+
+    def test_message_id_hit_without_receipt_is_not_repeated_or_claimed_as_exact(self):
+        reply = self.approved_edit()
+        mid = md.message_id(reply['id'], reply['revision'], USER)
+        self.fake.messages.append({'raw': ('Message-ID: ' + mid + '\r\n\r\nOther text.').encode()})
+        self.assertEqual(self.place()['failed'], 1)
+        self.assertEqual(md.placements(self.project)[0]['code'], 'drafts_copy_unconfirmed')
+        self.assertNotIn('append', self.fake.calls)
 
 
 class ExactRevisionTests(Base):

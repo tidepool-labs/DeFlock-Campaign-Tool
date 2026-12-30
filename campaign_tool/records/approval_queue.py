@@ -516,8 +516,12 @@ def _click_draft_proof(root, row, ap):
             and re.fullmatch(r"[0-9a-f]{64}", grant["payload_sha256"]) is not None
             and grant["payload_sha256"] == _draft_digest(root, row)):
         return None
+    conditional = row.get("drafts_click_revision") == row["revision"]
+    if conditional and "send" in grant:
+        return None
     return {"signed_revision": ap["signed_revision"], "project": ap["project"],
-            "payload_sha256": grant["payload_sha256"], "click": grant["claims"], **({"send": True} if "send" in grant else {})}
+            "payload_sha256": grant["payload_sha256"], "click": grant["claims"], **({"send": True} if "send" in grant else {}),
+            **({"drafts_click": True} if conditional else {})}
 
 
 def _fold(root, raw, verify=True):
@@ -548,6 +552,14 @@ def _fold(root, raw, verify=True):
         if kind == "edited":
             _need(isinstance(ev.get("body"), str), "queue_invalid")
             row.update(body=ev["body"], status="pending", reason=None, actor=ev["actor"])
+            row.pop("drafts_click_revision", None)
+            if "drafts_click" in ev:
+                _need(row["kind"] == CORRESPONDENCE and isinstance(ev["drafts_click"], str)
+                      and HEX64.fullmatch(ev["drafts_click"]), "queue_invalid")
+                # The ask gate binds its independent receipt to evidence. Including
+                # this tap makes even a previously reviewed wording a new subject.
+                row["evidence"] = {**row["evidence"], "drafts_click": ev["drafts_click"]}
+                row["drafts_click_revision"] = ev["revision"]
             row.pop("approval_recorded", None)
             row.pop("approval_unverified", None)
             row.pop("approved_by", None)
@@ -917,6 +929,61 @@ def edit_and_click_approve(root, id, actor, new_body, claims, *, expected_revisi
         store.append([_event("edited", id, edited["revision"], label, body=new_body),
                       _event("approve", id, edited["revision"] + 1, label, approval=proof)])
         return _public(_row(root, store, id))
+
+
+def drafts_edit_digest(row, body):
+    """Bind the Drafts tap to the explicit envelope shown by the editor and its submitted text."""
+    from .draft_import import validate_envelope
+
+    envelope = validate_envelope(row["evidence"].get("envelope"))
+    return hashlib.sha256(_canon([envelope["to"], envelope["subject"], body]).encode()).hexdigest()
+
+
+def require_drafts_edit_review(root, row, *, placement_revision=None):
+    """Check the signed edit on current evidence, also honoring an explicitly replaced placement revision."""
+    from . import ask_gate, ask_ledger
+
+    try:
+        data = ask_gate.evaluated(root, [row])
+        result = ask_gate.result(data, row)
+        placement_clear = (placement_revision is None
+                           or ask_gate.eligible(data, {**row, "revision": placement_revision}))
+    except ask_ledger.ERRORS:
+        raise ApprovalQueueError("ask_review_required") from None
+    _need(result.get("reviewer"), "ask_review_required")  # missing, stale, or not independent: wait
+    _need(result["verdict"] == "SEND" and placement_clear, "edited_drafts_review_failed")
+
+
+def edit_then_approve_drafts(root, ident, actor, body, claims, *, expected_revision, letter_sha256, tap_id):
+    """Apply a journaled Drafts-only tap; defer it until the newly saved revision clears its own review."""
+    label = _label(actor)
+    _need(isinstance(body, str) and body.strip() and len(body.encode()) <= MAX_BODY, "invalid_draft")
+    _need(type(expected_revision) is int and expected_revision >= 0, "invalid_draft")
+    _need(isinstance(tap_id, str) and HEX64.fullmatch(tap_id) and _click_claims_valid(claims), "approval_required")
+    with _Store(root, True) as store:
+        row = _row(root, store, ident)
+        _need(row["kind"] == CORRESPONDENCE, "invalid_transition")
+        _need(drafts_edit_digest(row, body) == letter_sha256, "stale_revision")
+        edited_revision = expected_revision + 1
+        same_tap = row["evidence"].get("drafts_click") == tap_id and row["body"] == body
+        old = row.get("approval_evidence") or {}
+        if (same_tap and row["revision"] == edited_revision + 1 and row["status"] == "approved"
+                and old.get("click") == claims and old.get("drafts_click") and row.get("approved_by") == label):
+            return _public(row)  # interrupted after the approval but before the journal receipt
+        _need(row["revision"] == expected_revision or (row["revision"] == edited_revision and same_tap), "stale_revision")
+        _guard_recorded(row)
+        _need(row["status"] == "pending", "invalid_transition")
+        if row["revision"] == expected_revision:
+            _need(row["body"] != body, "approve_unsaved_text")
+            store.append([_event("edited", ident, edited_revision, label, body=body, drafts_click=tap_id)])
+            raise ApprovalQueueError("ask_review_required")
+        require_drafts_edit_review(root, row)
+        digest = _draft_digest(root, row)
+        _need(digest is not None, "approval_required")
+        proof = {"signed_revision": edited_revision, "project": _project_id(root), "principal": label, "signature": "",
+                 "click": {"payload_sha256": digest, "claims": claims}}
+        store.append([_event("approve", ident, edited_revision + 1, label, approval=proof)])
+        return _public(_row(root, store, ident))
 
 
 def tie_batch(value, digest):

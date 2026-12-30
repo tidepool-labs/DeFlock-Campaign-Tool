@@ -441,7 +441,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self._send(303, "", location="/review?id=" + ident)  # there it says when it goes, with Cancel right below
 
     def _post_edit_click(self):
-        """One verified click. The Drafts editor can save new text or approve checked text.
+        """One verified click. Changed text needs its own review before Drafts approval.
         Only the separate letter controls can request or cancel a send."""
         if self.server.decisions_dir is None or self.server.access_keys is None or self.pin is None:
             return self._fail(403, ACCESS_REFUSED)
@@ -499,10 +499,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     return console_review.refuse(self, ident, "The letter needs a fresh check before approval",
                                                  ("body", body), rows=rows, status=409)
                 return self._fail(409, "ask_review_required")
-            # A reader cleared the original wording only. Record exactly one
-            # decision under the existing lock, never an approval on old text.
-            action = "edit" if changed else "edit_click_approve"
-            value = body if changed else console_journal._canon({"body": body, "claims": claims})
+            data = {"body": body, "claims": claims}
+            action = "edit_click_approve"
+            if changed:
+                action = console_journal.DRAFTS_EDIT
+                data["letter_sha256"] = approval_queue.drafts_edit_digest(row, body)
+            value = console_journal._canon(data)
         except (OSError, ValueError, KeyError, TypeError, console_journal.JournalError, approval_queue.ApprovalQueueError):
             return self._fail(503, "journal_unavailable")
         return self._save_letter(ident, int(revision), action, value, after_approve(row, ident),
