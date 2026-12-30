@@ -170,8 +170,27 @@ class PublisherTests(unittest.TestCase):
             self.run_action("publish")
         self.assertEqual(len(self.requests), count)
 
+    def test_a_folder_holding_other_files_is_refused_and_left_alone(self):
+        self.root.mkdir(mode=0o700)
+        other = self.root / "key"
+        other.write_text("someone else's file")
+        options = {"connect": {}, "check": {}, "disconnect": {}, "publish": {}, "status": {},
+                   "queue": dict(batch=self.batch, first_due=DUE, cards=["cedar=7"]),
+                   "stage": dict(site=self.site)}
+        for action, extra in options.items():
+            with self.subTest(action=action), patch.object(social.getpass, "getpass", return_value=TEST_KEY):
+                with self.assertRaisesRegex(social.Stop, "new or empty folder"):
+                    self.run_action(action, **extra)
+        self.assertEqual([p.name for p in self.root.iterdir()], ["key"])
+        self.assertEqual(other.read_text(), "someone else's file")
+        self.assertEqual(self.requests, [])
+        other.unlink()
+        self.connect()  # an empty folder may become the publisher's own
+        self.assertEqual(self.run_action("disconnect"), "disconnected")
+
     def test_default_off_and_unsafe_key_stop_before_any_fetch(self):
         self.root.mkdir(mode=0o700)
+        (self.root / social.MARKER).touch()
         (self.root / "queue.json").write_text("not json")
         self.assertEqual(self.run_action("publish"), "off")
         (self.root / "ON").touch()
