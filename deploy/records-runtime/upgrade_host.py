@@ -163,7 +163,10 @@ def timer_identity(unit, deadline):
          and values['DropInPaths'] == '' and values['Unit'] == unit.removesuffix('.timer') + '.service'
          and re.fullmatch(r'[0-9a-f]{32}', values['InvocationID'])
          and values['LastTriggerUSec'] not in ('', 'n/a')
-         and values['LastTriggerUSecMonotonic'] not in ('', 'n/a', '0')
+         # After a restart a persistent timer keeps its last trigger from its stamp file, and reads 0 on the clock
+         # of this boot until it fires again. Both values stay in the identity compared before and after.
+         and values['LastTriggerUSecMonotonic'] not in ('', 'n/a')
+         and (values['LastTriggerUSecMonotonic'] != '0' or values['Persistent'] == 'yes')
          and values['RandomizedDelayUSec'] in ('0', '2min')
          and values['FixedRandomDelay'] in ('yes', 'no')
          and values['AccuracyUSec'] and values['Persistent'] in ('yes', 'no')

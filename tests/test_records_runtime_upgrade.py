@@ -402,6 +402,19 @@ class RuntimeUpgrade(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'TIMER_READBACK'):
                     upgrade.host.timer_identity(unit, 700_000_000)
                 data[key] = old
+            # Since a restart, not fired yet: the stamp's time is kept, this boot's clock reads 0.
+            fired = upgrade.host.timer_identity(unit, 700_000_000)
+            data['LastTriggerUSecMonotonic'] = '0'
+            waiting = upgrade.host.timer_identity(unit, 700_000_000)
+            self.assertNotEqual(fired, waiting)
+            data['LastTriggerUSec'] = 'another day'
+            self.assertNotEqual(waiting, upgrade.host.timer_identity(unit, 700_000_000))
+            for key, value in (('Persistent', 'no'), ('LastTriggerUSec', ''), ('LastTriggerUSec', 'n/a'),
+                               ('LastTriggerUSecMonotonic', ''), ('LastTriggerUSecMonotonic', 'n/a')):
+                old = data[key]; data[key] = value
+                with self.assertRaisesRegex(ValueError, 'TIMER_READBACK'):
+                    upgrade.host.timer_identity(unit, 700_000_000)
+                data[key] = old
             del data['LastTriggerUSec']
             with self.assertRaisesRegex(ValueError, 'TIMER_READBACK'):
                 upgrade.host.timer_identity(unit, 700_000_000)
