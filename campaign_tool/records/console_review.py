@@ -60,7 +60,7 @@ CORRESPONDENCE_STYLE = """
 .letter-task dt{color:var(--muted)}.letter-task dd{margin:0;font-weight:600}
 .letter-task label{font-weight:650}.letter-task #body{display:block;margin:.3rem 0 .5rem;line-height:1.5;
     height:clamp(13rem,30vh,28rem);border-color:var(--muted);padding:.75rem}
-.letter-task .save-letter{width:100%;font-size:1.12rem;min-height:56px}
+.save-letter{width:100%;font-size:1.12rem;min-height:56px}
 .letter-task #draft-editor-help,.letter-task .correspondence-calendar h2{font-size:.92rem;color:var(--muted)}
 .letter-task .correspondence-calendar{margin:0;padding:.35rem 0;direction:rtl}
 .letter-task .correspondence-calendar>*{direction:ltr}
@@ -1125,16 +1125,24 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     if editable and not inline:
         # Keep the editor form open through the signing controls. Both buttons submit
         # this very textarea and revision; Save remains a separate action.
+        # AGE-4824: beside the send buttons there is no inline editor, so the one tap for an edited letter sits
+        # here. Only where the one-tap approve button shows; the same form and route as inline, nothing is sent.
+        help_text = "%s Saving does not approve, send, or publish this draft." % (
+            "A changed draft needs a new approval." if revise else "Save your changes before you approve.")
+        tap = ""
+        if one_tap:
+            help_text = "Save and approve is for your mail Drafts only. Nothing is sent. Save edit only saves."
+            tap = ('<button type="submit" class="save-letter" formaction="/approvals/edit-click-approve">'
+                   'Save and approve</button> ')
         out.append('<form method="post" action="/approvals/edit">'
                    '<input type="hidden" name="csrf_token" value="%s">'
                    '<input type="hidden" name="id" value="%s">'
                    '<input type="hidden" name="return" value="review">%s'
                    '<h2 id="draft-editor" tabindex="-1">Draft editor</h2>%s'
-                   '<p id="draft-editor-help">%s Saving does not approve, send, or publish this draft.</p>%s'
+                   '<p id="draft-editor-help">%s</p>%s%s'
                    '<button type="submit">%s</button>' %
                    (esc(token), esc(row["id"]), ap.revision_field(row), warning_html,
-                    "A changed draft needs a new approval." if revise else "Save your changes before you approve.",
-                    field, "Revise; clears approval" if revise else "Save edit"))
+                    help_text, field, tap, "Revise; clears approval" if revise else "Save edit"))
     elif inline:
         out.append(warning_html)
     else:
