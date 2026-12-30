@@ -660,6 +660,19 @@ class Home(unittest.TestCase):
             "it there. ALPHA-PD").split())
         self.assertEqual(banned_words(section), [])
         self.assertNotIn("All caught up", page)
+        # An approved letter whose copy was removed from Drafts is not sent: with nothing else to show, Home still
+        # names it, never "All caught up" (#2787 release review).
+        model["queue"]["rows"] = [base | {"id": "approved"}]
+        model["in_drafts"] = home.in_drafts_model(model, Source([], [place(left_drafts=True)]))
+        self.assertEqual(model["in_drafts"]["rows"], [])
+        page = home.render_home(model, "")
+        section = re.search(r'<section id="to-send">.*?</section>', page, re.S)[0]
+        self.assertEqual(visible_text(section).split(), (
+            "Approved, not sent 1 approved letter is no longer in your Drafts folder and is not recorded as sent. "
+            "ALPHA-PD").split())
+        self.assertEqual(re.findall(r'href="([^"]+)"', section), ["/review?id=approved"])
+        self.assertEqual(banned_words(section), [])
+        self.assertNotIn("All caught up", page)
         model["queue"]["rows"] = both
         # #2576 RETURN: G may have sent it from his mail app since the last mail check, and with no readable mail history
         # sent_from_mail (the real producer) leaves the copy unmarked. The letter is still named, but the words never

@@ -58,7 +58,7 @@ class SentFromMail(unittest.TestCase):
         source.mail_drafts.return_value = [gone]
         draft = {"id": "q" * 64, "revision": 2, "status": "approved", "kind": "reply-extension",
                  "agency_id": "agency-1", "request_id": "req-1"}
-        self.assertEqual(console_review.waiting_in_drafts([draft], source), [])
+        self.assertEqual(console_review.waiting_in_drafts([draft], source), ([], [draft]))
         self.assertEqual(console_review.approval_status(draft, source),
                          "Approved, not sent. The copy we put in your Drafts folder is no longer there.")
         self.assertIn("The copy we put in your mail Drafts is no longer there.", receipt(source, draft))
