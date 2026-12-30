@@ -177,12 +177,29 @@ class PublisherTests(unittest.TestCase):
         options = {"connect": {}, "check": {}, "disconnect": {}, "publish": {}, "status": {},
                    "queue": dict(batch=self.batch, first_due=DUE, cards=["cedar=7"]),
                    "stage": dict(site=self.site)}
-        for action, extra in options.items():
-            with self.subTest(action=action), patch.object(social.getpass, "getpass", return_value=TEST_KEY):
-                with self.assertRaisesRegex(social.Stop, "new or empty folder"):
-                    self.run_action(action, **extra)
-        self.assertEqual([p.name for p in self.root.iterdir()], ["key"])
-        self.assertEqual(other.read_text(), "someone else's file")
+        marker = self.root / social.MARKER
+        elsewhere = Path(self.tmp) / "real-mark"
+        elsewhere.write_bytes(social.MARK)
+        elsewhere.chmod(0o600)
+
+        def unrelated_file():
+            marker.write_text("not ours")
+            marker.chmod(0o600)
+
+        for kind, make in (("none", lambda: None), ("directory", lambda: marker.mkdir(mode=0o700)),
+                           ("other file", unrelated_file), ("link", lambda: marker.symlink_to(elsewhere))):
+            make()
+            names = sorted(p.name for p in self.root.iterdir())
+            for action, extra in options.items():
+                with self.subTest(mark=kind, action=action), patch.object(social.getpass, "getpass", return_value=TEST_KEY):
+                    with self.assertRaisesRegex(social.Stop, "new or empty folder"):
+                        self.run_action(action, **extra)
+            self.assertEqual(sorted(p.name for p in self.root.iterdir()), names)
+            self.assertEqual(other.read_text(), "someone else's file")
+            if marker.is_dir():
+                marker.rmdir()
+            else:
+                marker.unlink(missing_ok=True)
         self.assertEqual(self.requests, [])
         other.unlink()
         self.connect()  # an empty folder may become the publisher's own
@@ -190,7 +207,8 @@ class PublisherTests(unittest.TestCase):
 
     def test_default_off_and_unsafe_key_stop_before_any_fetch(self):
         self.root.mkdir(mode=0o700)
-        (self.root / social.MARKER).touch()
+        (self.root / social.MARKER).write_bytes(social.MARK)
+        (self.root / social.MARKER).chmod(0o600)
         (self.root / "queue.json").write_text("not json")
         self.assertEqual(self.run_action("publish"), "off")
         (self.root / "ON").touch()

@@ -30,6 +30,7 @@ GRAPH = "https://graph.facebook.com/v27.0"
 PUBLIC = "https://deflockslo.com/campaign/ig/"
 ACCOUNT = "deflockslo"
 MARKER = "publisher-state"
+MARK = b"deflockslo social-publish state\n"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 MAX_JPEG = 8_000_000
 MAX_JSON = 1_000_000
@@ -84,10 +85,14 @@ def _lease(root, *, create=False):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise Stop("another social-publish command is running") from None
-        # connect removes and replaces files here, so only a folder this command marked, or an empty one, is used.
-        names = os.listdir(fd)
-        if names and MARKER not in names:
-            raise Stop("this folder holds other files; use a new or empty folder for --state-dir")
+        # connect removes and replaces files here, so only an empty folder, or one holding our own mark, is used.
+        if os.listdir(fd):
+            try:
+                marked = _read(root / MARKER, len(MARK), mode=0o600) == MARK
+            except (OSError, ValueError):
+                marked = False
+            if not marked:
+                raise Stop("this folder holds other files; use a new or empty folder for --state-dir")
         yield
 
 
@@ -615,7 +620,7 @@ def run(args, *, now=None, api=Instagram, public_bytes=_public_bytes, username=A
         return "off" if action != "disconnect" else "disconnected"
     with _lease(root, create=action in ("connect", "queue")):
         if action in ("connect", "queue"):
-            _keep(root / MARKER, b"")
+            _keep(root / MARKER, MARK)
         if action == "connect":
             if _on(root):
                 raise Stop("switch off before connecting")
