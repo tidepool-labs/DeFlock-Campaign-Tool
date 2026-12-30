@@ -25,6 +25,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import approval_queue, console_board as cb, console_oversight as co, followup_clock as fc, mail_send, public_packets
+from .outcomes import timeline as tl
 from .outcomes.reading import esc
 from . import console_layout
 
@@ -183,6 +184,10 @@ def _iso(day):
 def _projection(model, today, add, notes):
     reg, settings = model["followup"]["register"], model["followup"]["settings"]
     rows, as_of = model["queue"]["rows"], reg["as_of"]
+    # Probes simulate one row's clocks. Keep the planner's identity checks on the original full register,
+    # including neighbours that are closed or otherwise ineligible to draft.
+    ambiguous = tl.ambiguous_request_aliases(reg["requests"])
+    ledger_refs = fc._ledger_refs(reg)
     # Use the clock table's closure rule at calendar today, not at a projected reminder date.
     timeline = model["timeline"]
     manual_closed = fc._manual_closures(timeline.get("doc"), today) if timeline["state"] == "ok" else set()
@@ -201,6 +206,9 @@ def _projection(model, today, add, notes):
         setting = fc._setting(settings, r["agency_key"])
         if setting["autonomy"] != "draft":
             off.add(r.get("agency") or r["agency_key"])
+        if not ambiguous.isdisjoint(tl.request_aliases(r)) or fc._alias_reason(r, ledger_refs):
+            refused += 1
+            continue
         deadline, promised = r.get("deadline") or {}, r.get("promised") or {}
         hits = []  # (candidate, date)
         now_day = fc._day(as_of)
