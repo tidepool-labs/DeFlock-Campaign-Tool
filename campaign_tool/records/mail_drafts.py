@@ -659,11 +659,26 @@ def _stable_date(row, now):
         return now
 
 
-def _place_one(client, config, row, thread, reason, now):
+def _conditional(row):
+    return (row.get("approval_evidence") or {}).get("drafts_click") is True
+
+
+def _place_one(client, config, row, thread, reason, now, *, project):
     mid = message_id(row["id"], row["revision"], config["from_addr"])
     raw = build_message(row, thread, config["from_addr"], now=_stable_date(row, now))
     found = _imap_ok(client.uid("SEARCH", None, "HEADER", "Message-ID", imap_intake._quote(mid)), "imap_search_failed")
     exists = bool(found and found[0] and found[0].split())
+    if _conditional(row):
+        # A recorded exact placement was skipped before connecting. A bare Message-ID
+        # hit after an interrupted append cannot certify its contents. Do not append again.
+        _need(not exists, "drafts_copy_unconfirmed")
+        signed = row["approval_evidence"]["signed_revision"]
+        _need(signed + 1 == row["revision"], "exact_revision_not_current")
+        try:
+            approval_queue.require_drafts_edit_review(project, {**row, "status": "pending", "revision": signed},
+                                                     placement_revision=row["revision"])
+        except approval_queue.ApprovalQueueError:
+            raise MailDraftError("drafts_checks_not_clear") from None
     if not exists:
         _imap_ok(client.append(imap_intake._quote(config["folder"]), "(\\Draft)", now, raw), "imap_append_failed")
     return _row(row, "found_existing" if exists else "placed", now, message_id=mid, folder=config["folder"],
@@ -763,6 +778,14 @@ def place(project, config, *, factory=mail_poll.default_connect, now=None, only_
     with contextlib.ExitStack() as hold:
         if only_revision is None:
             queue = approval_queue.load_queue(project)
+            guarded = {(r["id"], r["revision"]) for r in queue if _conditional(r)
+                       and (only_id is None or only_id == r["id"])}
+            if guarded and guarded.difference((r["queue_id"], r["revision"]) for r in placements(project)
+                                              if r["state"] in DONE):
+                # Bulk may decline an item that changed after the first read, never
+                # silently substitute a newer revision or approve more rows.
+                current = {r["id"]: r for r in hold.enter_context(approval_queue.held_queue(project))}
+                queue = [r for r in queue if not _conditional(r) or current.get(r["id"]) == r]
         else:
             # The shared queue lock stays held until placement ends, so an edit, a new approval or a cancellation
             # cannot complete between this validation and the Drafts append: it waits, then gets queue_busy.
@@ -809,7 +832,7 @@ def _place_rows(project, config, queue, factory, now, only_id, dry_run):
             for row in todo:
                 try:
                     thread, reason = _thread_for(project, row)
-                    result = _place_one(client, config, row, thread, reason, now)
+                    result = _place_one(client, config, row, thread, reason, now, project=project)
                 except MailDraftError as error:
                     journal.append([_row(row, "failed", now, code=error.code)])
                     summary["failed"] += 1

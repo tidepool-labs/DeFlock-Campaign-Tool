@@ -41,6 +41,7 @@ STORE_FAULTS = {"queue_invalid", "queue_unwritable", "journal_invalid", "packets
 HELD = {"ask_review_required"}
 NOT_FINAL = TRANSIENT | STORE_FAULTS | HELD
 CODES = {"approval_unverified": "INVALID_TRANSITION", "stale_revision": "STALE_REVISION", "packet_stale": "STALE_REVISION", "approval_required": "SIGNATURE_REFUSED",
+         "edited_drafts_review_failed": "REFUSED ask_review_required",
          "invalid_transition": "INVALID_TRANSITION", "packet_not_open": "INVALID_TRANSITION"}
 
 
@@ -255,6 +256,13 @@ def _apply(project, entry):
         if not isinstance(data, dict) or set(data) != {"body", "claims"}:
             raise ValueError("click_entry_invalid")
         aq.edit_and_click_approve(project, ident, actor, data["body"], data["claims"], expected_revision=revision)
+    elif action == cj.DRAFTS_EDIT:
+        data = aq._strict_load(value.encode(), "click_entry_invalid")
+        if (entry.get("route") != "/approvals/edit-click-approve" or "choice" in entry
+                or not isinstance(data, dict) or set(data) != {"body", "claims", "letter_sha256"}):
+            raise ValueError("click_entry_invalid")
+        aq.edit_then_approve_drafts(project, ident, actor, data["body"], data["claims"], expected_revision=revision,
+                                    letter_sha256=data["letter_sha256"], tap_id=entry["entry_id"])
     elif action == "packet_approve":
         pp.approve(project, ident, value, revision=revision)
     elif action == "packet_reject":
@@ -303,6 +311,8 @@ def _landed(project, entry, base):
     actor = entry["actor"]
     if base is None:
         return False
+    if action == cj.DRAFTS_EDIT:
+        return False  # the two-stage queue writer recognizes its own edit and approval by tap ID
     if action == "edit_click_approve":
         data = aq._strict_load(value.encode(), "click_entry_invalid")
         if not isinstance(data, dict) or set(data) != {"body", "claims"} or revision != base:

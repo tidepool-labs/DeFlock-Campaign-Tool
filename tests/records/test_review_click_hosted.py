@@ -110,13 +110,15 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(self.lines(), [])
         self.assertEqual(self.public('POST', route, token, **fields)[:2], (303, '/approve?done=' + ident))
         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
-        self.assertEqual([(e['action'], e['value'], e['revision_seen']) for e in self.lines()], [('edit', changed, 0)])
+        entry, = self.lines()
+        self.assertEqual((entry['action'], json.loads(entry['value'])['body'], entry['revision_seen']),
+                         (console_journal.DRAFTS_EDIT, changed, 0))
         receipt = self.public('GET', '/approve?done=' + ident, token)[2]
-        self.assertIn('Edit saved for review', receipt)
+        self.assertIn('Edit and approval saved', receipt)
         self.assertNotIn('Open the letter you just approved', receipt)
-        self.assertNotIn('The next letter has different words.', receipt)
-        self.assertIn('href="/approve?id=' + other + '">Continue to next letter', receipt)
-        self.assertEqual(self.apply(), ['APPLIED'])
+        self.assertIn('The next letter has different words.', receipt)
+        self.assertIn(other, receipt)
+        self.assertEqual(self.apply(), ['DEFERRED'])
         row = self.row(ident)
         self.assertEqual((row['status'], row['body'], row['revision']), ('pending', changed, 1))
         self.assertFalse(row.get('approval_evidence'))
@@ -126,11 +128,10 @@ class HostedClickTests(home.HostedDecisions):
         self.assertEqual(status, 409)
         self.assertIn(html.escape(changed), stale)
         self.assertNotIn('<form', stale)
-        fields['expected_revision'] = '1'
-        self.assertEqual(self.public('POST', route, token, **fields)[0], 303)
-        self.assertEqual(self.apply(), ['ALREADY', 'APPLIED'])
+        self.assertEqual(self.apply(), ['APPLIED'])
+        self.assertEqual(self.apply(), ['ALREADY'])
         row = self.row(ident)
-        self.assertEqual((row['status'], row['body'], row['revision']), ('approved', changed, 3))
+        self.assertEqual((row['status'], row['body'], row['revision']), ('approved', changed, 2))
         self.assertFalse(row['approval_evidence'].get('send'))
         fake = FakeIMAP()
         with mock.patch.object(mail_poll, 'connect', return_value=fake):
@@ -241,8 +242,10 @@ class HostedClickTests(home.HostedDecisions):
                 self.assertIn('Second &lt;edit&gt;', page)
                 self.assertNotIn('Second <edit>', page)
                 saved = [e for e in self.lines() if e['target_id'] == ident]
-                self.assertEqual([(e['route'], e['value'], e['revision_seen']) for e in saved], [(first, 'First edit', 0)])
-        self.assertEqual(self.apply(), ['APPLIED'] * len(cases))
+                entry, = saved
+                text = json.loads(entry['value'])['body'] if entry['action'] == console_journal.DRAFTS_EDIT else entry['value']
+                self.assertEqual((entry['route'], text, entry['revision_seen']), (first, 'First edit', 0))
+        self.assertEqual(self.apply(), ['APPLIED', 'APPLIED', 'DEFERRED', 'APPLIED'])
         for ident in letters:
             row = self.row(ident)
             self.assertEqual((row['status'], row['body'], row['revision']), ('pending', 'First edit', 1))
@@ -295,8 +298,9 @@ class HostedClickTests(home.HostedDecisions):
                     with mock.patch.object(console_journal, 'append', side_effect=writer):
                         self.assertEqual(self.public('POST', route, token, **fields)[0], 409)
                 saved = [e['action'] for e in self.lines() if e['target_id'] == ident]
-                self.assertEqual(saved, [choice if order == 'choice first' else 'edit'])
-        self.assertEqual(self.apply(), ['APPLIED'] * len(letters))
+                expected = {'choice first': choice, 'edit first': console_journal.DRAFTS_EDIT, 'edit during submit': 'edit'}
+                self.assertEqual(saved, [expected[order]])
+        self.assertEqual(self.apply(), ['DEFERRED' if order == 'edit first' else 'APPLIED' for _, order in cases])
         for ident, (choice, order) in zip(letters, cases):
             row = self.row(ident)
             if order == 'choice first':
@@ -310,7 +314,7 @@ class HostedClickTests(home.HostedDecisions):
         self.make_export()
         self.up()
         token = self.key.token()
-        self.assertEqual(self.public('POST', '/approvals/edit-click-approve', token, id=ident, body='Revised',
+        self.assertEqual(self.public('POST', '/approvals/edit', token, id=ident, body='Revised',
                                      expected_revision='0', signature='', **{'return': 'review'})[0], 303)
         self.assertEqual(self.apply(), ['APPLIED'])
         self.make_export(RUN + '-2')
