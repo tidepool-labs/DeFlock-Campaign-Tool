@@ -170,8 +170,45 @@ class PublisherTests(unittest.TestCase):
             self.run_action("publish")
         self.assertEqual(len(self.requests), count)
 
+    def test_a_folder_holding_other_files_is_refused_and_left_alone(self):
+        self.root.mkdir(mode=0o700)
+        other = self.root / "key"
+        other.write_text("someone else's file")
+        options = {"connect": {}, "check": {}, "disconnect": {}, "publish": {}, "status": {},
+                   "queue": dict(batch=self.batch, first_due=DUE, cards=["cedar=7"]),
+                   "stage": dict(site=self.site)}
+        marker = self.root / social.MARKER
+        elsewhere = Path(self.tmp) / "real-mark"
+        elsewhere.write_bytes(social.MARK)
+        elsewhere.chmod(0o600)
+
+        def unrelated_file():
+            marker.write_text("not ours")
+            marker.chmod(0o600)
+
+        for kind, make in (("none", lambda: None), ("directory", lambda: marker.mkdir(mode=0o700)),
+                           ("other file", unrelated_file), ("link", lambda: marker.symlink_to(elsewhere))):
+            make()
+            names = sorted(p.name for p in self.root.iterdir())
+            for action, extra in options.items():
+                with self.subTest(mark=kind, action=action), patch.object(social.getpass, "getpass", return_value=TEST_KEY):
+                    with self.assertRaisesRegex(social.Stop, "new or empty folder"):
+                        self.run_action(action, **extra)
+            self.assertEqual(sorted(p.name for p in self.root.iterdir()), names)
+            self.assertEqual(other.read_text(), "someone else's file")
+            if marker.is_dir():
+                marker.rmdir()
+            else:
+                marker.unlink(missing_ok=True)
+        self.assertEqual(self.requests, [])
+        other.unlink()
+        self.connect()  # an empty folder may become the publisher's own
+        self.assertEqual(self.run_action("disconnect"), "disconnected")
+
     def test_default_off_and_unsafe_key_stop_before_any_fetch(self):
         self.root.mkdir(mode=0o700)
+        (self.root / social.MARKER).write_bytes(social.MARK)
+        (self.root / social.MARKER).chmod(0o600)
         (self.root / "queue.json").write_text("not json")
         self.assertEqual(self.run_action("publish"), "off")
         (self.root / "ON").touch()
