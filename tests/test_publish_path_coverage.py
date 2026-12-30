@@ -200,6 +200,21 @@ class Drivers:
                    "text": "Reads are kept. " + value, "cites": [], "review": {"status": "pending"}}
         return "; ".join(mod.finding_errors(finding)) or None
 
+    def drive_instagram_publisher(self, entry, value):
+        from campaign_tool import social_publish
+
+        batch = self.campaign()
+        state = batch.parent / "publish-state"
+        (batch / "index.html").touch()
+        (batch / "stats.txt").write_text("7 trees\n" + value, encoding="utf-8")
+        args = SimpleNamespace(action="queue", state_dir=state, batch=batch,
+                               first_due="2027-01-04T12:00:00-08:00", cards=["stats=7"])
+        try:
+            with mock.patch.object(social_publish, "_browser", return_value="not invoked"):
+                social_publish.run(args)
+        finally:
+            self.case.assertFalse((state / "queue.json").exists(), "a refused card must never be queued")
+
     def drive_report(self, entry, value):
         errs = []
         tool("flock_report").lint({"deny": []}, "Basis. " + value, "", {}, 0, [], {}, [], errs)

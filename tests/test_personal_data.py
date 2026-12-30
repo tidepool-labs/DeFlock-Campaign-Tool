@@ -94,6 +94,7 @@ _MODULES = {
     "synthetic stage-6 OCR rehearsal files only (stdlib-built message and two-page PDF, a real local OCR receipt of fictional words, page methods, no-send counts) under an empty private sandbox; no live mailbox, records or sends": "records.rehearse_ocr",
     "generated drafts, exports and public content, no catalog store": """
         outbox outbox_batch social_instagram""",
+    "operator-approved Instagram assets and journal in private state, or content-addressed JPEGs in explicit site staging; no catalog store": "social_publish",
     "approved generated console and engine copies only, with private crash-recovery journals; no original records": "records.copy_retention",
     "other local files with no catalog store": """
         approval cli
@@ -257,6 +258,7 @@ MODULE_FUNCTIONS = {
     'records.schedule_snapshot': ('main',),  # validated metadata-only host snapshot, mode 0600 + atomic replace
     'records.site_prs': ('_write', 'snapshot',),  # DF2007-09: validated captured-PR metadata only, mode 0600 + atomic replace
     'social_instagram': ('_png', '_write_text', 'build_instagram',),  # AGE-6605/6607: offline drafts (SVG, optional PNG, caption and alt text, index.html) from an organizer-reviewed public manifest in a new 0700 kit/instagram/<batch>; _png draws in a temporary folder it removes; no store read, nothing posted
+    'social_publish': ('_alert', '_enqueue', '_keep', '_publish', '_render_jpeg', '_write_bytes', '_write_json', 'run'),  # AGE-11097: private alerts, queue, assets, durable intents/receipts, temporary browser page, explicit staging JPEGs, and attended connect/disconnect
     'records.golive_record': ('append',),
 }
 
