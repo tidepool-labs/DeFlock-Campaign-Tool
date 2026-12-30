@@ -288,8 +288,7 @@ def render_followup(kind, *, agency, request_id, asked, request_date, clock_kind
         status = (f"The date you gave, {_clean(clock_date)}, has passed and we have not received the records.")
         ask = "Please send the records you described, or tell us a new date by which you expect to send them."
     if kind == "formal-notice-no-response":
-        reminder = _clean(reminder_date) if reminder_date else EDIT.format("date of our reminder")
-        status += f" This follows our reminder of {reminder}."
+        # The caller's reminder_date is an approval day, not evidence that a reminder was sent.
         ask += " Please reply in writing."
     closing = f"Thank you,\n\n{signature or signoff}"
     text = (f"Hello,\n\nI am writing about public records request {request_id}, sent on {sent}. {status}\n\n"

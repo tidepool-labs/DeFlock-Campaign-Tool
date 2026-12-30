@@ -267,8 +267,9 @@ class Queueing(Base):
         for removed in ("Camera audit logs for 2029", register.LIMITS[1], register.LIMITS[2]):
             self.assertNotIn(removed, statutory["body"])
         self.assertIn("The date you gave, 2030-01-20, has passed", promised["body"])
-        self.assertIn("[EDIT ME: date of our reminder]", notice_body)
-        self.assertIn("in writing", notice_body)
+        self.assertIn("public records request req-1, sent on 2030-01-01.", notice_body)
+        self.assertNotIn("reminder", notice_body.casefold())
+        self.assertIn("Please reply in writing.", notice_body)
 
 
 
@@ -311,11 +312,15 @@ class LetterText(Base):
                 self.assertEqual(draft_residue.codes(missing), [])
                 self.assertNotIn("[EDIT ME", missing)
                 if candidate["kind"] == fc.NOTICE:
-                    self.assertIn("This follows our reminder of 2030-01-20.", body)
+                    self.assertEqual(candidate["reminder_date"], "2030-01-20")
+                    self.assertNotIn("2030-01-20", body)
                 self.assertEqual(fc._render(dict(candidate, signature=None), doc(requests), "run-1", "Cedar Civic")[0],
                                  body.removesuffix(self.signature + "\n") + "Cedar Civic\n")
-        fallback = fc_render(self, fc.NOTICE)
-        self.assertEqual(fallback.count("[EDIT ME: date of our reminder]"), 1)
+        notice = next(c for c in candidates if c["kind"] == fc.NOTICE)
+        missing_date = dict(notice, row=dict(notice["row"], request_date=None))
+        body, _ = fc._render(missing_date, doc(requests), "run-1")
+        self.assertIn("[EDIT ME: request date not recorded]", body)
+        self.assertEqual(draft_residue.codes(body), ["edit_placeholder"])
 
     def test_signature_validation_all_off_and_boundary(self):
         self.put_register([row()])

@@ -89,9 +89,13 @@ class LocalDay(unittest.TestCase):
         self.assertEqual(kinds(found), [("D", fc.NOTICE), ("D", fc.REMINDERS[0]), ("P", fc.NOTICE), ("P", fc.REMINDERS[1])])
         self.assertEqual({c["reminder_date"] for c in found}, {"2030-01-22"})
         for notice in (c for c in found if c["kind"] == fc.NOTICE):
-            body, _ = fc._render(notice, reg(NOTICE_DAY), RUN)
-            self.assertIn("This follows our reminder of 2030-01-22.", body)
-            self.assertNotIn("2030-01-23", body)
+            with self.subTest(clock=notice["clock_kind"]):
+                body, _ = fc._render(notice, reg(NOTICE_DAY), RUN)
+                self.assertIn(f"public records request {notice['request_id']}, sent on 2026-10-30.", body)
+                self.assertIn("Please reply in writing.", body)
+                self.assertNotIn("reminder", body.casefold())
+                for approval_day in ("2030-01-22", "2030-01-23"):
+                    self.assertNotIn(approval_day, body)
 
     def test_equivalent_instants_and_dst_have_one_notice_day(self):
         cases = {  # literal Pacific days, written out by hand
@@ -160,7 +164,7 @@ class LocalDay(unittest.TestCase):
 
     def test_notice_guards_and_clock_identity_unchanged(self):
         register = reg()
-        for status in ("pending", "rejected"):  # an edited draft folds back to pending
+        for status in ("pending", "rejected", "cancelled"):  # an edited draft folds back to pending
             with self.subTest(status=status):
                 found = fc.plan(register, SETTINGS, [approved_row(status=status)], as_of="2030-03-01")
                 self.assertNotIn(fc.NOTICE, {c["kind"] for c in found})
@@ -204,7 +208,9 @@ class LocalDay(unittest.TestCase):
                 self.assertEqual(now[old["id"]], old)
             notices = [r for r in now.values() if r["kind"] == fc.NOTICE]
             self.assertEqual([r["status"] for r in notices], ["pending", "pending"])
-            self.assertTrue(all("This follows our reminder of 2030-01-22." in r["body"] for r in notices))
+            for notice in notices:
+                self.assertIn("Please reply in writing.", notice["body"])
+                self.assertNotIn("2030-01-22", notice["body"])
             names = {p.name for p in project.rglob("*")}
             self.assertFalse({n for n in names if "outbox" in n or "receipt" in n or "sent" in n})
             self.assertEqual(json.loads(path.read_text())["as_of"], NOTICE_DAY)
