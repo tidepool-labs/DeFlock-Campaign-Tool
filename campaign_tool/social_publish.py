@@ -1,6 +1,5 @@
 """Operator-controlled Instagram publishing. No schedule or switch is installed here."""
 
-import argparse
 import base64
 import fcntl
 import getpass
