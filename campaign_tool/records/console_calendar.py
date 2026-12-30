@@ -183,6 +183,9 @@ def _iso(day):
 def _projection(model, today, add, notes):
     reg, settings = model["followup"]["register"], model["followup"]["settings"]
     rows, as_of = model["queue"]["rows"], reg["as_of"]
+    # Use the clock table's closure rule at calendar today, not at a projected reminder date.
+    timeline = model["timeline"]
+    manual_closed = fc._manual_closures(timeline.get("doc"), today) if timeline["state"] == "ok" else set()
     pending = {(r["item_id"], r["kind"]) for r in rows if r["status"] == "pending"}
     queued = {(r["item_id"], r["kind"]) for r in rows}
     off, refused = set(), 0
@@ -193,7 +196,7 @@ def _projection(model, today, add, notes):
         return [c for c in found if only is None or c["kind"] == only]
 
     for r in reg["requests"]:
-        if str(r.get("status", "")).strip().casefold() in fc.CLOSED:
+        if fc._request_key(r) in manual_closed or str(r.get("status", "")).strip().casefold() in fc.CLOSED:
             continue
         setting = fc._setting(settings, r["agency_key"])
         if setting["autonomy"] != "draft":

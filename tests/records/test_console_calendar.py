@@ -458,6 +458,43 @@ class Calendar(unittest.TestCase):
         self.assertIn("follow-up drafting is off for this agency: BETA-SO", text)
         self.assertNotRegex(json.dumps([x["label"] for x in items], default=str), r"\bsent\b|goes out")
 
+    def test_projection_uses_effective_manual_closure_for_the_same_request(self):
+        today = date(2030, 1, 27)
+        due = clock(base_due="2030-02-02", extended_due="2030-02-16", due="2030-02-02")
+        target = row("alpha-pd", "R-1", due)
+        others = [row("alpha-pd", "R-2", due), row("beta-so", "R-1", due)]
+        settings = {"invalid": False, "default": {"autonomy": "draft", "notice_after_days": 10,
+                                                 "silence_after_days": 0}, "agencies": {}}
+        closure = manual("close", "L-R-1", "closed", "2030-01-22", None)
+        correction = dict(manual("correction", "R-1", "determination", "2030-01-23", None), corrects="close")
+        cases = (
+            ("open", [], "open", None),
+            ("registered closure", [], "closed", ("alpha-pd", "R-1")),
+            ("ledger ID", [closure], "open", ("alpha-pd", "R-1")),
+            ("external reference", [dict(closure, request_id="R-1")], "open", ("alpha-pd", "R-1")),
+            ("same day", [dict(closure, date=today.isoformat())], "open", ("alpha-pd", "R-1")),
+            ("another request", [dict(closure, request_id="R-2")], "open", ("alpha-pd", "R-2")),
+            ("another office", [dict(closure, agency_id="beta-so")], "open", ("beta-so", "R-1")),
+            ("corrected across references", [closure, correction], "open", None),
+            ("future correction", [closure, dict(correction, date="2030-02-01")], "open", ("alpha-pd", "R-1")),
+            ("future closure before reminder", [dict(closure, date="2030-02-01")], "open", None),
+        )
+        identities = {(r["agency_key"], r["request_id"]) for r in [target, *others]}
+        for name, events, status, hidden in cases:
+            with self.subTest(name=name):
+                # The cached timeline's closed flag can lag today's dated manual event.
+                reg = dict(register([dict(target, status=status), *others]), as_of="2030-01-26")
+                model = stub(reg, settings=settings)
+                model["timeline"]["doc"] = tl.build_timeline(reg, None, [], [], events, run_id=RUN)
+                model["links"]["doc"]["links"] = [link("2030-02-05")]
+                before = copy.deepcopy(model)
+                with mock.patch.object(fc, "queue_followups", side_effect=AssertionError("must not queue")):
+                    items, _ = cc.build(model, today)
+                self.assertEqual(model, before)
+                self.assertEqual([e["date"] for e in items if e["kind"] == "link_expiry"], [date(2030, 2, 5)])
+                reminders = [(e["agency_key"], e["request"], e["date"]) for e in items if e["kind"] == "followup_draft_due"]
+                self.assertCountEqual(reminders, [(agency, req, date(2030, 2, 3)) for agency, req in identities - {hidden}])
+
     def test_pending_draft_is_awaiting_approval(self):
         e = row("alpha-pd", "E", clock(state="past_due_reminder", due="2026-10-20"))
         ident = fc.item_id("alpha-pd", "E", "determination", "2026-10-20")
