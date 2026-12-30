@@ -23,7 +23,7 @@ from tests.records.test_console_model import RUN
 from tests.records.test_draft_import import document
 
 SEND, CANCEL, APPROVE = "Send this letter", "Cancel", "Approve only, I send it myself"
-TODAY = {APPROVE, "Save edit", "Turn down", "Approve. It is not sent.", "Approve with phone"}
+TODAY = {APPROVE, "Save and approve", "Save edit", "Turn down", "Approve. It is not sent.", "Approve with phone"}
 UNDER_WAY = ("send it yourself", "from your mail app", "not sent", "did not send", "from your own email", "Approved for Drafts",
              "Check your Drafts", "no record of it being sent", "1 letter to approve", "All caught up. Nothing needs you")
 
@@ -417,6 +417,24 @@ class Posts(Console):
         before = self.queue()
         self.assertEqual(set(self.apply()), {"LETTER_SENDER_ONLY"})  # the hourly run passes them by
         self.assertEqual(self.queue(), before)
+
+    def test_save_and_approve_is_one_tap_beside_the_send_buttons(self):
+        """AGE-4824: with Testing or Sending on, an edited letter still needs one tap for Drafts, and it sends nothing."""
+        saved = self.row(self.ident)["body"]
+        for word in ("test", "live"):
+            self.switch(word)
+            self.write()
+            for path in ("/review?id=ID", "/approve?id=ID"):
+                page = self.page(path)
+                editor = re.search(r'<form method="post" action="/approvals/edit">.*?</form>', page, re.S).group(0)
+                self.assertEqual(page.count(">Save and approve</button>"), 1)
+                self.assertIn('formaction="/approvals/edit-click-approve">Save and approve</button>', editor)
+            fields = {**self.fields("/approvals/edit", page), "signature": ""}
+            for body, action in ((saved, "edit_click_approve"), (saved + "\nThank you.", cj.DRAFTS_EDIT)):
+                with self.subTest(word=word, action=action):
+                    self.write()
+                    self.assertEqual(self.post("/approvals/edit-click-approve", **fields, body=body)[0], 303)
+                    self.assertEqual([line["action"] for line in self.lines()], [action])
 
     def test_a_late_cancel_of_an_older_tap_leaves_the_newer_one(self):
         self.write(TAP)
