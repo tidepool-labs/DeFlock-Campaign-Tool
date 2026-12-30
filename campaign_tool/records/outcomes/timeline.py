@@ -27,6 +27,7 @@ import re
 import sqlite3
 import stat
 
+from ..draft_templates import NEXT_STEP_KINDS
 from .register import production_admission
 
 SCHEMA = "records-timeline-v1"
@@ -290,9 +291,10 @@ def build_timeline(register, received, drafts, outbox, manual, *, run_id):
                                          "draft sent from mail", {"kind": "approval_journal", "draft_id": d["id"]},
                                          draft_kind=d["kind"], draft_status="sent"))
                 continue
-            # An agency-wide next-step draft (queue label for "no request") belongs to every request of that agency.
+            # Only next-step drafts use the queue's agency-wide label; for other kinds it is a literal request ID.
             if not (binds(row, d.get("agency_id"), d.get("request_id"))
-                    or (d.get("agency_id") == agency and d.get("request_id") == AGENCY_WIDE)):
+                    or (d.get("agency_id") == agency and d.get("request_id") == AGENCY_WIDE
+                        and d.get("kind") in NEXT_STEP_KINDS)):
                 continue
             matched.add(("draft", d.get("id")))
             if not (d.get("approval_evidence") or {}).get("send"):  # that one is letter_send.py's: no step says "send it yourself"
