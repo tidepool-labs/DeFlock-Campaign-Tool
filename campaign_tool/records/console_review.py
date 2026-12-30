@@ -262,6 +262,8 @@ def approval_status(row, source, delivery_block=None):
     if placement.get("state") not in COPIED:
         return esc("Approved, not sent. It is not in your Drafts folder yet (%s)." % console_layout.words(
             placement.get("code") or placement.get("state") or "not placed").lower())
+    if placement.get("left_drafts"):
+        return "Approved, not sent. The copy we put in your Drafts folder is no longer there."
     # AGE-3184 census 12-16: "Approved, not sent. Sending is off: Sending is not set up on this console." said
     # sending twice and left out the one thing G can use: the copy is in his Drafts folder.
     return esc("Approved, not sent. A copy went to your Drafts folder." + ("" if getattr(source, "sending", None) else " " + NOT_SENT))
@@ -373,7 +375,14 @@ def waiting_in_drafts(rows, source):
     rows = [row for row in rows if row.get("status") == "approved" and not row.get("approval_unverified")
             and row.get("kind") in ask_gate.MAIL]
     return [row for row, mail in zip(rows, deliveries(source, rows))
-            if not mail.sent and not mail.doubt and mail.sure_copy.get("state") in COPIED]
+            if not mail.sent and not mail.doubt and mail.sure_copy.get("state") in COPIED
+            and not mail.sure_copy.get("left_drafts")]
+
+
+def turned_down_in_drafts(rows, source):
+    """Turned-down letters with a copy, of any version, that may still be in Drafts and could be sent by mistake."""
+    rows = [row for row in rows if row.get("status") == "rejected" and row.get("kind") in ask_gate.MAIL]
+    return [row for row, mail in zip(rows, deliveries(source, rows)) if not mail.sent and not mail.doubt and mail.any_copy]
 
 
 def refusal_panel(project, row, run_id, source):
@@ -1044,7 +1053,8 @@ def render(project, row, history, preview, token, payload, *, run_id, source, re
     if manual_handoff:
         out.append(send_yourself())
         out.append(copy_box(row))
-    if revise and mail.sure_copy.get("state") in COPIED and mail.copy.get("message_id"):
+    if (revise and mail.sure_copy.get("state") in COPIED and not mail.copy.get("left_drafts")
+            and mail.copy.get("message_id")):
         out.append('<details class="tech"><summary>Technical details</summary><p>%s</p></details>' % console_layout.mail_link(
             mail.copy["message_id"], "Open this copy in your mail"))
     if message:

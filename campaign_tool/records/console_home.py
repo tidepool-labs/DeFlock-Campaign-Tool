@@ -149,7 +149,8 @@ def in_drafts_model(model, source):
     if model["queue"]["state"] != "ok":
         return {"state": "ok", "rows": []}
     try:
-        return {"state": "ok", "rows": console_review.waiting_in_drafts(model["queue"]["rows"], source)}
+        return {"state": "ok", "rows": console_review.waiting_in_drafts(model["queue"]["rows"], source),
+                "turned_down": console_review.turned_down_in_drafts(model["queue"]["rows"], source)}
     except (mail_drafts.MailDraftError, mail_send.MailSendError, OSError, ValueError, KeyError, TypeError):
         return co._unavailable("in_drafts_unreadable")
 
@@ -681,24 +682,37 @@ def render_in_drafts(model, agency_names):
     if state["state"] != "ok":
         return ('<section id="to-send"><h2>Check your Drafts folder</h2><p role="status">We cannot tell which approved '
                 'letters we put in your Drafts folder.</p></section>')
-    rows = state["rows"]
-    if not rows:
+    rows, down = state["rows"], state.get("turned_down", [])
+    if not rows and not down:
         return ""
-    items = []
-    for row in rows:
-        office = model.get("mail_offices", {}).get(row["id"])
-        key = office[0] if office else row["agency_id"]
-        name = (office and office[1]) or agency_names.get(key) or console_layout.words(key)
-        items.append('<li><a href="/review?id=%s">%s</a></li>' % (esc(urllib.parse.quote(row["id"], safe="")),
-                                                                   esc(name or "Agency not identified")))
+
+    def listed(rows):
+        items = []
+        for row in rows:
+            office = model.get("mail_offices", {}).get(row["id"])
+            key = office[0] if office else row["agency_id"]
+            name = (office and office[1]) or agency_names.get(key) or console_layout.words(key)
+            items.append('<li><a href="/review?id=%s">%s</a></li>' % (esc(urllib.parse.quote(row["id"], safe="")),
+                                                                       esc(name or "Agency not identified")))
+        return '<ul class="waiting">%s</ul>' % "".join(items)
+
     # #2576 review: a letter G sent from his mail app shows here until the next mail check sees it (or never, if the
     # mail history cannot be read), so the words never say it is still in Drafts. The Drafts folder itself is the
     # current check: a sent letter is no longer there. AGE-3184 live census 12-18: same facts in fewer words.
-    head = ("1 approved letter may still be in your Drafts folder. If it is, send it from your email." if len(rows) == 1
-            else "%d approved letters may still be in your Drafts folder. Send any that are still there from your "
-            "email." % len(rows))
-    return '<section id="to-send"><h2>Check your Drafts folder</h2><p>%s</p><ul class="waiting">%s</ul></section>' % (
-        esc(head), "".join(items))
+    parts = []
+    if rows:
+        head = ("1 approved letter may still be in your Drafts folder. If it is, send it from your email."
+                if len(rows) == 1 else
+                "%d approved letters may still be in your Drafts folder. Send any that are still there from your "
+                "email." % len(rows))
+        parts.append("<p>%s</p>%s" % (esc(head), listed(rows)))
+    if down:
+        head = ("1 turned-down letter may still be in your Drafts folder. Do not send it; delete it there."
+                if len(down) == 1 else
+                "%d turned-down letters may still be in your Drafts folder. Do not send them; delete them there."
+                % len(down))
+        parts.append("<p>%s</p>%s" % (esc(head), listed(down)))
+    return '<section id="to-send"><h2>Check your Drafts folder</h2>%s</section>' % "".join(parts)
 
 
 def _mail_check(model):
@@ -796,7 +810,7 @@ def render_home(model, token):
         out.append("<p>No packets pending.</p>")
     if not rows and not blocked:
         # A letter still to send is something G does (Ready to send, above), so Home never says "Nothing needs you".
-        to_send = bool((model.get("in_drafts") or {}).get("rows") or letters)
+        to_send = bool(any((model.get("in_drafts") or {}).get(key) for key in ("rows", "turned_down")) or letters)
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
                    if decision_count == "unknown" else '<p>Nothing to approve.</p>' if to_send
                    else '<p>All caught up. Nothing needs you.</p>')

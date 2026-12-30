@@ -22,13 +22,14 @@ import stat
 import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import format_datetime, getaddresses
 
-from . import approval_queue, draft_residue, draft_templates, mail_poll
+from . import approval_queue, ask_ledger, draft_residue, draft_templates, mail_poll
 from .intake import folder as intake_folder
 from .intake import imap_intake
 from .ledger import store
@@ -573,6 +574,43 @@ def sent_from_mail(project, rows, *, queue=None):
     return [dict(row, sent_from_mail={"folder": found[i][0]["folder"], "uid": found[i][0].get("uid"),
                                       "at": _stamp(found[i][1])}) if i in found else row
             for i, row in enumerate(rows)]
+
+
+def gone_from_drafts(project, rows):
+    """``rows`` with ``left_drafts`` True on each placed, unsent copy that the mail history saw in its Drafts folder
+    and the last complete sync no longer lists there (moved to Trash or removed). A listed draft with the same
+    recipients and subject keeps the row: a mail program can save an edited copy under a new Message-ID. Reads only.
+    An unreadable, unfinished or failed sync, or a listed draft without its receipt, changes nothing."""
+    try:
+        raw = ask_ledger.read(Path(project) / MAIL_HISTORY / "SYNC-STATUS.json", private=False)
+        sync = approval_queue._strict_load(raw, "mail_sync")
+        if sync["success"] is not True or sync["in_progress"] is not False or sync["failures"] != []:
+            return rows
+        listed = ask_ledger._receipts(sync, [])  # {(folder, uidvalidity, uid): sha256}, counted per folder
+        folders = {f["folder"] for f in sync["folders"]}
+    except ask_ledger.ERRORS:
+        return rows
+    saw, filed = {}, {}
+    for receipt in _receipts(project):
+        if not {"uid", "uidvalidity"} <= receipt.keys():
+            continue
+        filed[ask_ledger._key(receipt)] = receipt
+        for mid in _MSGID.findall(_header(receipt, "message-id")):
+            saw.setdefault((receipt["folder"], mid), set()).add(_recipients_and_subject(receipt))
+
+    def left(row):
+        folder, mid = row.get("folder"), row.get("message_id")
+        if (row.get("state") not in ("placed", "found_existing") or row.get("sent_from_mail") or folder not in folders
+                or not isinstance(mid, str) or (folder, mid) not in saw):
+            return False
+        now = [filed.get(key) for key in listed if key[0] == folder]
+        if any(r is None for r in now):
+            return False
+        same = saw[(folder, mid)] - {None}
+        return not any(mid in _MSGID.findall(_header(r, "message-id")) or _recipients_and_subject(r) in same
+                       for r in now)
+
+    return [dict(row, left_drafts=True) if left(row) else row for row in rows]
 
 
 def sent_note(row):

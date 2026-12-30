@@ -263,7 +263,7 @@ class Delivery:
 
     @property
     def any_copy(self):
-        return any(r["state"] in COPIED for r in self._rows("mail_drafts"))
+        return any(r["state"] in COPIED and not r.get("left_drafts") for r in self._rows("mail_drafts"))
 
     @property
     def result(self):  # the last row about sending this very revision

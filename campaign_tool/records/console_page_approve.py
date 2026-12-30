@@ -243,6 +243,8 @@ def _receipt(source, row, office=None):
     except ERRORS:
         return 'Approved. We could not check whether it is in your mail Drafts.', True
     state = None if doubt else placement.get('state')
+    if state in COPIED and placement.get('left_drafts'):
+        return 'Approved, not sent. The copy we put in your mail Drafts is no longer there.', True
     if state in COPIED:
         return ('In your Drafts. Send it when ready. (%s, at the last check.)' %
                 (office or console_layout.words(row['agency_id']))), False
