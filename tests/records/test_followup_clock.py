@@ -288,6 +288,32 @@ class LetterText(Base):
         self.settings({"schema": fc.SETTINGS_SCHEMA, "default": {"autonomy": "draft", "signature": signature}})
         return fc.load_settings(self.root)
 
+    def test_promised_date_letters_ask_for_outstanding_records(self):
+        settings = self.configure(self.signature)
+        promise = "2030-01-12"
+        ordinary = row(state="determined", promised={"state": "passed", "date": promise})
+        partial = dict(ordinary, status="partial", production_at="2030-01-09")
+        prior = {"item_id": fc.item_id("ag1", "req-1", "promised", promise),
+                 "kind": fc.REMINDERS[1], "status": "approved", "updated_at": "2030-01-20"}
+        for request in (partial, ordinary):
+            with self.subTest(status=request["status"]):
+                report = doc([request])
+                reminder, = fc.plan(report, settings, [], as_of=AS_OF)
+                self.assertEqual(reminder["item_id"], prior["item_id"])
+                self.assertEqual(reminder["kind"], fc.REMINDERS[1])
+                followup, notice = fc.plan(report, settings, [prior], as_of=AS_OF)
+                self.assertEqual(followup, dict(reminder, reminder_date=prior["updated_at"]))
+                self.assertEqual(notice["kind"], fc.NOTICE)
+                for candidate in (followup, notice):
+                    body, evidence = fc._render(candidate, report, "run-1")
+                    self.assertIn(f"The date you gave, {promise}, has passed.", body)
+                    self.assertIn("public records request req-1, sent on 2030-01-01", body)
+                    self.assertIn("send any outstanding records you described, or tell us a new date", body)
+                    self.assertNotIn("not received the records", body)
+                    self.assertNotIn(prior["updated_at"], body)
+                    self.assertEqual("Please reply in writing." in body, candidate == notice)
+                    self.assertEqual((evidence["clock_kind"], evidence["clock_date"]), ("promised", promise))
+
     def test_three_letters_signature_and_missing_signature(self):
         requests = [row(), row(request="req-2", state="determined",
                               promised={"state": "passed", "date": "2030-01-20"})]

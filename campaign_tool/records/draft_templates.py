@@ -285,8 +285,9 @@ def render_followup(kind, *, agency, request_id, asked, request_date, clock_kind
         ask = ("Please send your written determination on this request, or tell us the date by which you expect "
                "to send it.")
     else:
-        status = (f"The date you gave, {_clean(clock_date)}, has passed and we have not received the records.")
-        ask = "Please send the records you described, or tell us a new date by which you expect to send them."
+        status = f"The date you gave, {_clean(clock_date)}, has passed."
+        # The missed promise does not distinguish no delivery from an earlier partial delivery.
+        ask = "Please send any outstanding records you described, or tell us a new date by which you expect to send them."
     if kind == "formal-notice-no-response":
         # The caller's reminder_date is an approval day, not evidence that a reminder was sent.
         ask += " Please reply in writing."
