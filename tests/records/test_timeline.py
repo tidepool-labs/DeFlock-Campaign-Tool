@@ -325,14 +325,35 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(report["unmatched"]["outbox"], 1)
         self.assertEqual(report["unmatched"]["manual"], 0)
 
-    def test_agency_wide_draft_attaches_to_the_agency_requests_not_to_unmatched(self):
-        wide = {"id": "d9", "kind": "next-site-update", "status": "pending", "agency_id": "ag1",
-                "request_id": "agency-wide", "created_at": "2026-11-01T00:00:00Z"}
-        other = {**wide, "id": "d10", "agency_id": "ag2"}
-        report = build(reg(row()), drafts=[wide, other])
-        self.assertEqual(report["unmatched"]["draft"], 1)
-        self.assertEqual(only(report)["next_action"]["owner"], "G")
-        self.assertEqual([e["type"] for e in only(report)["events"]], ["draft"])
+    def test_draft_scope_distinguishes_agency_wide_labels_from_exact_references(self):
+        literal = row(request="agency-wide")
+        second = row(request="R-2", ledger="L-2")
+        other = row(request="agency-wide", agency="ag2")
+        duplicate = row(request="R-3", ledger="agency-wide")
+        for status, verb in (("pending", "approve"), ("approved", "send")):
+            for kind, ref, rows, attached in (
+                ("reminder-no-response", "agency-wide", [literal, second, other], {0}),
+                ("reminder-no-response", "agency-wide", [second, other], set()),
+                ("reminder-no-response", "agency-wide", [literal, second, other, duplicate], set()),
+                ("reminder-no-response", "L-2", [literal, second, other], {1}),
+                ("next-site-update", "agency-wide", [literal, second, other], {0, 1}),
+                ("next-site-update", "agency-wide", [other], set()),
+            ):
+                with self.subTest(status=status, kind=kind, ref=ref, rows=len(rows), attached=attached):
+                    register = reg(*rows)
+                    baseline = build(register)["requests"]
+                    draft = {"id": "d9", "kind": kind, "status": status, "agency_id": "ag1",
+                             "request_id": ref, "created_at": "2026-11-01T00:00:00Z"}
+                    report = build(register, drafts=[draft])
+                    self.assertEqual(report["unmatched"]["draft"], 0 if attached else 1)
+                    for i, view in enumerate(report["requests"]):
+                        if i not in attached:
+                            self.assertEqual(view, baseline[i])
+                            continue
+                        self.assertEqual(view["next_action"]["owner"], "G")
+                        self.assertTrue(view["next_action"]["action"].startswith(verb))
+                        self.assertEqual([(e["type"], e["source"]["draft_id"], e["draft_status"])
+                                          for e in view["events"]], [("draft", "d9", status)])
 
     def test_bad_as_of_is_refused(self):
         with self.assertRaises(ValueError):
