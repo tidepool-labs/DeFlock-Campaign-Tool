@@ -149,7 +149,8 @@ def in_drafts_model(model, source):
     if model["queue"]["state"] != "ok":
         return {"state": "ok", "rows": []}
     try:
-        return {"state": "ok", "rows": console_review.waiting_in_drafts(model["queue"]["rows"], source),
+        waiting, removed = console_review.waiting_in_drafts(model["queue"]["rows"], source)
+        return {"state": "ok", "rows": waiting, "removed": removed,
                 "turned_down": console_review.turned_down_in_drafts(model["queue"]["rows"], source)}
     except (mail_drafts.MailDraftError, mail_send.MailSendError, OSError, ValueError, KeyError, TypeError):
         return co._unavailable("in_drafts_unreadable")
@@ -682,8 +683,8 @@ def render_in_drafts(model, agency_names):
     if state["state"] != "ok":
         return ('<section id="to-send"><h2>Check your Drafts folder</h2><p role="status">We cannot tell which approved '
                 'letters we put in your Drafts folder.</p></section>')
-    rows, down = state["rows"], state.get("turned_down", [])
-    if not rows and not down:
+    rows, down, removed = state["rows"], state.get("turned_down", []), state.get("removed", [])
+    if not rows and not down and not removed:
         return ""
 
     def listed(rows):
@@ -712,7 +713,14 @@ def render_in_drafts(model, agency_names):
                 "%d turned-down letters may still be in your Drafts folder. Do not send them; delete them there."
                 % len(down))
         parts.append("<p>%s</p>%s" % (esc(head), listed(down)))
-    return '<section id="to-send"><h2>Check your Drafts folder</h2>%s</section>' % "".join(parts)
+    # #2787 release review: a copy removed from Drafts is not a sent letter, so the letter stays named here.
+    if removed:
+        head = ("1 approved letter is no longer in your Drafts folder and is not recorded as sent."
+                if len(removed) == 1 else
+                "%d approved letters are no longer in your Drafts folder and are not recorded as sent." % len(removed))
+        parts.append("<p>%s</p>%s" % (esc(head), listed(removed)))
+    title = "Check your Drafts folder" if rows or down else "Approved, not sent"
+    return '<section id="to-send"><h2>%s</h2>%s</section>' % (title, "".join(parts))
 
 
 def _mail_check(model):
@@ -810,7 +818,8 @@ def render_home(model, token):
         out.append("<p>No packets pending.</p>")
     if not rows and not blocked:
         # A letter still to send is something G does (Ready to send, above), so Home never says "Nothing needs you".
-        to_send = bool(any((model.get("in_drafts") or {}).get(key) for key in ("rows", "turned_down")) or letters)
+        to_send = bool(any((model.get("in_drafts") or {}).get(key) for key in ("rows", "turned_down", "removed"))
+                       or letters)
         out.append('<p role="status">Cannot tell what needs your decision: the notes above say what could not be loaded.</p>'
                    if decision_count == "unknown" else '<p>Nothing to approve.</p>' if to_send
                    else '<p>All caught up. Nothing needs you.</p>')

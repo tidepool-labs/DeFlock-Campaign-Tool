@@ -370,13 +370,16 @@ def delivery_context(source, row):
 
 
 def waiting_in_drafts(rows, source):
-    """The approved letters whose own page says "Approved, not sent. A copy went to your Drafts folder." Unreadable results or
-    copies raise, so the caller says it cannot tell, never "nothing to send"."""
+    """Two lists from one pass over the histories: the approved letters whose own page says "Approved, not sent. A copy
+    went to your Drafts folder.", then those whose page says that copy is no longer there. Unreadable results or copies
+    raise, so the caller says it cannot tell, never "nothing to send"."""
     rows = [row for row in rows if row.get("status") == "approved" and not row.get("approval_unverified")
             and row.get("kind") in ask_gate.MAIL]
-    return [row for row, mail in zip(rows, deliveries(source, rows))
-            if not mail.sent and not mail.doubt and mail.sure_copy.get("state") in COPIED
-            and not mail.sure_copy.get("left_drafts")]
+    waiting, removed = [], []
+    for row, mail in zip(rows, deliveries(source, rows)):
+        if not mail.sent and not mail.doubt and mail.sure_copy.get("state") in COPIED:
+            (removed if mail.sure_copy.get("left_drafts") else waiting).append(row)
+    return waiting, removed
 
 
 def turned_down_in_drafts(rows, source):
