@@ -37,6 +37,7 @@ ACTIONS = {
     "reject": ("Reject draft", "Draft", "/review"),
     "edit": ("Edit draft", "Draft", "/review"),
     "edit_click_approve": ("Edit and approve draft", "Draft", "/review"),
+    console_journal.DRAFTS_EDIT: ("Save and approve for Drafts", "Draft", "/review"),
     "packet_approve": ("Approve packet", "Packet", "/packets"),
     "packet_reject": ("Reject packet", "Packet", "/packets"),
     "finding_approve": ("Approve finding", "Finding review", "/findings/review"),

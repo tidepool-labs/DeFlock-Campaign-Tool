@@ -377,7 +377,8 @@ class DecisionHistory(Journal):
         # applied elsewhere (finding review, hidden-text sign-off), must have words here.
         tree = ast.parse(inspect.getsource(console_apply._apply))
         names = {"PHONE_APPROVE": console_apply.PHONE_APPROVE, "OCR_CORRECT": console_apply.OCR_CORRECT,
-                 "TIE_BATCH": aq.TIE_BATCH, "LINE_APPROVAL_ACTION": journal.LINE_APPROVAL_ACTION}
+                 "TIE_BATCH": aq.TIE_BATCH, "LINE_APPROVAL_ACTION": journal.LINE_APPROVAL_ACTION,
+                 "DRAFTS_EDIT": journal.DRAFTS_EDIT}
         dispatched = set(console_apply.OCR_ACTIONS)
         for node in ast.walk(tree):
             if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "action":
@@ -419,6 +420,16 @@ class DecisionHistory(Journal):
         self.assertNotIn("Unknown", page)
         self.assertNotIn("sentinel", page)
         self.assertEqual(banned_words(page), [])
+
+    def test_save_and_approve_for_drafts_has_plain_history_words(self):
+        self.record(journal.DRAFTS_EDIT, 0)
+        self.make_export(mutate=set_manifest(exported_at=CUTOFF))
+        self.up()
+        page = self.get("/decisions")
+        draft = '<a href="/review?id=%s">Draft</a>' % self.pending_id
+        self.assertEqual(len(rows(page)), 1)
+        self.assertIn(line("Save and approve for Drafts", draft, WAITING), rows(page)[0])
+        self.assertNotIn(journal.DRAFTS_EDIT, page)
 
     def test_request_keeps_its_pin_when_current_swaps(self):
         ident = self.record("edit", 0)
