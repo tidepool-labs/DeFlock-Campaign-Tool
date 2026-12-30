@@ -380,9 +380,10 @@ def waiting_in_drafts(rows, source):
 
 
 def turned_down_in_drafts(rows, source):
-    """Turned-down letters with a copy, of any version, that may still be in Drafts and could be sent by mistake."""
+    """Turned-down letters with a copy, of any version, that may still be in Drafts and could be sent by mistake. An
+    earlier version that was sent does not hide a later copy still lying there."""
     rows = [row for row in rows if row.get("status") == "rejected" and row.get("kind") in ask_gate.MAIL]
-    return [row for row, mail in zip(rows, deliveries(source, rows)) if not mail.sent and not mail.doubt and mail.any_copy]
+    return [row for row, mail in zip(rows, deliveries(source, rows)) if mail.any_copy]
 
 
 def refusal_panel(project, row, run_id, source):

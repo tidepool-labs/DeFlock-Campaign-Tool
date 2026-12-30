@@ -68,6 +68,46 @@ class SentFromMail(unittest.TestCase):
         source.mail_drafts.return_value = [row()]
         self.assertEqual(console_review.turned_down_in_drafts([turned_down], source), [turned_down])
 
+    def test_each_copy_is_judged_by_itself_the_superseded_one_too(self):
+        # Review 1 on #2787: a newer copy marks the older one superseded, but the mailbox still holds it.
+        newer = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"
+        older, latest = row(revision=1, state="superseded"), row(revision=2, message_id=newer)
+        self.receipt("draft-1", "Drafts", 23, message_id=MID)
+        self.receipt("draft-2", "Drafts", 24, message_id=newer)
+        draft = {"id": "q" * 64, "revision": 3, "status": "rejected", "kind": "reply-extension"}
+        cases = (([23], [None, True]), ([24], [True, None]), ([], [True, True]), ([23, 24], [None, None]))
+        for listed, gone in cases:  # the same recipients and subject: our other copy is not an edit of this one
+            with self.subTest(listed=listed):
+                self.synced(("INBOX", 1), *[("Drafts", uid) for uid in listed])
+                out = md.gone_from_drafts(self.project, [older, latest])
+                self.assertEqual([r.get("left_drafts") for r in out], gone)
+                source = mock.Mock()
+                source.send_results.return_value = []
+                source.mail_drafts.return_value = out
+                self.assertEqual(console_review.turned_down_in_drafts([draft], source), [draft] if listed else [])
+                self.assertEqual(console_review.delivery_context(source, dict(draft, status="pending"))[1].startswith(
+                    "An older copy is still in your Drafts folder."), bool(listed))
+        # An earlier version sent from mail, or from here, does not hide a later copy still in Drafts.
+        sent = dict(older, sent_from_mail={"folder": "Sent", "uid": 65, "at": "2026-12-13T16:09:28Z"})
+        source = mock.Mock()
+        source.send_results.return_value = [{"queue_id": "q" * 64, "revision": 1, "state": "sent"}]
+        source.mail_drafts.return_value = [sent, latest]
+        self.assertEqual(console_review.turned_down_in_drafts([draft], source), [draft])
+
+    def test_a_sync_that_moves_while_the_history_is_read_changes_nothing(self):
+        self.receipt("draft", "Drafts", 23, message_id=MID)
+        rows = [row()]
+        self.synced(("INBOX", 1))
+        read = md._receipts
+        for changes in ({"in_progress": True}, {"time_utc": "a later sync"}):
+            self.synced(("INBOX", 1))
+
+            def moved(project):
+                self.synced(("INBOX", 1), ("Drafts", 23), **changes)
+                return read(project)
+            with self.subTest(changes), mock.patch.object(md, "_receipts", moved):
+                self.assertIs(md.gone_from_drafts(self.project, rows), rows)
+
     def test_a_copy_stays_listed_unless_a_complete_sync_shows_it_gone(self):
         self.receipt("draft", "Drafts", 23, message_id=MID)
         self.receipt("edited", "Drafts", 25)  # the same recipients and subject under a new Message-ID
