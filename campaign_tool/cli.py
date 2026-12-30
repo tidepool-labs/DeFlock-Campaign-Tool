@@ -1,4 +1,4 @@
-"""Start a campaign folder, and render the Instagram review batch."""
+"""Start a campaign folder and manage reviewed Instagram cards."""
 import argparse
 import json
 import os
@@ -9,6 +9,7 @@ from pathlib import Path
 
 USAGE = """python3 -m campaign_tool init --directory DIR --name NAME --county COUNTY --state ST
        python3 -m campaign_tool social-instagram --directory DIR --input FILE --batch NAME [--png]
+       python3 -m campaign_tool social-publish [--state-dir DIR] ACTION
 The starter kit's other commands ended in December 2026. The last version that has them is the tag archive-starter-1221 (see README.md)."""
 
 ENGINE_MESSAGE = ("Campaign directory must be outside the engine checkout; choose a sibling directory such as "
@@ -88,7 +89,11 @@ def main(argv=None):
         instagram.add_argument(flag, required=True)
     instagram.add_argument("--png", action="store_true",
                            help="Also draw PNG files for manual posting (needs an installed Chrome or Chromium)")
+    from . import social_publish
+    social_publish.add_parser(commands)
     args = parser.parse_args(argv)
+    if args.command == "social-publish":
+        sys.exit(social_publish.command(args))
     root = Path(args.directory).expanduser().resolve()
     try:
         if args.command == "init":
