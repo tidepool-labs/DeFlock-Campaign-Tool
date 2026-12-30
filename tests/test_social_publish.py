@@ -48,7 +48,7 @@ class PublisherTests(unittest.TestCase):
             for fmt, height in social.FORMATS.items():
                 (self.batch / f"{ident}-{fmt}.svg").write_text(
                     f'<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="{height}">'
-                    '<foreignObject width="1080" height="1000"><h1 xmlns="http://www.w3.org/1999/xhtml">7</h1>'
+                    f'<foreignObject width="1080" height="{height}"><h1 xmlns="http://www.w3.org/1999/xhtml">7</h1>'
                     '</foreignObject></svg>', encoding="utf-8")
         self.requests = []
         self.published = []
@@ -208,6 +208,42 @@ class PublisherTests(unittest.TestCase):
             with self.assertRaisesRegex(social.Stop, "picture count"):
                 self.run_action("queue", batch=self.batch, first_due=DUE, cards=["cedar=7", "oak=6"])
             self.assertFalse((self.root / "queue.json").exists())
+
+    def test_private_picture_text_in_either_format_cannot_be_queued_or_staged(self):
+        for fmt, footer in (("feed", "jane.doe@example.invalid"),
+                            ("story", "<span>jane.<b>doe</b>@example.invalid</span>")):
+            with self.subTest(format=fmt):
+                self.root = Path(self.tmp) / f"private-{fmt}"
+                path = self.batch / f"cedar-{fmt}.svg"
+                original = path.read_text(encoding="utf-8")
+                edited = original.replace('</foreignObject>',
+                                          f'<footer xmlns="http://www.w3.org/1999/xhtml">{footer}</footer></foreignObject>')
+                path.write_text(edited, encoding="utf-8")
+                try:
+                    with (patch.object(social, "_browser", return_value="not invoked"),
+                          patch.object(social, "_render_jpeg", side_effect=lambda _browser, _svg, height: jpeg_header(height)) as render):
+                        with self.assertRaisesRegex(social.Stop, "^privacy lint: Instagram picture: email$"):
+                            self.run_action("queue", batch=self.batch, first_due=DUE, cards=["cedar=7"])
+                        render.assert_not_called()
+                    self.assertFalse((self.root / "queue.json").exists())
+                    self.assertEqual(self.run_action("stage", site=self.site), "no pending cards")
+                    self.assertEqual(list(self.site.iterdir()), [])
+                    self.assertEqual(self.requests, [])
+                finally:
+                    path.write_text(original, encoding="utf-8")
+
+    def test_unrecognized_markup_cannot_render_unlinted_picture_content(self):
+        path = self.batch / "cedar-feed.svg"
+        original = path.read_text(encoding="utf-8")
+        for injected in ('<style>h1::after{content:"unreviewed"}</style>', '<image href="data:image/png;base64,YQ=="/>'):
+            with self.subTest(markup=injected):
+                path.write_text(original.replace('</svg>', injected + '</svg>'), encoding="utf-8")
+                with (patch.object(social, "_browser", return_value="not invoked"),
+                      patch.object(social, "_render_jpeg") as render):
+                    with self.assertRaisesRegex(social.Stop, "unrecognized reviewed SVG"):
+                        self.run_action("queue", batch=self.batch, first_due=DUE, cards=["cedar=7"])
+                    render.assert_not_called()
+                self.assertFalse((self.root / "queue.json").exists())
 
     def test_due_recount_and_exact_public_bytes_stop_head_without_skipping(self):
         self.prepare()

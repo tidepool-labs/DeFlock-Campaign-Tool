@@ -24,7 +24,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from .privacy_patterns import refusal
-from .social_instagram import AGGREGATE, FORMATS, SLUG, _browser, _no_repeated_keys, parse_moment
+from .social_instagram import AGGREGATE, FORMATS, LOGO, SLUG, STYLE, _browser, _fonts, _no_repeated_keys, parse_moment
 
 GRAPH = "https://graph.facebook.com/v27.0"
 PUBLIC = "https://deflockslo.com/campaign/ig/"
@@ -34,6 +34,18 @@ MAX_JPEG = 8_000_000
 MAX_JSON = 1_000_000
 DIGEST = re.compile(r"[a-f0-9]{64}")
 META_ID = re.compile(r"[0-9]{1,32}")
+SVG = "{http://www.w3.org/2000/svg}"
+XHTML = "{http://www.w3.org/1999/xhtml}"
+PICTURE_ATTRS = {
+    SVG + "svg": {"width": r"1080", "height": r"1350|1920", "viewBox": r"0 0 1080 (1350|1920)",
+                  "role": "img", "aria-label": r".*"},
+    SVG + "foreignObject": {"width": r"1080", "height": r"1350|1920"},
+    XHTML + "div": {"class": "card", "style": r"height:(1350|1920)px;padding:(84|270)px 84px"},
+    XHTML + "h1": {"style": r"font-size:[0-9]{1,3}px"},
+    XHTML + "p": {"class": "head|item"},
+    XHTML + "footer": {"style": r"bottom:(64|270)px"},
+    **{XHTML + tag: {} for tag in ("b", "h2", "small", "span")},
+}
 
 
 class Stop(ValueError):
@@ -343,17 +355,52 @@ def _public_copy(role, text):
 
 def _require_picture_count(svg, value):
     try:
-        if b"<!DOCTYPE" in svg or b"<!ENTITY" in svg:
+        source = svg.decode("utf-8")
+        if "<!" in source or "<?" in source:
             raise ValueError
-        card = ET.fromstring(svg)
+        card = ET.fromstring(source)
     except (ET.ParseError, ValueError):
         raise Stop("invalid reviewed SVG") from None
-    headlines = card.findall(".//{http://www.w3.org/1999/xhtml}h1")
+    if card.tag != SVG + "svg":
+        raise Stop("invalid reviewed SVG")
+    headlines = card.findall(".//" + XHTML + "h1")
     if len(headlines) != 1 or "".join(headlines[0].itertext()) != value:
         raise Stop("reviewed picture count does not match the queue value")
-    for element in card.iter():
-        if element.tag.rpartition("}")[-1] in {"p", "h1", "h2", "text", "title", "desc"}:
-            _public_copy("picture", "".join(element.itertext()))
+
+    # Admit only the offline renderer's markup. Arbitrary CSS, images,
+    # attributes or paths could draw content absent from the XML text nodes.
+    stylesheet = _fonts() + STYLE
+    logo = ET.tostring(ET.fromstring(LOGO))
+
+    def picture_text(element, parent=None):
+        if element.tag == SVG + "style" and parent is card:
+            if element.attrib or len(element) or element.text != stylesheet:
+                raise Stop("unrecognized reviewed SVG style")
+            return
+        if element.tag == SVG + "svg" and parent is not None:
+            element.tail, tail = None, element.tail
+            try:
+                if parent.tag != XHTML + "footer" or ET.tostring(element) != logo:
+                    raise Stop("unrecognized reviewed SVG logo")
+            finally:
+                element.tail = tail
+            return
+        attrs = PICTURE_ATTRS.get(element.tag)
+        if attrs is None or any(name not in attrs or not re.fullmatch(attrs[name], text)
+                                for name, text in element.attrib.items()):
+            raise Stop("unrecognized reviewed SVG markup")
+        if "aria-label" in element.attrib:
+            _public_copy("picture", element.attrib["aria-label"])
+        if element.text:
+            yield element.text
+        for child in element:
+            yield from picture_text(child, element)
+            if child.tail:
+                yield child.tail
+
+    chunks = list(picture_text(card))
+    for text in (*chunks, "".join(chunks), " ".join(chunks)):
+        _public_copy("picture", text)
 
 
 def _keep(path, data, *, mode=0o600):
@@ -387,6 +434,7 @@ def _enqueue(root, batch, first_due, cards):
     for i, (ident, value) in enumerate(proposed):
         due = datetime.combine(first.date() + timedelta(days=i * 2), wall_time(12), PACIFIC)
         row = {"id": ident, "value": value, "due": due.isoformat()}
+        copy = {}
         for role, suffix in (("caption", ".txt"), ("alt", "-alt.txt")):
             data = _read(batch / (ident + suffix), 16_384)
             text = data.decode("utf-8")
@@ -395,12 +443,15 @@ def _enqueue(root, batch, first_due, cards):
             _public_copy(role, text)
             if role == "caption" and not any(line.startswith(value + " ") for line in text.splitlines()):
                 raise Stop("reviewed caption count does not match the queue value")
+            copy[role] = data
+        pictures = {fmt: _read(batch / f"{ident}-{fmt}.svg", MAX_JSON) for fmt in FORMATS}
+        for svg in pictures.values():
+            _require_picture_count(svg, value)
+        for role, data in copy.items():
             row[role] = _digest(data)
             _keep(assets / row[role], data)
         for fmt, height in FORMATS.items():
-            svg = _read(batch / f"{ident}-{fmt}.svg", MAX_JSON)
-            _require_picture_count(svg, value)
-            data = _render_jpeg(browser, svg, height)
+            data = _render_jpeg(browser, pictures[fmt], height)
             row[fmt] = _digest(data)
             _keep(assets / row[fmt], data)
         rows.append(row)
