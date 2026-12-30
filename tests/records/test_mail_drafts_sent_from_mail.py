@@ -34,7 +34,102 @@ class SentFromMail(unittest.TestCase):
         if cc:
             headers["Cc"] = [cc]
         Path(self.receipts, name + ".json").write_text(json.dumps(
-            {"folder": folder, "uid": uid, "internaldate": internaldate, "headers": headers}))
+            {"folder": folder, "uidvalidity": 1, "uid": uid, "internaldate": internaldate, "headers": headers}))
+
+    def synced(self, *listed, **changes):
+        """The mail sync's status file, listing only ``listed`` (folder, uid) messages."""
+        folders = sorted({"Drafts", "INBOX", "Sent", "Trash"})
+        status = {"success": True, "in_progress": False, "failures": [], "messages": len(listed),
+                  "folders": [{"folder": f, "uidvalidity": 1, "messages": sum(n == f for n, _ in listed)} for f in folders],
+                  "message_receipts": [{"folder": f, "uidvalidity": 1, "uid": u, "sha256": "a" * 64} for f, u in listed]}
+        Path(self.project, md.MAIL_HISTORY, "SYNC-STATUS.json").write_text(json.dumps(status | changes))
+
+    def test_a_copy_the_drafts_folder_no_longer_lists_is_not_waiting_there(self):
+        # Live 12-29: Home named 9 approved letters as maybe in Drafts; all 9 copies had been moved to Trash.
+        self.receipt("draft", "Drafts", 23, message_id=MID)
+        self.receipt("trashed", "Trash", 4, message_id=MID)
+        self.receipt("other", "Drafts", 24, subject="Another letter")
+        rows = [row()]
+        self.synced(("Trash", 4), ("Drafts", 24), ("INBOX", 1))
+        [gone] = md.gone_from_drafts(self.project, rows)
+        self.assertTrue(gone["left_drafts"])
+        source = mock.Mock(sending=None)
+        source.send_results.return_value = []
+        source.mail_drafts.return_value = [gone]
+        draft = {"id": "q" * 64, "revision": 2, "status": "approved", "kind": "reply-extension",
+                 "agency_id": "agency-1", "request_id": "req-1"}
+        self.assertEqual(console_review.waiting_in_drafts([draft], source), [])
+        self.assertEqual(console_review.approval_status(draft, source),
+                         "Approved, not sent. The copy we put in your Drafts folder is no longer there.")
+        self.assertIn("The copy we put in your mail Drafts is no longer there.", receipt(source, draft))
+        self.assertEqual(console_review.delivery_context(source, draft), (True, "We have no record of it being sent."))
+        turned_down = draft | {"status": "rejected", "revision": 4}
+        self.assertEqual(console_review.turned_down_in_drafts([turned_down], source), [])
+        source.mail_drafts.return_value = [row()]
+        self.assertEqual(console_review.turned_down_in_drafts([turned_down], source), [turned_down])
+
+    def test_each_copy_is_judged_by_itself_the_superseded_one_too(self):
+        # Review 1 on #2787: a newer copy marks the older one superseded, but the mailbox still holds it.
+        newer = "<rec-fedcba9876543210fedcba9876543210@campaign.example>"
+        older, latest = row(revision=1, state="superseded"), row(revision=2, message_id=newer)
+        self.receipt("draft-1", "Drafts", 23, message_id=MID)
+        self.receipt("draft-2", "Drafts", 24, message_id=newer)
+        draft = {"id": "q" * 64, "revision": 3, "status": "rejected", "kind": "reply-extension"}
+        cases = (([23], [None, True]), ([24], [True, None]), ([], [True, True]), ([23, 24], [None, None]))
+        for listed, gone in cases:  # the same recipients and subject: our other copy is not an edit of this one
+            with self.subTest(listed=listed):
+                self.synced(("INBOX", 1), *[("Drafts", uid) for uid in listed])
+                out = md.gone_from_drafts(self.project, [older, latest])
+                self.assertEqual([r.get("left_drafts") for r in out], gone)
+                source = mock.Mock()
+                source.send_results.return_value = []
+                source.mail_drafts.return_value = out
+                self.assertEqual(console_review.turned_down_in_drafts([draft], source), [draft] if listed else [])
+                self.assertEqual(console_review.delivery_context(source, dict(draft, status="pending"))[1].startswith(
+                    "An older copy is still in your Drafts folder."), bool(listed))
+        # An earlier version sent from mail, or from here, does not hide a later copy still in Drafts.
+        sent = dict(older, sent_from_mail={"folder": "Sent", "uid": 65, "at": "2026-12-13T16:09:28Z"})
+        source = mock.Mock()
+        source.send_results.return_value = [{"queue_id": "q" * 64, "revision": 1, "state": "sent"}]
+        source.mail_drafts.return_value = [sent, latest]
+        self.assertEqual(console_review.turned_down_in_drafts([draft], source), [draft])
+
+    def test_a_sync_that_moves_while_the_history_is_read_changes_nothing(self):
+        self.receipt("draft", "Drafts", 23, message_id=MID)
+        rows = [row()]
+        self.synced(("INBOX", 1))
+        read = md._receipts
+        for changes in ({"in_progress": True}, {"time_utc": "a later sync"}):
+            self.synced(("INBOX", 1))
+
+            def moved(project):
+                self.synced(("INBOX", 1), ("Drafts", 23), **changes)
+                return read(project)
+            with self.subTest(changes), mock.patch.object(md, "_receipts", moved):
+                self.assertIs(md.gone_from_drafts(self.project, rows), rows)
+
+    def test_a_copy_stays_listed_unless_a_complete_sync_shows_it_gone(self):
+        self.receipt("draft", "Drafts", 23, message_id=MID)
+        self.receipt("edited", "Drafts", 25)  # the same recipients and subject under a new Message-ID
+        rows = [row()]
+        cases = {
+            "still listed": dict(listed=[("Drafts", 23)]),
+            "an edited copy is listed": dict(listed=[("Drafts", 25)]),
+            "a listed draft has no receipt": dict(listed=[("Drafts", 99)]),
+            "the sync is running": dict(listed=[], in_progress=True),
+            "the sync failed": dict(listed=[], success=False),
+            "a folder failed": dict(listed=[], failures=["Drafts"]),
+            "the counts disagree": dict(listed=[], messages=1),
+        }
+        for label, case in cases.items():
+            with self.subTest(label):
+                self.synced(("INBOX", 1), *case.pop("listed"), **({"messages": 2} if label == "the counts disagree" else case))
+                self.assertIs(md.gone_from_drafts(self.project, rows)[0], rows[0])
+        os.unlink(Path(self.project, md.MAIL_HISTORY, "SYNC-STATUS.json"))
+        self.assertIs(md.gone_from_drafts(self.project, rows), rows)
+        self.synced(("INBOX", 1))  # a copy the history never saw in Drafts is not said to have left it
+        self.assertIs(md.gone_from_drafts(self.project, [row(message_id="<never@campaign.example>")])[0].get("left_drafts"), None)
+        self.assertTrue(md.gone_from_drafts(self.project, rows)[0]["left_drafts"])
 
     def drafts_copy(self, message_id=MID, **kw):
         self.receipt("draft-%d" % len(os.listdir(self.receipts)), "Drafts", 23, message_id=message_id,

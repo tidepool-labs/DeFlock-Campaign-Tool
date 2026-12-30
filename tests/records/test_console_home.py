@@ -648,6 +648,19 @@ class Home(unittest.TestCase):
         # A letter to send is something to do: never "Nothing needs you" beside it.
         self.assertIn("<p>Nothing to approve.</p>", page)
         self.assertNotIn("All caught up", page)
+        # A turned-down letter still in Drafts could be sent by mistake (live 12-29: one Morro Bay draft): it is named,
+        # never as approved, and Home does not say nothing needs him.
+        both = model["queue"]["rows"]
+        model["queue"]["rows"] = [base | {"id": "approved", "status": "rejected", "revision": 4}]
+        model["in_drafts"] = home.in_drafts_model(model, Source([], [place()]))
+        page = home.render_home(model, "")
+        section = re.search(r'<section id="to-send">.*?</section>', page, re.S)[0]
+        self.assertEqual(visible_text(section).split(), (
+            "Check your Drafts folder 1 turned-down letter may still be in your Drafts folder. Do not send it; delete "
+            "it there. ALPHA-PD").split())
+        self.assertEqual(banned_words(section), [])
+        self.assertNotIn("All caught up", page)
+        model["queue"]["rows"] = both
         # #2576 RETURN: G may have sent it from his mail app since the last mail check, and with no readable mail history
         # sent_from_mail (the real producer) leaves the copy unmarked. The letter is still named, but the words never
         # say it is in Drafts now, nor tell G to send it without looking: only one still there is sent.

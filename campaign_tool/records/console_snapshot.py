@@ -263,7 +263,10 @@ class Delivery:
 
     @property
     def any_copy(self):
-        return any(r["state"] in COPIED for r in self._rows("mail_drafts"))
+        """A copy of any version may still lie in Drafts. A newer copy marks an older one superseded but cannot remove
+        it from the mailbox, so each is judged by itself."""
+        return any(r["state"] in (*COPIED, "superseded") and not r.get("left_drafts") and not r.get("sent_from_mail")
+                   and r.get("folder") != "Sent" for r in self._rows("mail_drafts"))
 
     @property
     def result(self):  # the last row about sending this very revision
