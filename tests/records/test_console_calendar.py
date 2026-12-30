@@ -431,10 +431,10 @@ class Calendar(unittest.TestCase):
         e = row("alpha-pd", "E", clock(due=d(5)))
         e2 = row("alpha-pd", "E2", clock(state="determined", determination_at="2026-11-01", due=d(5)),
                  promised={"state": "upcoming", "date": d(7)})
-        c = {**copy.deepcopy(e), "request_id": "C", "status": "closed"}
+        c = row("alpha-pd", "C", clock(due=d(5)), status="closed")
         dd = row("alpha-pd", "D", clock(state="determined", determination_at="2026-10-30", due="2026-10-20"))
-        i = {**copy.deepcopy(e), "request_id": "I", "issues": ["determination_date_inconsistent"]}
-        o = {**copy.deepcopy(e), "request_id": "O", "agency_key": "beta-so", "agency": "BETA-SO"}
+        i = row("alpha-pd", "I", clock(due=d(5)), issues=["determination_date_inconsistent"])
+        o = row("beta-so", "O", clock(due=d(5)))
         n = row("alpha-pd", "N", clock(state="past_due_reminder", due="2026-10-20"))
         reg = register([e, e2, c, dd, i, o, n])
         settings = {"invalid": False, "default": {"autonomy": "off", "notice_after_days": 10, "silence_after_days": 0},
@@ -457,6 +457,46 @@ class Calendar(unittest.TestCase):
         self.assertIn("no follow-up projected for 3 requests", text)
         self.assertIn("follow-up drafting is off for this agency: BETA-SO", text)
         self.assertNotRegex(json.dumps([x["label"] for x in items], default=str), r"\bsent\b|goes out")
+
+    def test_projected_reminders_keep_the_planners_full_register_identity(self):
+        settings = fc._off()
+        settings["default"]["autonomy"] = "draft"
+        for day, state, due in ((TODAY, "past_due_reminder", "2026-11-02"),
+                                (date(2026, 11, 10), "running", "2026-11-09")):
+            deadline = clock(state=state, due=due)
+            one, two, other_office = ("alpha-pd", "R-1"), ("alpha-pd", "R-2"), ("beta-so", "R-1")
+            first, second, separate = (row(*key, deadline) for key in (one, two, other_office))
+            cases = (
+                ("lone", [first], [one]),
+                ("distinct", [first, second], [one, two]),
+                ("duplicate", [first, dict(first)], []),
+                ("crossed", [first, dict(second, request_id="L-R-1")], []),
+                ("other office", [first, separate], [one, other_office]),
+                ("identical aliases on one row", [dict(first, ledger_request_id="R-1")], [one]),
+                ("independent third row", [first, dict(first), second], [two]),
+                ("independent row first", [second, dict(first), first], [two]),
+                ("unlinked in another office", [first, dict(separate, ledger_request_id=None)], [one]),
+                ("unlinked row first", [dict(separate, ledger_request_id=None), first], [one]),
+                ("closed neighbour still conflicts", [first, dict(second, ledger_request_id="L-R-1", status="closed")], []),
+            )
+            for name, requests, expected in cases:
+                with self.subTest(name=name, day=day):
+                    reg = register(requests)
+                    model = stub(reg, settings=settings)
+                    model["timeline"]["doc"] = tl.build_timeline(reg, None, [], [], [], run_id=RUN)
+                    model["links"]["doc"]["links"] = [link("2026-11-17")]
+                    before = copy.deepcopy(model)
+                    passed = [dict(r, deadline=dict(r["deadline"], state="past_due_reminder")) for r in requests]
+                    planned = fc.plan(dict(reg, requests=passed), settings, [], as_of=day.isoformat())
+                    self.assertCountEqual([(c["agency_key"], c["request_id"]) for c in planned], expected)
+                    items, notes = cc.build(model, TODAY)
+                    self.assertEqual(model, before)
+                    self.assertFalse(any(n.startswith("follow-up projection: unavailable") for n in notes))
+                    reminders = [e for e in items if e["kind"] == "followup_draft_due"]
+                    self.assertCountEqual([(e["agency_key"], e["request"], e["date"]) for e in reminders],
+                                          [(agency, req, day) for agency, req in expected])
+                    without = dict(model, followup={"state": "unavailable"})
+                    self.assertEqual([e for e in items if e["kind"] != "followup_draft_due"], cc.entries(without, TODAY))
 
     def test_projection_uses_effective_manual_closure_for_the_same_request(self):
         today = date(2030, 1, 27)
